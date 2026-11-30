@@ -28,6 +28,183 @@ final class AccountingReportsRepository
         return ['company'=>['id'=>(int)$companyRow['id'],'name'=>$companyRow['name'],'currency_code'=>$companyRow['currency_code'],'decimal_places'=>(int)$companyRow['decimal_places']],'accounts'=>$accounts->fetchAll()];
     }
 
+    public function dashboard(mixed $rawCompanyId, UserContext $user, Authorization $auth): array
+    {
+        if (!$auth->allows('accounting.read')) throw new AccessDeniedException('You do not have permission to read the Accounting dashboard.');
+        $companyId = $this->companyId($rawCompanyId ?? $user->defaultCompanyId, $auth);
+        if (!$auth->allowsForCompany('accounting.read', $companyId)) throw new AccessDeniedException('You do not have permission to read the Accounting dashboard for this company.');
+
+        $company = $this->companyDetails($companyId);
+        $today = (new DateTimeImmutable('today'))->format('Y-m-d');
+        $monthStart = (new DateTimeImmutable('first day of this month'))->modify('-12 months')->format('Y-m-01');
+
+        $balances = $this->pdo->prepare(
+            "SELECT a.account_type,COALESCE(SUM(CASE WHEN a.account_type='liability_payable' THEN ml.credit-ml.debit ELSE ml.debit-ml.credit END),0) AS balance " .
+            "FROM accounting_accounts a JOIN accounting_move_lines ml ON ml.account_id=a.id " .
+            "JOIN accounting_moves m ON m.id=ml.move_id AND m.company_id=a.company_id AND m.state='posted' AND m.accounting_date<=:today " .
+            "WHERE a.company_id=:company AND a.active=1 AND a.account_type IN ('asset_cash','asset_receivable','liability_payable') " .
+            'GROUP BY a.account_type'
+        );
+        $balances->execute(['today'=>$today,'company'=>$companyId]);
+        $accountBalances = ['asset_cash'=>'0','asset_receivable'=>'0','liability_payable'=>'0'];
+        foreach ($balances->fetchAll() as $row) {
+            $accountBalances[$row['account_type']] = (string)$row['balance'];
+        }
+
+        $expenseQuery = $this->pdo->prepare(
+            "SELECT COALESCE(SUM(ml.debit-ml.credit),0) FROM accounting_move_lines ml " .
+            "JOIN accounting_moves m ON m.id=ml.move_id AND m.company_id=:company AND m.state='posted' AND m.accounting_date BETWEEN :from_date AND :today " .
+            "JOIN accounting_accounts a ON a.id=ml.account_id AND a.company_id=m.company_id " .
+            "WHERE a.active=1 AND a.account_type IN ('expense','expense_other','expense_depreciation','expense_direct_cost')"
+        );
+        $expenseQuery->execute(['company'=>$companyId,'from_date'=>$monthStart,'today'=>$today]);
+        $expenseMonths = $this->emptyMonthBuckets($monthStart);
+        $expenseSeries = $this->pdo->prepare(
+            "SELECT DATE_FORMAT(m.accounting_date,'%Y-%m') AS month_key,COALESCE(SUM(ml.debit-ml.credit),0) AS amount " .
+            "FROM accounting_move_lines ml JOIN accounting_moves m ON m.id=ml.move_id AND m.company_id=:company AND m.state='posted' AND m.accounting_date BETWEEN :from_date AND :today " .
+            "JOIN accounting_accounts a ON a.id=ml.account_id AND a.company_id=m.company_id " .
+            "WHERE a.active=1 AND a.account_type IN ('expense','expense_other','expense_depreciation','expense_direct_cost') " .
+            'GROUP BY DATE_FORMAT(m.accounting_date,\'%Y-%m\')'
+        );
+        $expenseSeries->execute(['company'=>$companyId,'from_date'=>$monthStart,'today'=>$today]);
+        foreach ($expenseSeries->fetchAll() as $row) if (isset($expenseMonths[$row['month_key']])) $expenseMonths[$row['month_key']]['value'] = (float)$row['amount'];
+
+        $invoiceStats = $this->pdo->prepare(
+            "SELECT SUM(state='draft') AS draft_count, SUM(state='posted' AND amount_residual>0) AS unpaid_count, " .
+            "SUM(state='posted' AND amount_residual>0 AND due_date<:today) AS late_count, " .
+            "COALESCE(SUM(CASE WHEN state='posted' AND amount_residual>0 THEN amount_residual ELSE 0 END),0) AS unpaid_amount, " .
+            "COALESCE(SUM(CASE WHEN state='posted' AND amount_residual>0 AND due_date<:late_today THEN amount_residual ELSE 0 END),0) AS late_amount, " .
+            "COALESCE(SUM(CASE WHEN state='posted' THEN total_amount ELSE 0 END),0) AS invoiced_amount " .
+            "FROM customer_invoices WHERE company_id=:company AND document_type='invoice'"
+        );
+        $invoiceStats->execute(['today'=>$today,'late_today'=>$today,'company'=>$companyId]);
+        $invoice = $invoiceStats->fetch() ?: [];
+
+        $billStats = $this->pdo->prepare(
+            "SELECT SUM(state='draft') AS draft_count, SUM(state='posted' AND amount_residual>0) AS unpaid_count, " .
+            "SUM(state='posted' AND amount_residual>0 AND due_date<:today) AS late_count, " .
+            "COALESCE(SUM(CASE WHEN state='posted' AND amount_residual>0 THEN amount_residual ELSE 0 END),0) AS unpaid_amount, " .
+            "COALESCE(SUM(CASE WHEN state='posted' AND amount_residual>0 AND due_date<:late_today THEN amount_residual ELSE 0 END),0) AS late_amount, " .
+            "COALESCE(SUM(CASE WHEN state='posted' THEN total_amount ELSE 0 END),0) AS billed_amount " .
+            "FROM vendor_bills WHERE company_id=:company"
+        );
+        $billStats->execute(['today'=>$today,'late_today'=>$today,'company'=>$companyId]);
+        $bill = $billStats->fetch() ?: [];
+
+        $invoiceMonths = $this->emptyMonthBuckets($monthStart);
+        $invoiceSeries = $this->pdo->prepare(
+            "SELECT DATE_FORMAT(invoice_date,'%Y-%m') AS month_key,COALESCE(SUM(total_amount),0) AS amount " .
+            "FROM customer_invoices WHERE company_id=:company AND document_type='invoice' AND state='posted' AND invoice_date BETWEEN :from_date AND :today " .
+            'GROUP BY DATE_FORMAT(invoice_date,\'%Y-%m\')'
+        );
+        $invoiceSeries->execute(['company'=>$companyId,'from_date'=>$monthStart,'today'=>$today]);
+        foreach ($invoiceSeries->fetchAll() as $row) if (isset($invoiceMonths[$row['month_key']])) $invoiceMonths[$row['month_key']]['value'] = (float)$row['amount'];
+
+        $billMonths = $this->emptyMonthBuckets($monthStart);
+        $billSeries = $this->pdo->prepare(
+            "SELECT DATE_FORMAT(bill_date,'%Y-%m') AS month_key,COALESCE(SUM(total_amount),0) AS amount " .
+            "FROM vendor_bills WHERE company_id=:company AND state='posted' AND bill_date BETWEEN :from_date AND :today " .
+            'GROUP BY DATE_FORMAT(bill_date,\'%Y-%m\')'
+        );
+        $billSeries->execute(['company'=>$companyId,'from_date'=>$monthStart,'today'=>$today]);
+        foreach ($billSeries->fetchAll() as $row) if (isset($billMonths[$row['month_key']])) $billMonths[$row['month_key']]['value'] = (float)$row['amount'];
+
+        $cashOpening = $this->pdo->prepare(
+            "SELECT COALESCE(SUM(ml.debit-ml.credit),0) FROM accounting_move_lines ml " .
+            "JOIN accounting_moves m ON m.id=ml.move_id AND m.company_id=:company AND m.state='posted' AND m.accounting_date<:from_date " .
+            "JOIN accounting_accounts a ON a.id=ml.account_id AND a.company_id=m.company_id AND a.account_type='asset_cash' AND a.active=1"
+        );
+        $cashOpening->execute(['company'=>$companyId,'from_date'=>$monthStart]);
+        $cashDelta = $this->pdo->prepare(
+            "SELECT DATE_FORMAT(m.accounting_date,'%Y-%m') AS month_key,COALESCE(SUM(ml.debit-ml.credit),0) AS amount " .
+            "FROM accounting_move_lines ml JOIN accounting_moves m ON m.id=ml.move_id AND m.company_id=:company AND m.state='posted' AND m.accounting_date BETWEEN :from_date AND :today " .
+            "JOIN accounting_accounts a ON a.id=ml.account_id AND a.company_id=m.company_id AND a.account_type='asset_cash' AND a.active=1 " .
+            'GROUP BY DATE_FORMAT(m.accounting_date,\'%Y-%m\')'
+        );
+        $cashDelta->execute(['company'=>$companyId,'from_date'=>$monthStart,'today'=>$today]);
+        $cashChanges=[];
+        foreach ($cashDelta->fetchAll() as $row) $cashChanges[$row['month_key']] = (float)$row['amount'];
+        $cashMonths = $this->emptyMonthBuckets($monthStart);
+        $runningCash = (float)$cashOpening->fetchColumn();
+        foreach ($cashMonths as $key => &$month) {
+            $runningCash += $cashChanges[$key] ?? 0;
+            $month['value'] = $runningCash;
+        }
+        unset($month);
+
+        $outstanding = $this->pdo->prepare(
+            "SELECT COALESCE(SUM(ml.credit-ml.debit),0) FROM accounting_move_lines ml " .
+            "JOIN accounting_moves m ON m.id=ml.move_id AND m.company_id=:company AND m.state='posted' AND m.accounting_date<=:today " .
+            "JOIN (SELECT DISTINCT outstanding_payments_account_id AS account_id FROM accounting_journals WHERE company_id=:journal_company AND active=1 AND outstanding_payments_account_id IS NOT NULL) oa ON oa.account_id=ml.account_id " .
+            'WHERE m.company_id=:line_company'
+        );
+        $outstanding->execute(['company'=>$companyId,'today'=>$today,'journal_company'=>$companyId,'line_company'=>$companyId]);
+
+        $bankActivity = $this->pdo->prepare(
+            "SELECT COUNT(*) AS transaction_count, " .
+            "SUM(CASE WHEN cm.id IS NULL AND crm.id IS NULL AND vm.id IS NULL AND vcrm.id IS NULL AND am.id IS NULL THEN 1 ELSE 0 END) AS unmatched_count, " .
+            "SUM(CASE WHEN am.id IS NOT NULL THEN am.amount ELSE 0 END) AS categorized_amount " .
+            'FROM bank_statement_lines l JOIN bank_statements s ON s.id=l.statement_id AND s.company_id=:company ' .
+            'LEFT JOIN bank_statement_matches cm ON cm.statement_line_id=l.id ' .
+            'LEFT JOIN customer_credit_note_refund_matches crm ON crm.statement_line_id=l.id ' .
+            'LEFT JOIN vendor_bank_statement_matches vm ON vm.statement_line_id=l.id ' .
+            'LEFT JOIN vendor_credit_note_refund_matches vcrm ON vcrm.statement_line_id=l.id ' .
+            'LEFT JOIN bank_statement_account_matches am ON am.statement_line_id=l.id'
+        );
+        $bankActivity->execute(['company'=>$companyId]);
+        $bank = $bankActivity->fetch() ?: [];
+
+        return [
+            'company'=>$company,
+            'as_of'=>$today,
+            'range_start'=>$monthStart,
+            'expense_months'=>array_values($expenseMonths),
+            'totals'=>[
+                'invoices'=>(string)($invoice['invoiced_amount'] ?? '0'),
+                'expenses'=>(string)$expenseQuery->fetchColumn(),
+                'cash'=>$accountBalances['asset_cash'],
+                'receivable'=>$accountBalances['asset_receivable'],
+                'payable'=>$accountBalances['liability_payable'],
+            ],
+            'sales'=>[
+                'draft_count'=>(int)($invoice['draft_count'] ?? 0),
+                'unpaid_count'=>(int)($invoice['unpaid_count'] ?? 0),
+                'unpaid_amount'=>(string)($invoice['unpaid_amount'] ?? '0'),
+                'late_count'=>(int)($invoice['late_count'] ?? 0),
+                'late_amount'=>(string)($invoice['late_amount'] ?? '0'),
+                'months'=>array_values($invoiceMonths),
+            ],
+            'purchases'=>[
+                'draft_count'=>(int)($bill['draft_count'] ?? 0),
+                'unpaid_count'=>(int)($bill['unpaid_count'] ?? 0),
+                'unpaid_amount'=>(string)($bill['unpaid_amount'] ?? '0'),
+                'late_count'=>(int)($bill['late_count'] ?? 0),
+                'late_amount'=>(string)($bill['late_amount'] ?? '0'),
+                'billed_amount'=>(string)($bill['billed_amount'] ?? '0'),
+                'months'=>array_values($billMonths),
+            ],
+            'bank'=>[
+                'transactions'=>(int)($bank['transaction_count'] ?? 0),
+                'to_reconcile'=>(int)($bank['unmatched_count'] ?? 0),
+                'categorized_amount'=>(string)($bank['categorized_amount'] ?? '0'),
+                'outstanding_payments'=>(string)$outstanding->fetchColumn(),
+                'months'=>array_values($cashMonths),
+            ],
+        ];
+    }
+
+    private function emptyMonthBuckets(string $from): array
+    {
+        $buckets=[];
+        $month=new DateTimeImmutable($from);
+        for($index=0;$index<13;$index++){
+            $key=$month->format('Y-m');
+            $buckets[$key]=['key'=>$key,'label'=>$month->format('M'),'value'=>0.0];
+            $month=$month->modify('+1 month');
+        }
+        return $buckets;
+    }
+
     public function report(array $filters, UserContext $user, Authorization $auth): array
     {
         if (!$auth->allows('accounting.read')) throw new AccessDeniedException('You do not have permission to read Accounting reports.');

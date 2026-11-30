@@ -284,6 +284,7 @@ $router->post('/api/v1/public/appointments/manage/{bookingToken}', [$appointment
 $router->get('/api/v1/public/appointments/cancel/{bookingToken}', [$appointments, 'publicCancellation']);
 $router->post('/api/v1/public/appointments/cancel/{bookingToken}', [$appointments, 'cancelPublicBooking']);
 $accounting = new AccountingController($config);
+$router->get('/api/v1/accounting/dashboard', [$accounting, 'dashboard']);
 $router->get('/api/v1/accounting/options', [$accounting, 'options']);
 $router->get('/api/v1/accounting/reports', [$accounting, 'report']);
 $router->get('/api/v1/accounting/moves/{id}', [$accounting, 'showMove']);
@@ -468,6 +469,7 @@ $router->patch('/api/v1/sales/{id}', [$sales, 'update']);
 $router->post('/api/v1/sales/{id}/send', [$sales, 'markSent']);
 $router->post('/api/v1/sales/{id}/confirm', [$sales, 'confirm']);
 $router->post('/api/v1/sales/{id}/cancel', [$sales, 'cancel']);
+$router->delete('/api/v1/sales/{id}', [$sales, 'delete']);
 
 
 $commissionPlans = new CommissionPlanController($config);

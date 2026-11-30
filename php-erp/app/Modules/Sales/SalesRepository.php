@@ -96,6 +96,14 @@ final class SalesRepository
             $where[] = '(o.name LIKE :q OR c.name LIKE :customer_q OR o.client_order_ref LIKE :reference_q OR crm.name LIKE :crm_q)';
             foreach (['q','customer_q','reference_q','crm_q'] as $key) $params[$key] = '%' . $queryText . '%';
         }
+        $sortColumns = [
+            'number'=>'o.name', 'customer'=>'c.name', 'opportunity'=>'crm.name', 'date'=>'o.order_date',
+            'salesperson'=>'person.name', 'total'=>'o.total_amount', 'delivery'=>'delivery_move_count', 'status'=>'o.state',
+        ];
+        $sortBy = (string)($filters['sort_by'] ?? 'date');
+        if (!isset($sortColumns[$sortBy])) throw new InvalidArgumentException('Select a valid Sales sort column.');
+        $sortDirection = strtolower((string)($filters['sort_direction'] ?? 'desc'));
+        if (!in_array($sortDirection, ['asc','desc'], true)) throw new InvalidArgumentException('Select ascending or descending Sales sort order.');
         $whereSql = implode(' AND ', $where);
         $count = $this->pdo->prepare('SELECT COUNT(*) FROM sales_orders o JOIN contacts c ON c.id=o.partner_contact_id LEFT JOIN crm_leads crm ON crm.id=o.crm_lead_id WHERE ' . $whereSql);
         $count->execute($params); $total = (int)$count->fetchColumn();
@@ -108,7 +116,7 @@ final class SalesRepository
             '(SELECT COUNT(*) FROM stock_moves m WHERE m.origin_model=\'sale_order\' AND m.origin_record_id=o.id AND m.state=\'done\') AS delivered_move_count ' .
             'FROM sales_orders o JOIN contacts c ON c.id=o.partner_contact_id LEFT JOIN crm_leads crm ON crm.id=o.crm_lead_id ' .
             'LEFT JOIN users su ON su.id=o.salesperson_user_id LEFT JOIN contacts person ON person.id=su.contact_id LEFT JOIN contracts contract ON contract.id=o.contract_id AND contract.company_id=o.company_id ' .
-            'WHERE ' . $whereSql . ' ORDER BY o.order_date DESC,o.id DESC LIMIT :limit OFFSET :offset'
+            'WHERE ' . $whereSql . ' ORDER BY ' . $sortColumns[$sortBy] . ' ' . strtoupper($sortDirection) . ',o.id DESC LIMIT :limit OFFSET :offset'
         );
         foreach ($params as $key => $value) $query->bindValue(':' . $key, $value, is_int($value) ? PDO::PARAM_INT : PDO::PARAM_STR);
         $query->bindValue(':limit',$limit,PDO::PARAM_INT); $query->bindValue(':offset',$offset,PDO::PARAM_INT); $query->execute();
@@ -118,9 +126,10 @@ final class SalesRepository
     public function find(int $id, UserContext $user, Authorization $authorization): ?array
     {
         $query = $this->pdo->prepare(
-            'SELECT o.*,c.name AS customer_name,c.email AS customer_email,ic.name AS invoice_contact_name,dc.name AS delivery_contact_name,' .
+            'SELECT o.*,co.name AS print_company_name,co.legal_name AS print_company_legal_name,co.tax_id AS print_company_tax_id,co.email AS print_company_email,co.phone AS print_company_phone,co.website AS print_company_website,co.street AS print_company_street,co.street2 AS print_company_street2,co.city AS print_company_city,co.state AS print_company_state,co.postal_code AS print_company_postal_code,co.country_code AS print_company_country_code,CASE WHEN co.logo_path IS NOT NULL AND co.logo_path<>\'\' THEN CONCAT(\'/api/v1/companies/\',co.id,\'/logo\') ELSE NULL END AS print_company_logo_url,' .
+            'c.name AS customer_name,c.email AS customer_email,c.phone AS customer_phone,c.tax_id AS customer_tax_id,ic.name AS invoice_contact_name,dc.name AS delivery_contact_name,' .
             'crm.name AS opportunity_name,person.name AS salesperson_name,p.name AS pricelist_name,pt.name AS payment_terms_name,w.name AS warehouse_name,contract.name AS contract_name ' .
-            'FROM sales_orders o JOIN contacts c ON c.id=o.partner_contact_id LEFT JOIN contacts ic ON ic.id=o.invoice_contact_id ' .
+            'FROM sales_orders o JOIN companies co ON co.id=o.company_id JOIN contacts c ON c.id=o.partner_contact_id LEFT JOIN contacts ic ON ic.id=o.invoice_contact_id ' .
             'LEFT JOIN contacts dc ON dc.id=o.delivery_contact_id LEFT JOIN crm_leads crm ON crm.id=o.crm_lead_id ' .
             'LEFT JOIN users su ON su.id=o.salesperson_user_id LEFT JOIN contacts person ON person.id=su.contact_id ' .
             'LEFT JOIN price_lists p ON p.id=o.pricelist_id LEFT JOIN payment_terms pt ON pt.id=o.payment_terms_id ' .
@@ -128,7 +137,12 @@ final class SalesRepository
         );
         $query->execute(['id'=>$id]); $order=$query->fetch();
         if (!$order || !$authorization->canAccessCompany((int)$order['company_id'])) return null;
-        $lines=$this->pdo->prepare('SELECT l.*,p.name AS product_name,p.internal_reference,p.product_type,u.name AS uom_name,u.abbreviation FROM sales_order_lines l JOIN products p ON p.id=l.product_id JOIN units_of_measure u ON u.id=l.uom_id WHERE l.order_id=:id ORDER BY l.sequence,l.id');
+        $order['receiver_name'] = (string)($order['delivery_contact_name'] ?? '');
+        $order['previous_outstanding'] = (new \Erp\Core\Documents\CounterpartyOutstanding($this->pdo))
+            ->customer((int)$order['company_id'], (int)$order['partner_contact_id'], 0, (int)$order['id']);
+        $address=$this->pdo->prepare('SELECT name,street,street2,city,state,postal_code,country_code,phone,email FROM contact_addresses WHERE contact_id=:contact AND active=1 ORDER BY (address_type=\'invoice\') DESC,is_default DESC,id LIMIT 1');
+        $address->execute(['contact'=>$order['invoice_contact_id']?:$order['partner_contact_id']]); $order['print_invoice_address']=$address->fetch()?:[];
+        $lines=$this->pdo->prepare('SELECT l.*,p.name AS product_name,p.internal_reference,p.product_type,p.product_class,u.name AS uom_name,u.abbreviation,u.abbreviation AS uom_abbreviation,u.factor_to_reference AS uom_factor,product_uom.name AS product_uom_name,product_uom.abbreviation AS product_uom_abbreviation,product_uom.factor_to_reference AS product_uom_factor FROM sales_order_lines l JOIN products p ON p.id=l.product_id JOIN units_of_measure u ON u.id=l.uom_id JOIN units_of_measure product_uom ON product_uom.id=p.uom_id WHERE l.order_id=:id ORDER BY l.sequence,l.id');
         $lines->execute(['id'=>$id]); $order['lines']=$lines->fetchAll();
         $moves=$this->pdo->prepare('SELECT m.id,m.reference,m.origin_reference,m.product_id,p.name AS product_name,m.demand_quantity,m.done_quantity,m.state,m.scheduled_at,m.return_of_move_id,m.return_reason,parent.reference AS return_of_reference FROM stock_moves m JOIN products p ON p.id=m.product_id LEFT JOIN stock_moves parent ON parent.id=m.return_of_move_id AND parent.company_id=m.company_id WHERE m.origin_model=\'sale_order\' AND m.origin_record_id=:id ORDER BY m.id');
         $moves->execute(['id'=>$id]); $order['deliveries']=$moves->fetchAll();
@@ -179,7 +193,7 @@ final class SalesRepository
         if ($pricelistId!==null) $this->assertPricelist($pricelistId,$companyId,$currencyCode);
         if ($termsId!==null) $this->assertCompanyReference('payment_terms',$termsId,$companyId,'Payment Terms');
         if ($warehouseId!==null) $this->assertCompanyReference('warehouses',$warehouseId,$companyId,'Warehouse');
-        $orderDate=$this->date($this->inputOrExisting($input,'order_date',$existing,gmdate('Y-m-d')),'Order Date',false);
+        $orderDate=$this->date($this->inputOrExisting($input,'order_date',$existing,date('Y-m-d')),'Order Date',false);
         $validity=$this->date($this->inputOrExisting($input,'validity_date',$existing),'Validity Date',true);
         if ($validity!==null && $validity<$orderDate) throw new InvalidArgumentException('Validity Date cannot be earlier than Order Date.');
         $clientRef=$this->text($this->inputOrExisting($input,'client_order_ref',$existing),'Customer Reference',190);
@@ -287,6 +301,45 @@ final class SalesRepository
             $this->pdo->commit();
         } catch (Throwable $error) { if ($this->pdo->inTransaction()) $this->pdo->rollBack(); throw $error; }
         return $this->find($id,$user,$authorization) ?? $order;
+    }
+
+    public function deleteDraft(int $id, UserContext $user, Authorization $authorization, int $actorId, string $remoteAddress): void
+    {
+        $order=$this->find($id,$user,$authorization);
+        if (!$order) throw new InvalidArgumentException('Sales quotation was not found.');
+        $this->pdo->beginTransaction();
+        try {
+            $locked=$this->pdo->prepare('SELECT state,company_id FROM sales_orders WHERE id=:id FOR UPDATE');
+            $locked->execute(['id'=>$id]);
+            $current=$locked->fetch();
+            if (!$current || (int)$current['company_id']!==(int)$order['company_id']) throw new InvalidArgumentException('Sales quotation was not found.');
+            if ($current['state']!=='draft') throw new InvalidArgumentException('Only draft quotations can be deleted. Cancel sent quotations instead.');
+
+            $references=[
+                ['customer_invoices','sales_order_id','This quotation is linked to an invoice and cannot be deleted.'],
+                ['stock_moves','origin_record_id','This quotation is linked to Inventory moves and cannot be deleted.'],
+                ['approval_requests','document_id','This quotation has an approval history and cannot be deleted.'],
+            ];
+            foreach ($references as [$table,$column,$message]) {
+                $condition=$table==='stock_moves' ? "origin_model='sale_order' AND " : ($table==='approval_requests' ? "document_type='sales_order' AND " : '');
+                $query=$this->pdo->prepare('SELECT 1 FROM '.$table.' WHERE '.$condition.$column.'=:id LIMIT 1');
+                $query->execute(['id'=>$id]);
+                if ($query->fetchColumn()) throw new InvalidArgumentException($message);
+            }
+
+            $this->audit((int)$order['company_id'],$actorId,$id,'sales_order','sales_draft_quotation_deleted',[
+                'name'=>$order['name'],'state'=>$order['state'],'partner_contact_id'=>$order['partner_contact_id'],
+                'client_order_ref'=>$order['client_order_ref'],'total_amount'=>$order['total_amount'],
+            ],['deleted'=>true],$remoteAddress);
+            $this->pdo->prepare('DELETE FROM sales_order_lines WHERE order_id=:id')->execute(['id'=>$id]);
+            $deleteOrder=$this->pdo->prepare('DELETE FROM sales_orders WHERE id=:id AND state=\'draft\'');
+            $deleteOrder->execute(['id'=>$id]);
+            if ($deleteOrder->rowCount()!==1) throw new InvalidArgumentException('This quotation changed before it could be deleted. Reload and try again.');
+            $this->pdo->commit();
+        } catch (Throwable $error) {
+            if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+            throw $error;
+        }
     }
 
     public function createTax(array $input, UserContext $user, Authorization $authorization, int $actorId, string $remoteAddress): array

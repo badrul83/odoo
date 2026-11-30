@@ -60,6 +60,13 @@ final class SalesController
             return Response::json(['ok'=>true,'order'=>$repo->cancel($this->routeId($params),$user,$authorization,$user->id,$request->remoteAddress())]);
         });
     }
+    public function delete(Request $request,array $params): Response
+    {
+        return $this->mutate($request,'sales.write','Draft quotation could not be deleted.',function(UserContext $user,Authorization $authorization,SalesRepository $repo)use($request,$params):Response{
+            $repo->deleteDraft($this->routeId($params),$user,$authorization,$user->id,$request->remoteAddress());
+            return Response::json(['ok'=>true]);
+        });
+    }
     public function createTax(Request $request,array $params): Response
     {
         return $this->mutate($request,'accounting.write','Tax could not be created.',function(UserContext $user,Authorization $authorization,SalesRepository $repo)use($request):Response{

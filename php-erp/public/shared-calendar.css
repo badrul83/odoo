@@ -1,0 +1,263 @@
+.shared-calendar-control {
+  align-items: center;
+  display: inline-flex;
+  min-width: 0;
+  position: relative;
+  width: 100%;
+}
+
+.shared-calendar-display {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 1%;
+}
+
+.shared-calendar-storage {
+  display: none !important;
+}
+
+.shared-calendar-trigger {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  color: #596579;
+  cursor: pointer;
+  display: inline-flex;
+  flex: 0 0 30px;
+  height: 30px;
+  justify-content: center;
+  margin-left: 3px;
+  padding: 0;
+}
+
+.shared-calendar-trigger:hover:not(:disabled),
+.shared-calendar-trigger:focus-visible {
+  background: #e8f4f4;
+  color: #087e85;
+  outline: none;
+}
+
+.shared-calendar-trigger:disabled {
+  cursor: default;
+  opacity: .45;
+}
+
+.shared-calendar-trigger svg {
+  fill: none;
+  height: 17px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.65;
+  width: 17px;
+}
+
+.shared-calendar-popover {
+  background: #fff;
+  border: 1px solid #d8dee7;
+  border-radius: 11px;
+  box-shadow: 0 8px 28px rgba(24, 39, 60, .2);
+  box-sizing: border-box;
+  color: #293347;
+  font: 13px/1.35 "Inter", "Segoe UI", Arial, sans-serif;
+  padding: 10px 9px 8px;
+  position: fixed;
+  width: 298px;
+  z-index: 30000;
+}
+
+.shared-calendar-header {
+  align-items: center;
+  display: grid;
+  grid-template-columns: 30px 1fr 30px;
+  height: 32px;
+  margin: 0 1px 6px;
+}
+
+.shared-calendar-header button,
+.shared-calendar-footer button {
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+}
+
+.shared-calendar-nav {
+  align-items: center;
+  border-radius: 50% !important;
+  color: #627083;
+  display: inline-flex;
+  height: 27px;
+  justify-content: center;
+  padding: 0 !important;
+  width: 27px;
+}
+
+.shared-calendar-nav:hover {
+  background: #eef3f6 !important;
+  color: #087f86;
+}
+
+.shared-calendar-nav svg {
+  fill: none;
+  height: 15px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+  width: 15px;
+}
+
+.shared-calendar-month {
+  align-items: center;
+  color: #46505f;
+  display: flex;
+  font-size: 14px !important;
+  font-weight: 650 !important;
+  gap: 6px;
+  justify-content: center;
+  padding: 5px 8px !important;
+}
+
+.shared-calendar-month span {
+  color: #7b8491;
+  font-size: 12px;
+}
+
+.shared-calendar-grid {
+  display: grid;
+  grid-template-columns: 24px repeat(7, minmax(0, 1fr));
+  grid-auto-rows: 34px;
+  place-items: center;
+  width: 100%;
+}
+
+.shared-calendar-weekday {
+  align-items: center;
+  background: #f5f6f7;
+  color: #5a6472;
+  display: flex;
+  font-size: 12px;
+  font-weight: 650;
+  height: 100%;
+  justify-content: center;
+  width: 100%;
+}
+
+.shared-calendar-week-heading,
+.shared-calendar-week-number {
+  color: #8993a0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+
+.shared-calendar-day {
+  align-items: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  color: #303a49;
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  height: 29px;
+  justify-content: center;
+  padding: 0;
+  width: 29px;
+}
+
+.shared-calendar-day:hover:not(:disabled) {
+  background: #e8f4f4;
+  color: #087f86;
+}
+
+.shared-calendar-day.is-outside {
+  color: #aab1bb;
+}
+
+.shared-calendar-day.is-today:not(.is-selected) {
+  border-color: #0b9ca0;
+  color: #087e85;
+}
+
+.shared-calendar-day.is-selected {
+  background: #ef5661;
+  border-color: #ef5661;
+  box-shadow: 0 0 0 4px #d9f0ef;
+  color: #fff;
+  font-weight: 650;
+}
+
+.shared-calendar-day:disabled {
+  cursor: default;
+  opacity: .35;
+}
+
+.shared-calendar-time {
+  align-items: center;
+  border-top: 1px solid #edf0f3;
+  color: #5b6674;
+  display: flex;
+  font-size: 12px;
+  gap: 10px;
+  justify-content: space-between;
+  margin-top: 4px;
+  padding: 8px 4px 2px;
+}
+
+.shared-calendar-time input {
+  border: 1px solid #d4dbe4;
+  border-radius: 5px;
+  color: #293347;
+  font: inherit;
+  min-height: 28px;
+  padding: 3px 6px;
+  width: 100px;
+}
+
+.shared-calendar-footer {
+  align-items: center;
+  border-top: 1px solid #edf0f3;
+  display: flex;
+  justify-content: space-between;
+  margin-top: 5px;
+  padding: 8px 4px 1px;
+}
+
+.shared-calendar-footer button {
+  color: #1680bd;
+  font-size: 12px;
+  padding: 2px 4px;
+}
+
+.shared-calendar-footer button:hover {
+  color: #087f86;
+  text-decoration: underline;
+}
+
+.shared-calendar-footer button:disabled {
+  color: #aab1bb;
+  cursor: default;
+  text-decoration: none;
+}
+
+.shared-calendar-display:focus {
+  outline-color: #39a9aa;
+}
+
+.calendar-navigation .shared-calendar-control {
+  min-height: 36px;
+  width: 145px;
+}
+
+.todo-quick-form .shared-calendar-control {
+  border-bottom: 1px solid #d9dee2;
+}
+
+@media (max-width: 360px) {
+  .shared-calendar-popover {
+    width: min(298px, calc(100vw - 16px));
+  }
+}

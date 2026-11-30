@@ -6,7 +6,7 @@
         contacts: [], totalContacts: 0, products: [], totalProducts: 0, inventoryOptions: {}, stockMoves: [], totalStockMoves: 0, currentStockMove: null,
         stockLevels: [], inventoryValuation: [], inventoryValuationTotal: 0, inventoryAccounting: null, inventoryClosingReport: null, currentInventoryClosing: null, inventoryCycleCounts: [], inventoryCycleCountTotal: 0, currentAccountingMove: null, inventoryCycleCountOptions: { locations: [], assignees: [] }, moveProducts: [], inventoryView: 'products', productCatalogView: 'catalog', sharedProductCatalog: null, sharedCatalogSearchTimer: null, companyRecords: [], lookup: {}, defaultCompanyId: null, defaultWarehouseId: null,
         crmRecords: [], totalCrmRecords: 0, crmOptions: {}, crmConfiguration: null, crmContactFilter: null, currentCrmLead: null,
-        salesRecords: [], totalSalesRecords: 0, salesOptions: {}, currentSalesOrder: null,
+        salesRecords: [], totalSalesRecords: 0, salesOffset: 0, salesLimit: 50, salesRequestSequence: 0, salesSortBy: 'date', salesSortDirection: 'desc', salesOptions: {}, currentSalesOrder: null,
         contracts: { records: [], total: 0, options: {}, current: null },
         commissionPlans: [], commissionPlanOptions: {},
         invoices: [], totalInvoices: 0, invoicingOptions: {}, currentInvoice: null, currentPayment: null,
@@ -17,7 +17,7 @@
         contactMessageType: 'message',
         userRecords: [], currentUserProfile: null, userPermissionCatalog: [], userSessionOffset: 0, userSessionTotal: 0, userSessionLimit: 40,
         approvalApprovers: [], approvalPolicyRecords: [], approvalRecords: [],
-        accountingOptions: {}, accountingRecords: [], accountingReport: 'trial_balance', accountingTotal: 0,
+        accountingOptions: {}, accountingRecords: [], accountingReport: 'trial_balance', accountingTotal: 0, accountingDashboard: null,
         accountingView: 'overview', manualEntryOptions: {}, manualEntries: [], manualEntryTotal: 0, currentManualEntry: null,
         bankStatementOptions: {}, bankStatements: [], bankStatementTotal: 0, bankStatementDetail: null, bankStatementLineTotal: 0, bankStatementCandidates: [], currentStatementLine: null,
         todoOptions: {}, todoRecords: [], todoTotal: 0, todoStageCounts: {}, todoOffset: 0, todoState: 'open', todoCompanyId: null, currentTodo: null, todoFoldedStages: new Set(),
@@ -30,6 +30,10 @@
     };
     const $ = (selector, root = document) => root.querySelector(selector);
     const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+    const ROUTABLE_PAGES = new Set([
+        'dashboards', 'contacts', 'contracts', 'appointments', 'crm', 'todo',
+        'sales', 'purchase', 'invoicing', 'accounting', 'inventory', 'settings',
+    ]);
     const configuredBasePath = document.querySelector('meta[name="erp-base-path"]')?.content || '';
     const appUrl = (path) => path.startsWith('/') && !path.startsWith('//') ? `${configuredBasePath}${path}` : path;
     const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
@@ -87,6 +91,42 @@
     }
 
     function can(permission) { return state.superuser || state.permissions.has(permission); }
+    function canOpenPage(page) {
+        const access = {
+            dashboards: () => can('dashboards.read'),
+            contacts: () => can('contacts.read') || can('contact_master_data.create'),
+            contracts: () => can('contracts.read'),
+            appointments: () => can('appointments.read'),
+            crm: () => can('crm.read'),
+            todo: () => can('todo.read'),
+            sales: () => can('sales.read'),
+            purchase: () => can('purchase.read'),
+            invoicing: () => can('invoicing.read'),
+            accounting: () => can('accounting.read'),
+            inventory: () => can('inventory.read'),
+            settings: () => can('settings.read'),
+        };
+        return Boolean(access[page]?.());
+    }
+    function pageFromLocation() {
+        let page = '';
+        try { page = decodeURIComponent(window.location.hash.slice(1)).replace(/^\/+|\/+$/g, '').split(/[/?]/, 1)[0]; }
+        catch { return null; }
+        return ROUTABLE_PAGES.has(page) && canOpenPage(page) ? page : null;
+    }
+    function syncPageLocation(page, mode) {
+        if (!ROUTABLE_PAGES.has(page) || mode === 'none') return;
+        const hash = `#${page}`;
+        if (window.location.hash === hash) return;
+        const url = `${window.location.pathname}${window.location.search}${hash}`;
+        if (mode === 'replace') window.history.replaceState({ erpPage: page }, '', url);
+        else window.history.pushState({ erpPage: page }, '', url);
+    }
+    function restorePageFromLocation() {
+        if (!state.user) return;
+        const page = pageFromLocation();
+        if (page && page !== state.page) selectPage(page, { historyMode: 'none' });
+    }
     function currencyDecimals(currencyCode) {
         if (state.manualEntryOptions.company?.currency_code === currencyCode && Number.isInteger(Number(state.manualEntryOptions.company?.decimal_places))) {
             return Math.max(0, Math.min(4, Number(state.manualEntryOptions.company.decimal_places)));
@@ -285,9 +325,10 @@
         $('#notification-dialog').showModal();
         try { await loadNotifications(); } catch (error) { showMessage($('#notification-message'), error.message, true); }
     }
-    function selectPage(page) {
+    function selectPage(page, { historyMode = 'push', waitForLoad = false } = {}) {
         if (page === 'contacts' && !can('contacts.read') && !can('contact_master_data.create')) return;
         state.page = page;
+        syncPageLocation(page, historyMode);
         $('#login-page').hidden = true;
         $('#workspace').hidden = false;
         $('#contacts-page').hidden = page !== 'contacts';
@@ -381,7 +422,9 @@
             initializePurchase().catch((error) => showMessage($('#purchase-message'), error.message, true));
         } else if (page === 'inventory') {
             setPageTitle('Inventory', 'Products, stock operations, traceability, and company-specific on-hand quantities.');
-            initializeInventory().catch((error) => showMessage($('#inventory-message'), error.message, true));
+            const loading = initializeInventory();
+            if (waitForLoad) return loading;
+            loading.catch((error) => showMessage($('#inventory-message'), error.message, true));
         } else if (page === 'products') {
             setPageTitle('Products', 'Create product master records for companies where you have Products create access.');
             initializeProductCatalog().catch((error) => showMessage($('#inventory-message'), error.message, true));
@@ -392,7 +435,9 @@
         } else if (page === 'invoicing') {
             setPageTitle('Invoicing', 'Customer invoices, credit notes, payments, and balanced accounting entries.');
             $('#page-actions').replaceChildren();
-            initializeInvoicing().catch((error) => showMessage($('#invoicing-message'), error.message, true));
+            const loading = initializeInvoicing();
+            if (waitForLoad) return loading;
+            loading.catch((error) => showMessage($('#invoicing-message'), error.message, true));
         } else if (page === 'accounting') {
             setPageTitle('Accounting', 'A connected workspace for customer and vendor documents, journal entries, reconciliation, and financial reports.');
             const add = document.createElement('button'); add.id = 'accounting-new-entry-action'; add.className = 'button button-primary'; add.type = 'button'; add.textContent = 'New Journal Entry';
@@ -428,6 +473,16 @@
         state.notifications = []; state.notificationTotal = 0; state.notificationUnread = 0;
         setHeader(); $('#workspace').hidden = true; $('#login-page').hidden = false;
         showMessage($('#system-notice'), 'Sign in to load company and contact data.');
+    }
+    async function openInventoryMoveForCompany(moveId, companyId) {
+        if (companyId) $('#inventory-company').value = String(companyId);
+        try {
+            await selectPage('inventory', { waitForLoad: true });
+            selectInventoryView('moves');
+            await openStockMove(Number(moveId));
+        } catch (error) {
+            showMessage($('#inventory-message'), error.message, true);
+        }
     }
     async function loadSession() {
         const result = await api('/api/v1/auth/session');
@@ -500,21 +555,13 @@
             const button = $(`.nav-button[data-page="${page}"]`);
             if (button) button.hidden = true;
         }
-        if (!can('contacts.read')) {
-            if (can('dashboards.read')) selectPage('dashboards');
-            else if (can('crm.read')) selectPage('crm');
-            else if (can('contracts.read')) selectPage('contracts');
-            else if (can('appointments.read')) selectPage('appointments');
-            else if (can('todo.read')) selectPage('todo');
-            else if (can('sales.read')) selectPage('sales');
-            else if (can('purchase.read')) selectPage('purchase');
-            else if (can('invoicing.read')) selectPage('invoicing');
-            else if (can('accounting.read')) selectPage('accounting');
-            else if (can('inventory.read')) selectPage('inventory');
-            else if (can('contact_master_data.create')) selectPage('contacts');
-            else if (can('settings.read')) selectPage('settings');
-            else throw new Error('This account has no enabled application access.');
-        } else selectPage('contacts');
+        const fallbackPage = canOpenPage('contacts') ? 'contacts' : [
+            'dashboards', 'crm', 'contracts', 'appointments', 'todo', 'sales',
+            'purchase', 'invoicing', 'accounting', 'inventory', 'settings',
+        ].find(canOpenPage);
+        const initialPage = pageFromLocation() || fallbackPage;
+        if (!initialPage) throw new Error('This account has no enabled application access.');
+        selectPage(initialPage, { historyMode: 'replace' });
         if (can('todo.read')) {
             try { await loadNotifications(); } catch (error) { console.warn('Notification inbox could not be refreshed.', error); }
             if (!state.notificationPollTimer) state.notificationPollTimer = window.setInterval(() => { if (state.user && can('todo.read')) loadNotifications().catch((error) => console.warn('Notification polling failed.', error)); }, 60000);
@@ -1093,7 +1140,7 @@
         const priceCell=row.insertCell(); const price=document.createElement('input'); price.name='unit_price'; price.type='number'; price.min='0'; price.step='0.000001'; price.value=line?.unit_price || '0'; priceCell.append(price);
         const discountCell=row.insertCell(); const discount=document.createElement('input'); discount.name='discount_percent'; discount.type='number'; discount.min='0'; discount.max='100'; discount.step='0.0001'; discount.value=line?.discount_percent || '0'; discountCell.append(discount);
         const taxCell=row.insertCell(); const tax=document.createElement('select'); tax.name='tax_id'; tax.add(new Option('No Tax','')); for (const item of state.salesOptions.taxes || []) tax.add(new Option(`${item.name} · ${Number(item.amount)}%${Number(item.price_included)?' incl.':''}`,String(item.id))); taxCell.append(tax);
-        const removeCell=row.insertCell(); const remove=document.createElement('button'); remove.type='button'; remove.className='remove-row'; remove.textContent='Remove'; remove.addEventListener('click',()=>row.remove()); removeCell.append(remove);
+        const removeCell=row.insertCell(); const remove=document.createElement('button'); remove.type='button'; remove.className='remove-row shared-line-delete'; remove.innerHTML='<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 5h9M6 5V3.5h4V5m-5.5 0 .6 8h5.8l.6-8M6.7 7.2v3.9m2.6-3.9v3.9"/></svg>'; remove.setAttribute('aria-label','Remove quotation template line'); remove.title='Remove line'; remove.addEventListener('click',()=>row.remove()); removeCell.append(remove);
         const fillUnits=(selected='')=>{const item=state.salesOptions.products?.find((candidate)=>Number(candidate.id)===Number(product.value));uom.replaceChildren(new Option('Select unit',''));if(!item)return;for(const unit of state.salesOptions.units||[])if(Number(unit.category_id)===Number(item.category_id))uom.add(new Option(`${unit.name} (${unit.abbreviation})`,String(unit.id)));uom.value=String(selected||item.uom_id);};
         product.addEventListener('change',()=>{const item=state.salesOptions.products?.find((candidate)=>Number(candidate.id)===Number(product.value));if(item){description.value=item.name;price.value=item.list_price;fillUnits();}});
         if(line){product.value=String(line.product_id);description.value=line.description||line.product_name||'';fillUnits(line.uom_id);tax.value=line.tax_id?String(line.tax_id):'';}
@@ -1122,11 +1169,17 @@
     }
 
     async function loadSalesRecords() {
+        const requestSequence = ++state.salesRequestSequence;
         showMessage($('#sales-message'));
         const companyId = $('#sales-company').value;
-        if (!companyId) { state.salesRecords = []; state.totalSalesRecords = 0; renderSalesRecords(); showMessage($('#sales-message'), 'Choose an allowed company to view quotations.'); return; }
-        const query = new URLSearchParams({ company_id: companyId, state: $('#sales-state').value, q: $('#sales-search').value.trim(), limit: '100', offset: '0' });
+        if (!companyId) { state.salesRecords = []; state.totalSalesRecords = 0; state.salesOffset = 0; renderSalesRecords(); showMessage($('#sales-message'), 'Choose an allowed company to view quotations.'); return; }
+        const query = new URLSearchParams({ company_id: companyId, state: $('#sales-state').value, q: $('#sales-search').value.trim(), sort_by: state.salesSortBy, sort_direction: state.salesSortDirection, limit: String(state.salesLimit), offset: String(state.salesOffset) });
         const result = await api('/api/v1/sales?' + query);
+        if (requestSequence !== state.salesRequestSequence) return;
+        if (state.salesOffset > 0 && state.salesOffset >= Number(result.total || 0)) {
+            state.salesOffset = Math.max(0, Math.floor((Number(result.total || 0) - 1) / state.salesLimit) * state.salesLimit);
+            return loadSalesRecords();
+        }
         state.salesRecords = result.records || []; state.totalSalesRecords = Number(result.total || 0); renderSalesRecords();
     }
 
@@ -1150,8 +1203,44 @@
             const deliveryCount = Number(order.delivery_move_count || 0); const delivered = Number(order.delivered_move_count || 0); row.insertCell().textContent = deliveryCount ? `${delivered}/${deliveryCount} moves done` : (order.state === 'sale' ? 'No goods delivery' : '—');
             const status = document.createElement('span'); status.className = `status-pill ${order.state === 'sale' ? 'done' : order.state === 'cancelled' ? 'cancelled' : order.state === 'sent' ? 'confirmed' : ''}`; status.textContent = order.state === 'draft' ? 'Quotation' : order.state === 'sent' ? 'Quotation Sent' : order.state === 'sale' ? 'Sales Order' : 'Cancelled'; row.insertCell().append(status);
             const action = row.insertCell(); const open = document.createElement('button'); open.type = 'button'; open.className = 'button button-small'; open.textContent = 'Open'; open.addEventListener('click', () => openSalesOrder(Number(order.id))); action.append(open);
+            if (order.state === 'draft' && can('sales.write')) {
+                const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'button button-small button-danger'; remove.textContent = 'Delete'; remove.title = 'Delete draft quotation';
+                remove.addEventListener('click', () => deleteSalesOrder(Number(order.id), order.name, remove)); action.append(remove);
+            }
         }
-        $('#sales-total').textContent = `${state.totalSalesRecords} quotation${state.totalSalesRecords === 1 ? '' : 's'} / order${state.totalSalesRecords === 1 ? '' : 's'}`;
+        const first = state.totalSalesRecords ? state.salesOffset + 1 : 0;
+        const last = Math.min(state.salesOffset + state.salesRecords.length, state.totalSalesRecords);
+        $('#sales-total').textContent = `${first}–${last} of ${state.totalSalesRecords} Sales documents`;
+        $('#sales-page-prev').disabled = state.salesOffset <= 0;
+        $('#sales-page-next').disabled = state.salesOffset + state.salesLimit >= state.totalSalesRecords;
+        $$('[data-sales-sort-header]').forEach((header) => {
+            const key = header.dataset.salesSortHeader;
+            const active = key === state.salesSortBy;
+            header.setAttribute('aria-sort', active ? (state.salesSortDirection === 'asc' ? 'ascending' : 'descending') : 'none');
+            const button = header.querySelector('[data-sales-sort]');
+            if (button) button.textContent = `${button.dataset.label}${active ? (state.salesSortDirection === 'asc' ? ' ↑' : ' ↓') : ''}`;
+        });
+    }
+
+    function sortSalesRecords(key) {
+        if (state.salesSortBy === key) state.salesSortDirection = state.salesSortDirection === 'asc' ? 'desc' : 'asc';
+        else { state.salesSortBy = key; state.salesSortDirection = key === 'date' ? 'desc' : 'asc'; }
+        state.salesOffset = 0;
+        loadSalesRecords().catch((error) => showMessage($('#sales-message'), error.message, true));
+    }
+
+    async function deleteSalesOrder(id, name, button) {
+        if (!can('sales.write') || !window.confirm(`Delete draft quotation ${name}? This cannot be undone.`)) return;
+        button.disabled = true;
+        try {
+            await api(`/api/v1/sales/${id}`, { method: 'DELETE', body: JSON.stringify({}) });
+            if (Number(state.currentSalesOrder?.id) === id) { $('#sales-dialog').close(); state.currentSalesOrder = null; }
+            await loadSalesRecords();
+            showMessage($('#sales-message'), `Draft quotation ${name} deleted.`);
+        } catch (error) {
+            button.disabled = false;
+            showMessage($('#sales-message'), error.message, true);
+        }
     }
 
     async function openCommissionPlans() {
@@ -1272,7 +1361,7 @@
         for (const item of state.salesOptions.taxes || []) tax.add(new Option(`${item.name} · ${Number(item.amount)}%${Number(item.price_included) ? ' incl.' : ''}`, String(item.id)));
         taxCell.append(tax);
         const subtotalCell = row.insertCell(); subtotalCell.className = 'sales-line-subtotal';
-        const removeCell = row.insertCell(); const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'remove-row sales-line-remove'; remove.textContent = 'Remove'; remove.addEventListener('click', () => { row.remove(); calculateSalesTotals(); }); removeCell.append(remove);
+        const removeCell = row.insertCell(); const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'remove-row sales-line-remove shared-line-delete'; remove.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 5h9M6 5V3.5h4V5m-5.5 0 .6 8h5.8l.6-8M6.7 7.2v3.9m2.6-3.9v3.9"/></svg>'; remove.setAttribute('aria-label', 'Remove sales line'); remove.title = 'Remove line'; remove.addEventListener('click', () => { row.remove(); calculateSalesTotals(); }); removeCell.append(remove);
         if (line) { product.value = String(line.product_id); description.value = line.description || line.product_name || ''; tax.value = line.tax_id ? String(line.tax_id) : ''; }
         let currentUomFactor = 1;
         const fillLineUom = (selectedId = '') => {
@@ -1315,12 +1404,12 @@
             untaxed += subtotal; taxAmount += taxValue; total += lineTotal;
             row.querySelector('.sales-line-subtotal').textContent = subtotal.toFixed(2);
         }
-        $('#sales-untaxed').textContent = untaxed.toFixed(2); $('#sales-tax').textContent = taxAmount.toFixed(2); $('#sales-total-amount').textContent = total.toFixed(2);
+        $('#sales-total-amount').textContent = total.toFixed(2);
     }
 
     async function openSalesOrder(id = null, prefill = {}) {
         if (!can('sales.read')) return;
-        const dialog = $('#sales-dialog'); const form = $('#sales-form'); form.reset(); form.dataset.id = ''; $('#sales-template').dataset.previousTemplateId=''; $('#sales-lines').replaceChildren(); state.currentSalesOrder = null;
+        const dialog = $('#sales-dialog'); const form = $('#sales-form'); form.reset(); form.dataset.id = ''; $('#sales-template').dataset.previousTemplateId=''; $('#sales-lines').replaceChildren(); state.currentSalesOrder = null; $('#sales-print').hidden = true;
         $('#sales-dialog-title').textContent = id ? 'Loading Quotation…' : 'New Quotation'; $('#sales-deliveries').hidden = true; $('#sales-deliveries').replaceChildren(); setFormError('sales-form-error');
         try {
             const order = id ? (await api(`/api/v1/sales/${id}`)).order : null; state.currentSalesOrder = order;
@@ -1353,6 +1442,7 @@
                 if (!$('#sales-lines').children.length) addSalesLine();
             }
             const editable = !order || order.state === 'draft';
+            $('#sales-print').hidden = !order;
             $$('input,select,textarea', form).forEach((control) => { control.disabled = !editable; });
             $$('.sales-line-remove', form).forEach((button) => { button.disabled = !editable; });
             $$('.sales-line .shared-catalog-line-button', form).forEach((button) => { button.hidden = !editable || !can('sales.write'); });
@@ -1385,7 +1475,7 @@
         for (const move of moves) {
             const item = document.createElement('div'); const label = move.return_of_move_id ? `Customer Return${move.return_of_reference ? ` · from ${move.return_of_reference}` : ''}` : 'Delivery';
             const summary = document.createElement('span'); summary.textContent = `${label} · ${move.reference || 'Stock Move'} · ${move.product_name} · ${move.state} · ${move.done_quantity}/${move.demand_quantity}${move.return_reason ? ` · ${move.return_reason}` : ''}`; item.append(summary);
-            if (can('inventory.read')) { const open = document.createElement('button'); open.type = 'button'; open.className = 'button button-small'; open.textContent = move.return_of_move_id ? 'Open Return' : 'Open Delivery'; open.addEventListener('click', async () => { const companyId = state.currentSalesOrder?.company_id; $('#sales-dialog').close(); selectPage('inventory'); if (companyId) $('#inventory-company').value = String(companyId); await initializeInventory(); selectInventoryView('moves'); await openStockMove(Number(move.id)); }); item.append(open); }
+            if (can('inventory.read')) { const open = document.createElement('button'); open.type = 'button'; open.className = 'button button-small'; open.textContent = move.return_of_move_id ? 'Open Return' : 'Open Delivery'; open.addEventListener('click', () => { const companyId = state.currentSalesOrder?.company_id; $('#sales-dialog').close(); openInventoryMoveForCompany(move.id, companyId); }); item.append(open); }
             list.append(item);
         }
         panel.append(list);
@@ -1496,7 +1586,7 @@
 
     function addPurchaseLine(line = null) {
         const row=document.createElement('div');row.className='purchase-line';
-        row.innerHTML='<label>Product<select name="product_id" required><option value="">Select purchasable product</option></select><button type="button" class="button button-small shared-catalog-line-button" data-purchase-line-catalog>Browse Catalog</button></label><label>Description<input name="description" maxlength="500" placeholder="Product description"></label><label>Quantity<input name="quantity" type="number" min="0.000001" step="0.000001" value="1" required></label><label>Unit<select name="uom_id" required><option value="">Select unit</option></select></label><label>Unit Price<input name="unit_price" type="number" min="0" step="0.000001" value="0" required></label><label>Discount %<input name="discount_percent" type="number" min="0" max="100" step="0.0001" value="0"></label><label>Purchase Tax<select name="tax_id"><option value="">No tax</option></select></label><button type="button" class="button button-small purchase-line-remove" aria-label="Remove line">Remove</button>';
+        row.innerHTML='<label>Product<select name="product_id" required><option value="">Select purchasable product</option></select><button type="button" class="button button-small shared-catalog-line-button" data-purchase-line-catalog>Browse Catalog</button></label><label>Description<input name="description" maxlength="500" placeholder="Product description"></label><label>Quantity<input name="quantity" type="number" min="0.000001" step="0.000001" value="1" required></label><label>Unit<select name="uom_id" required><option value="">Select unit</option></select></label><label>Unit Price<input name="unit_price" type="number" min="0" step="0.000001" value="0" required></label><label>Discount %<input name="discount_percent" type="number" min="0" max="100" step="0.0001" value="0"></label><label>Purchase Tax<select name="tax_id"><option value="">No tax</option></select></label><button type="button" class="button button-small purchase-line-remove shared-line-delete" aria-label="Remove line" title="Remove line"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 5h9M6 5V3.5h4V5m-5.5 0 .6 8h5.8l.6-8M6.7 7.2v3.9m2.6-3.9v3.9"/></svg></button>';
         const product=row.querySelector('[name="product_id"]');
         for(const item of state.purchaseOptions.products||[]) product.add(new Option(`${item.name}${item.internal_reference?` · ${item.internal_reference}`:''}`,String(item.id)));
         const tax=row.querySelector('[name="tax_id"]');for(const item of state.purchaseOptions.taxes||[])tax.add(new Option(`${item.name} · ${Number(item.amount)}%`,String(item.id)));
@@ -1530,15 +1620,13 @@
     }
 
     async function openPurchaseDetail(id) {
-        if(!can('purchase.read'))return;setFormError('purchase-detail-error');try{const order=(await api(`/api/v1/purchase/${id}`)).order;state.currentPurchaseOrder=order;$('#purchase-detail-title').textContent=`${order.name} · ${order.supplier_name}`;const approvalText=order.approval?.status==='pending'?` · Waiting for approval (layer ${order.approval.current_sequence}/${order.approval.steps.length})`:order.approval?.status==='approved'?' · Approved; confirm again to create receipt records':order.approval?.status==='rejected'?' · Approval rejected':'';$('#purchase-detail-summary').textContent=`${order.state.toUpperCase()}${approvalText} · ${order.order_date} · ${order.currency_code} ${Number(order.total_amount).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})} · Vendor Ref ${order.vendor_reference||'—'} · Buyer ${order.buyer_name||'Unassigned'} · Terms ${order.payment_terms_name||'—'} · Billing ${order.bill_control_policy}${Number(order.three_way_match)?' · Three-way match':''}`;
+        if(!can('purchase.read'))return;$('#purchase-print').hidden=true;setFormError('purchase-detail-error');try{const order=(await api(`/api/v1/purchase/${id}`)).order;state.currentPurchaseOrder=order;$('#purchase-print').hidden=false;$('#purchase-detail-title').textContent=`${order.name} · ${order.supplier_name}`;const approvalText=order.approval?.status==='pending'?` · Waiting for approval (layer ${order.approval.current_sequence}/${order.approval.steps.length})`:order.approval?.status==='approved'?' · Approved; confirm again to create receipt records':order.approval?.status==='rejected'?' · Approval rejected':'';$('#purchase-detail-summary').textContent=`${order.state.toUpperCase()}${approvalText} · ${order.order_date} · ${order.currency_code} ${Number(order.total_amount).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})} · Vendor Ref ${order.vendor_reference||'—'} · Buyer ${order.buyer_name||'Unassigned'} · Terms ${order.payment_terms_name||'—'} · Billing ${order.bill_control_policy}${Number(order.three_way_match)?' · Three-way match':''}`;
             const lines=$('#purchase-detail-lines');lines.replaceChildren();for(const line of order.lines||[]){const row=lines.insertRow();row.insertCell().textContent=line.description||line.product_name;row.insertCell().textContent=`${line.quantity} ${line.uom_abbreviation||''}`;row.insertCell().textContent=`${line.received_quantity||'0'} ${line.uom_abbreviation||''}`;row.insertCell().textContent=`${line.billed_quantity||'0'} ${line.uom_abbreviation||''}`;row.insertCell().textContent=formatCurrencyAmount(line.unit_price,order.currency_code);row.insertCell().textContent=`${line.tax_name_snapshot||'—'} ${Number(line.tax_rate_snapshot||0)}%`;row.insertCell().textContent=formatCurrencyAmount(line.total,order.currency_code);}
-            const receipts=$('#purchase-detail-receipts');receipts.replaceChildren();if(!order.receipts?.length){const row=receipts.insertRow();const cell=row.insertCell();cell.colSpan=6;cell.className='empty-cell';cell.textContent='Receipts are created when this RFQ is confirmed.';}for(const move of order.receipts||[]){const row=receipts.insertRow();row.insertCell().textContent=move.return_of_move_id?`${move.reference} · Return to supplier from ${move.return_of_reference||'receipt'}`:move.reference;row.insertCell().textContent=move.product_name;row.insertCell().textContent=move.demand_quantity;row.insertCell().textContent=move.done_quantity;row.insertCell().textContent=move.state;const cell=row.insertCell();if(can('inventory.read')){const open=document.createElement('button');open.type='button';open.className='button button-small';open.textContent=move.return_of_move_id?'Open Return':'Open Receipt';open.addEventListener('click',()=>{const moveId=Number(move.id);$('#purchase-detail-dialog').close();selectPage('inventory');openStockMove(moveId);});cell.append(open);}else cell.textContent='—';}
+            const receipts=$('#purchase-detail-receipts');receipts.replaceChildren();if(!order.receipts?.length){const row=receipts.insertRow();const cell=row.insertCell();cell.colSpan=6;cell.className='empty-cell';cell.textContent='Receipts are created when this RFQ is confirmed.';}for(const move of order.receipts||[]){const row=receipts.insertRow();row.insertCell().textContent=move.return_of_move_id?`${move.reference} · Return to supplier from ${move.return_of_reference||'receipt'}`:move.reference;row.insertCell().textContent=move.product_name;row.insertCell().textContent=move.demand_quantity;row.insertCell().textContent=move.done_quantity;row.insertCell().textContent=move.state;const cell=row.insertCell();if(can('inventory.read')){const open=document.createElement('button');open.type='button';open.className='button button-small';open.textContent=move.return_of_move_id?'Open Return':'Open Receipt';open.addEventListener('click',()=>{const moveId=Number(move.id);$('#purchase-detail-dialog').close();openInventoryMoveForCompany(moveId,order.company_id);});cell.append(open);}else cell.textContent='—';}
             const bills=$('#purchase-detail-bills');bills.replaceChildren();if(!order.bills?.length){const row=bills.insertRow();const cell=row.insertCell();cell.colSpan=8;cell.className='empty-cell';cell.textContent='No vendor bill created yet.';}for(const bill of order.bills||[]){const row=bills.insertRow();const name=row.insertCell();const openName=document.createElement('button');openName.type='button';openName.className='contact-link';openName.textContent=bill.name;openName.addEventListener('click',()=>openVendorBill(Number(bill.id)));name.append(openName);row.insertCell().textContent=bill.bill_date;row.insertCell().textContent=bill.due_date;row.insertCell().textContent=formatCurrencyAmount(bill.total_amount,order.currency_code);row.insertCell().textContent=formatCurrencyAmount(bill.amount_residual,order.currency_code);row.insertCell().textContent=bill.state;row.insertCell().textContent=bill.payment_state;const cell=row.insertCell();const open=document.createElement('button');open.type='button';open.className='button button-small';open.textContent='Open Bill';open.addEventListener('click',()=>openVendorBill(Number(bill.id)));cell.append(open);}
-            const active=['draft','sent'].includes(order.state);$('#purchase-edit').hidden=!active||!can('purchase.write');$('#purchase-send').hidden=!active||!can('purchase.write');$('#purchase-confirm').hidden=!active||!can('purchase.confirm')||!can('inventory.write');$('#purchase-create-bill').hidden=order.state!=='purchase'||!can('invoicing.write');$('#purchase-detail-dialog').showModal();
+            const active=['draft','sent'].includes(order.state);$('#purchase-edit').hidden=!active||!can('purchase.write');$('#purchase-confirm').hidden=!active||!can('purchase.confirm')||!can('inventory.write');$('#purchase-create-bill').hidden=order.state!=='purchase'||!can('invoicing.write');$('#purchase-detail-dialog').showModal();
         }catch(error){setFormError('purchase-detail-error',error.message);$('#purchase-detail-dialog').showModal();}
     }
-
-    async function sendPurchaseOrder() {const order=state.currentPurchaseOrder;if(!order)return;try{await api(`/api/v1/purchase/${order.id}/send`,{method:'POST',body:JSON.stringify({})});await loadPurchaseRecords();await openPurchaseDetail(Number(order.id));}catch(error){setFormError('purchase-detail-error',error.message);}}
     async function confirmPurchaseOrder() {const order=state.currentPurchaseOrder;if(!order)return;try{const result=await api(`/api/v1/purchase/${order.id}/confirm`,{method:'POST',body:JSON.stringify({})});await loadPurchaseRecords();await openPurchaseDetail(Number(order.id));showMessage($('#purchase-message'),result.order.approval?.status==='pending'?'Approval requested. The purchase order remains unconfirmed, so no Inventory receipt was created.':'Purchase Order confirmed; linked Inventory receipt moves are ready.');}catch(error){setFormError('purchase-detail-error',error.message);}}
     async function createVendorBill() {const order=state.currentPurchaseOrder;if(!order)return;try{const result=await api(`/api/v1/purchase/${order.id}/bills`,{method:'POST',body:JSON.stringify({})});await loadPurchaseRecords();await openPurchaseDetail(Number(order.id));await openVendorBill(Number(result.bill.id));}catch(error){setFormError('purchase-detail-error',error.message);}}
 
@@ -1547,7 +1635,7 @@
     }
 
     async function openVendorBill(id) {
-        if(!can('invoicing.read'))return;setFormError('vendor-bill-error');try{const bill=(await api(`/api/v1/purchase/bills/${id}`)).bill;state.currentVendorBill=bill;$('#vendor-bill-title').textContent=`${bill.name} · ${bill.supplier_name}`;$('#vendor-bill-summary').textContent=`${bill.state.toUpperCase()} · ${bill.payment_state} · PO ${bill.purchase_order_name} · Vendor ref ${bill.vendor_reference||'—'} · Bill ${bill.bill_date} · Due ${bill.due_date} · Total ${formatCurrencyAmount(bill.total_amount,bill.currency_code)} · Paid ${formatCurrencyAmount(bill.amount_paid,bill.currency_code)} · Credit Applied ${formatCurrencyAmount(bill.amount_credited,bill.currency_code)} · Residual ${formatCurrencyAmount(bill.amount_residual,bill.currency_code)}`;const billEntry=$('#vendor-bill-accounting-entry');billEntry.replaceChildren();const billEntryLabel=document.createElement('strong');billEntryLabel.textContent='Accounting Entry: ';billEntry.append(billEntryLabel,accountingMoveLink(bill.accounting_move_id,bill.accounting_move_name,bill.accounting_move_state));
+        if(!can('invoicing.read'))return;$('#vendor-bill-print').hidden=true;setFormError('vendor-bill-error');try{const bill=(await api(`/api/v1/purchase/bills/${id}`)).bill;state.currentVendorBill=bill;$('#vendor-bill-print').hidden=false;$('#vendor-bill-title').textContent=`${bill.name} · ${bill.supplier_name}`;$('#vendor-bill-summary').textContent=`${bill.state.toUpperCase()} · ${bill.payment_state} · PO ${bill.purchase_order_name} · Vendor ref ${bill.vendor_reference||'—'} · Bill ${bill.bill_date} · Due ${bill.due_date} · Total ${formatCurrencyAmount(bill.total_amount,bill.currency_code)} · Paid ${formatCurrencyAmount(bill.amount_paid,bill.currency_code)} · Credit Applied ${formatCurrencyAmount(bill.amount_credited,bill.currency_code)} · Residual ${formatCurrencyAmount(bill.amount_residual,bill.currency_code)}`;const billEntry=$('#vendor-bill-accounting-entry');billEntry.replaceChildren();const billEntryLabel=document.createElement('strong');billEntryLabel.textContent='Accounting Entry: ';billEntry.append(billEntryLabel,accountingMoveLink(bill.accounting_move_id,bill.accounting_move_name,bill.accounting_move_state));
             const body=$('#vendor-bill-lines');body.replaceChildren();for(const line of bill.lines||[]){const row=body.insertRow();row.insertCell().textContent=line.description||line.product_name;row.insertCell().textContent=`${line.quantity} ${line.uom_name||''}`;row.insertCell().textContent=formatCurrencyAmount(line.unit_price,bill.currency_code);row.insertCell().textContent=`${line.tax_name_snapshot||'—'} ${Number(line.tax_rate_snapshot||0)}%`;row.insertCell().textContent=formatCurrencyAmount(line.total,bill.currency_code);}
             const journal=$('#vendor-bill-journal-lines');journal.replaceChildren();for(const line of bill.journal_items||[]){const row=journal.insertRow();row.insertCell().textContent=`${line.account_code} · ${line.account_name}`;row.insertCell().textContent=line.label;row.insertCell().textContent=formatCurrencyAmount(line.debit,bill.currency_code);row.insertCell().textContent=formatCurrencyAmount(line.credit,bill.currency_code);}if(!bill.journal_items?.length){const row=journal.insertRow();const cell=row.insertCell();cell.colSpan=4;cell.className='empty-cell';cell.textContent=bill.state==='draft'?'Posting creates balanced journal items.':'Accounting access is required to view journal items.';}
             const payments=$('#vendor-bill-payments');payments.replaceChildren();if(!bill.payments?.length){const row=payments.insertRow();const cell=row.insertCell();cell.colSpan=8;cell.className='empty-cell';cell.textContent='No payments registered.';}for(const payment of bill.payments||[]){const row=payments.insertRow();row.insertCell().textContent=payment.name;row.insertCell().textContent=payment.payment_date;row.insertCell().textContent=formatCurrencyAmount(payment.amount,bill.currency_code);row.insertCell().textContent=payment.state;row.insertCell().textContent=payment.bank_reference||'Not reconciled';row.insertCell().append(accountingMoveLink(payment.accounting_move_id,payment.accounting_move_name,payment.accounting_move_state));row.insertCell().append(accountingMoveLink(payment.bank_move_id,payment.bank_move_name,payment.bank_move_state));const cell=row.insertCell();if(payment.state==='in_payment'&&can('accounting.reconcile')&&can('accounting.post')){const match=document.createElement('button');match.type='button';match.className='button button-small';match.textContent='Match Bank';match.addEventListener('click',()=>openVendorBankMatch(Number(payment.id),payment));cell.append(match);}}
@@ -1680,7 +1768,7 @@
         const priceCell=row.insertCell();const price=document.createElement('input');price.name='unit_price';price.type='number';price.min='0';price.step='0.000001';price.required=true;price.value=initial.unit_price||'0';price.setAttribute('aria-label','Unit Price');priceCell.append(price);
         const discountCell=row.insertCell();const discount=document.createElement('input');discount.name='discount_percent';discount.type='number';discount.min='0';discount.max='100';discount.step='0.0001';discount.value=initial.discount_percent||'0';discount.setAttribute('aria-label','Discount percent');discountCell.append(discount);
         const taxCell=row.insertCell();const tax=document.createElement('select');tax.name='tax_id';tax.setAttribute('aria-label','Tax');fillSelect(tax,state.invoicingOptions?.taxes||[],{placeholder:'No Tax',keepValue:String(initial.tax_id||''),label:(item)=>`${item.name} · ${Number(item.amount)}%`});taxCell.append(tax);
-        const actionCell=row.insertCell();const remove=document.createElement('button');remove.type='button';remove.className='button button-small';remove.textContent='Remove';remove.setAttribute('aria-label','Remove invoice line');remove.addEventListener('click',()=>row.remove());actionCell.append(remove);
+        const actionCell=row.insertCell();const remove=document.createElement('button');remove.type='button';remove.className='button button-small shared-line-delete';remove.innerHTML='<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 5h9M6 5V3.5h4V5m-5.5 0 .6 8h5.8l.6-8M6.7 7.2v3.9m2.6-3.9v3.9"/></svg>';remove.setAttribute('aria-label','Remove invoice line');remove.title='Remove line';remove.addEventListener('click',()=>row.remove());actionCell.append(remove);
         const setProduct=(productId,keepUnit='')=>{const selected=(state.invoicingOptions?.service_products||[]).find((item)=>Number(item.id)===Number(productId));const units=(state.invoicingOptions?.units||[]).filter((item)=>selected&&Number(item.category_id)===Number(selected.category_id));fillSelect(unit,units,{placeholder:'Select unit',keepValue:String(keepUnit||selected?.uom_id||''),label:(item)=>item.name});if(selected){if(!description.value)description.value=selected.name;if(!initial.unit_price)price.value=Number(selected.list_price||0).toFixed(currencyDecimals(state.invoicingOptions.currency_code));}};
         product.addEventListener('change',()=>setProduct(product.value,''));if(product.value)setProduct(product.value,initial.uom_id||'');else fillSelect(unit,[],{placeholder:'Select service first'});
     }
@@ -1712,32 +1800,64 @@
         }catch(error){setFormError('direct-invoice-error',error.message);}finally{save.disabled=false;}
     }
 
-    function printInvoice() {
-        const invoice=state.currentInvoice;if(!invoice)return;
-        const popup=window.open('','_blank','width=1050,height=800');
-        if(!popup){setFormError('invoice-form-error','Allow pop-ups for this site to print the invoice.');return;}
-        const credit=invoice.document_type==='credit_note';
-        const printBalance=invoice.state==='posted'?invoice.amount_residual:invoice.total_amount;
-        const address=invoice.print_invoice_address||{};
-        const companyAddress=[invoice.print_company_street,invoice.print_company_street2,[invoice.print_company_postal_code,invoice.print_company_city].filter(Boolean).join(' '),invoice.print_company_state,invoice.print_company_country_code].filter(Boolean);
-        const contactAddress=[address.street,address.street2,[address.postal_code,address.city].filter(Boolean).join(' '),address.state,address.country_code].filter(Boolean);
-        const lines=(invoice.lines||[]).map((line)=>`<tr><td>${escapeHtml(line.product_name)}</td><td>${escapeHtml(line.description)}</td><td class="num">${escapeHtml(line.quantity)} ${escapeHtml(line.uom_name||'')}</td><td class="num">${escapeHtml(formatCurrencyAmount(line.unit_price,invoice.currency_code))}</td><td class="num">${escapeHtml(line.discount_percent||'0')}%</td><td>${escapeHtml(line.tax_name_snapshot?`${line.tax_name_snapshot} · ${Number(line.tax_rate_snapshot||0)}%`:'No Tax')}</td><td class="num">${escapeHtml(formatCurrencyAmount(line.subtotal,invoice.currency_code))}</td><td class="num">${escapeHtml(formatCurrencyAmount(line.tax_amount,invoice.currency_code))}</td><td class="num">${escapeHtml(formatCurrencyAmount(line.total,invoice.currency_code))}</td></tr>`).join('');
-        const payments=(invoice.payments||[]).map((payment)=>`<tr><td>${escapeHtml(payment.name)}</td><td>${escapeHtml(payment.payment_date)}</td><td>${escapeHtml(payment.journal_name)}</td><td>${escapeHtml(payment.state)}</td><td class="num">${escapeHtml(formatCurrencyAmount(payment.amount,invoice.currency_code))}</td></tr>`).join('');
-        const refunds=(invoice.refunds||[]).map((refund)=>`<tr><td>${escapeHtml(refund.name)}</td><td>${escapeHtml(refund.payment_date)}</td><td>${escapeHtml(refund.journal_name)}</td><td>${escapeHtml(refund.state)}</td><td class="num">${escapeHtml(formatCurrencyAmount(refund.amount,invoice.currency_code))}</td></tr>`).join('');
-        const companyName=invoice.print_company_legal_name||invoice.print_company_name||'Company';
-        const customerName=invoice.invoice_contact_name||invoice.customer_name;
-        const title=credit?'Customer Credit Note':'Customer Invoice';
-        const details=[['Document Number',invoice.name],['Invoice Date',invoice.invoice_date],['Due Date',credit?'—':invoice.due_date],['Origin',invoice.sales_order_name||'Direct'],['Status',invoice.state],['Currency',invoice.currency_code]];
-        const detailRows=details.map(([label,value])=>`<div><span>${escapeHtml(label)}</span><strong>${escapeHtml(value||'—')}</strong></div>`).join('');
-        const companyContacts=[invoice.print_company_email,invoice.print_company_phone,invoice.print_company_website].filter(Boolean).map(escapeHtml).join(' · ');
-        const customerContacts=[address.email||invoice.invoice_contact_email,address.phone||invoice.invoice_contact_phone].filter(Boolean).map(escapeHtml).join(' · ');
-        const paymentTable=payments?`<h2>Payments</h2><table><thead><tr><th>Payment</th><th>Date</th><th>Journal</th><th>Status</th><th class="num">Amount</th></tr></thead><tbody>${payments}</tbody></table>`:'';
-        const refundTable=refunds?`<h2>Refunds</h2><table><thead><tr><th>Refund</th><th>Date</th><th>Journal</th><th>Status</th><th class="num">Amount</th></tr></thead><tbody>${refunds}</tbody></table>`:'';
-        popup.document.open();
-        popup.document.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} · ${escapeHtml(invoice.name)}</title><style>@page{size:A4;margin:14mm}*{box-sizing:border-box}body{font:14px/1.45 Arial,sans-serif;color:#1f2937;margin:0}header{display:flex;justify-content:space-between;gap:24px;border-bottom:2px solid #805b78;padding-bottom:18px;margin-bottom:22px}.brand h1{font-size:24px;margin:0 0 5px}.brand p,.billto p{margin:2px 0;color:#4b5563}.doctype{text-align:right}.doctype h2{font-size:22px;margin:0 0 12px;color:#805b78}.meta{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 18px;text-align:left}.meta span{display:block;color:#6b7280;font-size:11px;text-transform:uppercase}.meta strong{display:block;margin-top:2px}.billto{margin:22px 0}.billto h3,h2{font-size:14px;margin:18px 0 8px}.status{display:inline-block;border-radius:20px;background:#edf4f4;padding:3px 10px;text-transform:capitalize}.reason{border-left:3px solid #805b78;padding:8px 12px;background:#f8f6f8}table{width:100%;border-collapse:collapse;margin:12px 0 20px}th,td{padding:8px 7px;border-bottom:1px solid #d9dee5;text-align:left;vertical-align:top}th{font-size:11px;text-transform:uppercase;background:#f4f6f8}.num{text-align:right;white-space:nowrap}.totals{width:min(350px,100%);margin:12px 0 20px auto}.totals div{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #e5e7eb}.totals .grand{font-size:17px;font-weight:bold;border-top:2px solid #374151;margin-top:5px;padding-top:9px}.foot{border-top:1px solid #d9dee5;margin-top:28px;padding-top:10px;color:#6b7280;font-size:11px}@media print{.no-print{display:none!important}tr{break-inside:avoid}thead{display:table-header-group}}</style></head><body><header><div class="brand"><h1>${escapeHtml(companyName)}</h1>${invoice.print_company_legal_name&&invoice.print_company_legal_name!==invoice.print_company_name?`<p>${escapeHtml(invoice.print_company_name)}</p>`:''}${invoice.print_company_tax_id?`<p>TIN: ${escapeHtml(invoice.print_company_tax_id)}</p>`:''}${companyAddress.map((part)=>`<p>${escapeHtml(part)}</p>`).join('')}${companyContacts?`<p>${companyContacts}</p>`:''}</div><div class="doctype"><h2>${escapeHtml(title)}</h2><div class="meta">${detailRows}</div></div></header><section class="billto"><h3>${credit?'Credit To':'Bill To'}</h3><strong>${escapeHtml(customerName)}</strong>${invoice.customer_name&&customerName!==invoice.customer_name?`<p>${escapeHtml(invoice.customer_name)}</p>`:''}${invoice.customer_email?`<p>${escapeHtml(invoice.customer_email)}</p>`:''}${contactAddress.map((part)=>`<p>${escapeHtml(part)}</p>`).join('')}${customerContacts?`<p>${customerContacts}</p>`:''}${invoice.partner_tax_id?`<p>TIN: ${escapeHtml(invoice.partner_tax_id)}</p>`:''}</section>${credit&&invoice.reversal_reason?`<p class="reason"><strong>Reason:</strong> ${escapeHtml(invoice.reversal_reason)}${invoice.reversal_of_invoice_name?` · Reverses ${escapeHtml(invoice.reversal_of_invoice_name)}`:''}</p>`:''}<table><thead><tr><th>Product</th><th>Description</th><th class="num">Quantity</th><th class="num">Unit Price</th><th class="num">Discount</th><th>Tax</th><th class="num">Subtotal</th><th class="num">Tax Amount</th><th class="num">Total</th></tr></thead><tbody>${lines}</tbody></table><div class="totals"><div><span>Untaxed Amount</span><strong>${escapeHtml(formatCurrencyAmount(invoice.untaxed_amount,invoice.currency_code))}</strong></div><div><span>Tax</span><strong>${escapeHtml(formatCurrencyAmount(invoice.tax_amount,invoice.currency_code))}</strong></div>${credit?`<div><span>Credit Applied</span><strong>${escapeHtml(formatCurrencyAmount(invoice.amount_applied,invoice.currency_code))}</strong></div>`:''}<div class="grand"><span>${credit?'Credit Total':'Total'}</span><strong>${escapeHtml(formatCurrencyAmount(invoice.total_amount,invoice.currency_code))}</strong></div><div><span>${credit?'Refund Registered':'Amount Paid'}</span><strong>${escapeHtml(formatCurrencyAmount(invoice.amount_paid,invoice.currency_code))}</strong></div><div><span>${credit?'Open Credit':'Amount Due'}</span><strong>${escapeHtml(formatCurrencyAmount(printBalance,invoice.currency_code))}</strong></div></div>${paymentTable}${refundTable}<p class="foot">${escapeHtml(companyName)} · ${escapeHtml(title)} · ${escapeHtml(invoice.name)}</p><script>window.addEventListener('load',()=>window.print());</script></body></html>`);
-        popup.document.close();popup.focus();
+    function printSharedDocument(kind, record, errorId) {
+        if (!record) return;
+        const popup = window.open('', '_blank', 'width=1050,height=800');
+        if (!popup) { setFormError(errorId, 'Allow pop-ups for this site to print the document.'); return; }
+        const renderer = window.DEPOSharedDocumentPrint;
+        if (!renderer) { popup.close(); setFormError(errorId, 'The shared print template did not load. Refresh the page and try again.'); return; }
+        (async () => {
+            let company = {
+                id: record.company_id,
+                name: record.print_company_name,
+                legal_name: record.print_company_legal_name,
+                tax_id: record.print_company_tax_id,
+                email: record.print_company_email,
+                phone: record.print_company_phone,
+                website: record.print_company_website,
+                logo_url: record.print_company_logo_url || null,
+                contact: {
+                    street: record.print_company_street,
+                    street2: record.print_company_street2,
+                    city: record.print_company_city,
+                    state: record.print_company_state,
+                    postal_code: record.print_company_postal_code,
+                    country_code: record.print_company_country_code,
+                    phone: record.print_company_phone,
+                    email: record.print_company_email,
+                    tax_id: record.print_company_tax_id,
+                },
+            };
+            if (record.company_id && can('settings.read')) {
+                try { company = (await api(`/api/v1/companies/${record.company_id}`)).company || company; }
+                catch (error) { /* The record's stored company fields remain a printable fallback. */ }
+            } else company.logo_url = null;
+            if (company.logo_url) company.logo_url = new URL(appUrl(company.logo_url), window.location.href).href;
+            const party = record.print_invoice_address || record.print_party_address || {};
+            if (!renderer.printInto(popup, { kind, record, company, party })) {
+                setFormError(errorId, 'The print window was closed before the document could be prepared.');
+            }
+        })().catch((error) => {
+            if (!popup.closed) popup.close();
+            setFormError(errorId, error.message || 'The document could not be prepared for printing.');
+        });
     }
 
+    function printInvoice() {
+        printSharedDocument('invoice-sales', state.currentInvoice, 'invoice-form-error');
+    }
+
+    function printSalesOrder() {
+        printSharedDocument('sales', state.currentSalesOrder, 'sales-form-error');
+    }
+
+    function printPurchaseOrder() {
+        printSharedDocument('purchase', state.currentPurchaseOrder, 'purchase-detail-error');
+    }
+
+    function printVendorBill() {
+        printSharedDocument('vendor-bill', state.currentVendorBill, 'vendor-bill-error');
+    }
     async function openInvoice(id) {
         if (!can('invoicing.read')) return;
         setFormError('invoice-form-error'); $('#invoice-save-state').textContent='';
@@ -1754,8 +1874,8 @@
             const accountingLine=document.createElement('p');const accountingLabel=document.createElement('strong');accountingLabel.textContent='Accounting Entry: ';accountingLine.append(accountingLabel,accountingMoveLink(invoice.accounting_move_id,invoice.accounting_move_name,invoice.accounting_move_state));summary.append(accountingLine);
             $('#invoice-return-column-heading').textContent=isCreditNote?'Returned Qty / Stock Return':'Available Return Qty';
             const body=$('#invoice-lines');
-            for(const line of invoice.lines||[]){const row=body.insertRow();row.insertCell().textContent=line.product_name||'—';row.insertCell().textContent=line.description||'—';row.insertCell().textContent=String(line.quantity);row.insertCell().textContent=invoice.sales_order_id?(line.invoice_policy==='delivered'?'Delivered quantities':'Ordered quantities'):'Direct invoice';row.insertCell().textContent=line.uom_name||'—';row.insertCell().textContent=formatCurrencyAmount(line.unit_price,invoice.currency_code);row.insertCell().textContent=line.tax_name_snapshot?`${line.tax_name_snapshot} · ${Number(line.tax_rate_snapshot||0)}%`:'No Tax';row.insertCell().textContent=formatCurrencyAmount(line.subtotal,invoice.currency_code);row.insertCell().textContent=formatCurrencyAmount(line.tax_amount,invoice.currency_code);row.insertCell().textContent=formatCurrencyAmount(line.total,invoice.currency_code);const returnCell=row.insertCell();if(isCreditNote){returnCell.append(document.createTextNode(`${line.returned_quantity||'0.000000'} ${line.uom_name||''}${line.return_references?` · ${line.return_references}`:''}`));if(can('inventory.read')&&line.return_move_ids){for(const returnId of String(line.return_move_ids).split(',').map(Number).filter((value)=>value>0)){const openReturn=document.createElement('button');openReturn.type='button';openReturn.className='text-link';openReturn.textContent='Open Return';openReturn.addEventListener('click',async()=>{try{const companyId=Number(invoice.company_id);$('#invoice-dialog').close();selectPage('inventory');$('#inventory-company').value=String(companyId);await initializeInventory();selectInventoryView('moves');await openStockMove(returnId);}catch(error){setFormError('invoice-form-error',error.message);$('#invoice-dialog').showModal();}});returnCell.append(document.createElement('br'),openReturn);}}}else{returnCell.textContent=`${line.available_return_quantity||'0.000000'} ${line.uom_name||''}`;}const costCell=row.insertCell();if(line.cost_source){costCell.append(document.createTextNode(formatCurrencyAmount(line.cost_amount,invoice.currency_code)));const details=document.createElement('small');details.className='help-text';details.textContent=`${String(line.costing_method||'').toUpperCase()} · ${String(line.cost_source).replaceAll('_',' ')} · ${line.cost_quantity} ${line.product_uom_name||''}`;costCell.append(document.createElement('br'),details);}else costCell.textContent='—';}
-            $('#invoice-untaxed').textContent=formatCurrencyAmount(invoice.untaxed_amount,invoice.currency_code);$('#invoice-tax').textContent=formatCurrencyAmount(invoice.tax_amount,invoice.currency_code);$('#invoice-total-amount').textContent=formatCurrencyAmount(invoice.total_amount,invoice.currency_code);
+            for(const line of invoice.lines||[]){const row=body.insertRow();row.insertCell().textContent=line.product_name||'—';row.insertCell().textContent=line.description||'—';row.insertCell().textContent=String(line.quantity);row.insertCell().textContent=invoice.sales_order_id?(line.invoice_policy==='delivered'?'Delivered quantities':'Ordered quantities'):'Direct invoice';row.insertCell().textContent=line.uom_name||'—';row.insertCell().textContent=formatCurrencyAmount(line.unit_price,invoice.currency_code);row.insertCell().textContent=formatCurrencyAmount(line.total,invoice.currency_code);const returnCell=row.insertCell();if(isCreditNote){returnCell.append(document.createTextNode(`${line.returned_quantity||'0.000000'} ${line.uom_name||''}${line.return_references?` · ${line.return_references}`:''}`));if(can('inventory.read')&&line.return_move_ids){for(const returnId of String(line.return_move_ids).split(',').map(Number).filter((value)=>value>0)){const openReturn=document.createElement('button');openReturn.type='button';openReturn.className='text-link';openReturn.textContent='Open Return';openReturn.addEventListener('click',async()=>{try{const companyId=Number(invoice.company_id);$('#invoice-dialog').close();selectPage('inventory');$('#inventory-company').value=String(companyId);await initializeInventory();selectInventoryView('moves');await openStockMove(returnId);}catch(error){setFormError('invoice-form-error',error.message);$('#invoice-dialog').showModal();}});returnCell.append(document.createElement('br'),openReturn);}}}else{returnCell.textContent=`${line.available_return_quantity||'0.000000'} ${line.uom_name||''}`;}const costCell=row.insertCell();if(line.cost_source){costCell.append(document.createTextNode(formatCurrencyAmount(line.cost_amount,invoice.currency_code)));const details=document.createElement('small');details.className='help-text';details.textContent=`${String(line.costing_method||'').toUpperCase()} · ${String(line.cost_source).replaceAll('_',' ')} · ${line.cost_quantity} ${line.product_uom_name||''}`;costCell.append(document.createElement('br'),details);}else costCell.textContent='—';}
+            $('#invoice-total-amount').textContent=formatCurrencyAmount(invoice.total_amount,invoice.currency_code);
             if(invoice.journal_items?.length){const journalBody=$('#invoice-journal-lines');for(const item of invoice.journal_items){const row=journalBody.insertRow();row.insertCell().textContent=`${item.account_code} · ${item.account_name}`;row.insertCell().textContent=item.contact_id?invoice.customer_name:'—';row.insertCell().textContent=item.label;row.insertCell().textContent=Number(item.debit||0).toLocaleString(undefined,{minimumFractionDigits:currencyDecimals(item.currency_code),maximumFractionDigits:currencyDecimals(item.currency_code)});row.insertCell().textContent=Number(item.credit||0).toLocaleString(undefined,{minimumFractionDigits:currencyDecimals(item.currency_code),maximumFractionDigits:currencyDecimals(item.currency_code)});row.insertCell().textContent=formatCurrencyAmount(item.amount_currency,item.currency_code);}$('#invoice-journal-panel').hidden=false;}
             $('#invoice-payment-rows').replaceChildren();
             const payments=invoice.payments||[];$('#invoice-payment-panel').hidden=payments.length===0;
@@ -1880,6 +2000,138 @@
         const grouped=(whole.replace(/^0+(?=\d)/,'')||'0').replace(/\B(?=(\d{3})+(?!\d))/g,',');
         return `${currency} ${negative&&unsigned!=='0'?'-':''}${grouped}${fraction?'.'+fraction:''}`;
     }
+    function accountingDashboardActionButton(label, action, permission, primary = false) {
+        const button = document.createElement('button'); button.type = 'button'; button.className = `accounting-dashboard-action${primary ? ' primary' : ''}`;
+        button.textContent = label; button.dataset.accountingDashboardAction = action; button.disabled = !can(permission); return button;
+    }
+    function accountingDashboardStat(label, value) {
+        const row = document.createElement('div'); row.className = 'accounting-dashboard-stat';
+        const name = document.createElement('span'); name.textContent = label;
+        const amount = document.createElement('strong'); amount.textContent = String(value ?? '0'); row.append(name, amount); return row;
+    }
+    function accountingDashboardChart(months, type, label) {
+        const wrapper = document.createElement('div'); wrapper.className = 'accounting-dashboard-chart-wrap';
+        const svgNS = 'http://www.w3.org/2000/svg'; const svg = document.createElementNS(svgNS, 'svg');
+        svg.setAttribute('viewBox', '0 0 360 104'); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', label); svg.classList.add('accounting-dashboard-chart');
+        const values = (months || []).map((month) => Number(month.value || 0));
+        const minimum = Math.min(0, ...values); const maximum = Math.max(0, ...values); const range = Math.max(1, maximum - minimum); const base = 88; const top = 9;
+        const yFor = (value) => base - ((value - minimum) / range) * (base - top); const zeroY = yFor(0);
+        [12, 49, 86].forEach((y) => { const line = document.createElementNS(svgNS, 'line'); line.setAttribute('x1', '0'); line.setAttribute('x2', '360'); line.setAttribute('y1', String(y)); line.setAttribute('y2', String(y)); line.classList.add('chart-grid'); svg.append(line); });
+        if (type === 'area') {
+            const step = 344 / Math.max(values.length - 1, 1);
+            const points = values.map((value, index) => `${8 + index * step},${yFor(value)}`);
+            const area = document.createElementNS(svgNS, 'path'); area.setAttribute('d', `M 8 ${zeroY} L ${points.join(' L ')} L 352 ${zeroY} Z`); area.classList.add('chart-area'); svg.append(area);
+            const line = document.createElementNS(svgNS, 'polyline'); line.setAttribute('points', points.join(' ')); line.classList.add('chart-line'); svg.append(line);
+            const last = points.at(-1)?.split(','); if (last) { const dot = document.createElementNS(svgNS, 'circle'); dot.setAttribute('cx', last[0]); dot.setAttribute('cy', last[1]); dot.setAttribute('r', '2.8'); dot.classList.add('chart-dot'); svg.append(dot); }
+        } else {
+            const step = 344 / Math.max(values.length, 1); const width = Math.min(17, step * .58);
+            values.forEach((value, index) => { if (!value) return; const rect = document.createElementNS(svgNS, 'rect'); const valueY = yFor(value); rect.setAttribute('x', String(8 + index * step + (step - width) / 2)); rect.setAttribute('y', String(Math.min(zeroY, valueY))); rect.setAttribute('width', String(width)); rect.setAttribute('height', String(Math.max(2, Math.abs(zeroY - valueY)))); rect.setAttribute('rx', '1'); rect.classList.add('chart-bar'); svg.append(rect); });
+        }
+        const monthsRow = document.createElement('div'); monthsRow.className = 'accounting-dashboard-months';
+        for (const month of months || []) { const item = document.createElement('span'); item.textContent = month.label; monthsRow.append(item); }
+        wrapper.append(svg, monthsRow); return wrapper;
+    }
+    function accountingDashboardCard(title, key, actions = [], unavailable = false) {
+        const card = document.createElement('article'); card.className = `accounting-dashboard-card${unavailable ? ' is-unavailable' : ''}`; card.dataset.card = key;
+        const heading = document.createElement('div'); heading.className = 'accounting-dashboard-card-head';
+        const destinations = { sales: ['sales','sales.read'], purchases: ['purchases','purchase.read'], bank: ['bank-review','accounting.read'], cash: ['cash-entries','accounting.read'] };
+        const destination = destinations[key];
+        if (destination) { const titleNode = document.createElement('button'); titleNode.type = 'button'; titleNode.className = 'accounting-dashboard-card-title accounting-dashboard-card-title-button'; titleNode.textContent = title; titleNode.dataset.accountingDashboardAction = destination[0]; titleNode.disabled = !can(destination[1]); heading.append(titleNode); }
+        else { const titleNode = document.createElement('h2'); titleNode.className = 'accounting-dashboard-card-title'; titleNode.textContent = title; heading.append(titleNode); }
+        const body = document.createElement('div'); body.className = 'accounting-dashboard-card-body';
+        if (actions.length) { const actionRow = document.createElement('div'); actionRow.className = 'accounting-dashboard-card-actions'; for (const action of actions) actionRow.append(accountingDashboardActionButton(action.label, action.key, action.permission, action.primary)); body.append(actionRow); }
+        card.append(heading, body); return { card, body };
+    }
+    function accountingDashboardKpi(label, value, currency) {
+        const card = document.createElement('div'); card.className = 'accounting-kpi-card';
+        const name = document.createElement('span'); name.className = 'accounting-kpi-label'; name.textContent = label;
+        const amount = document.createElement('strong'); amount.className = 'accounting-kpi-value'; amount.textContent = formatAccountingAmount(value, currency);
+        card.append(name, amount); return card;
+    }
+    async function loadAccountingDashboard(companyId = $('#accounting-company').value) {
+        if (!can('accounting.read') || !companyId) return;
+        const grid = $('#accounting-dashboard-cards'); grid.setAttribute('aria-busy', 'true');
+        try {
+            const result = await api(`/api/v1/accounting/dashboard?company_id=${encodeURIComponent(companyId)}`);
+            if (String($('#accounting-company').value) !== String(companyId)) return;
+            state.accountingDashboard = result.dashboard; renderAccountingDashboard(result.dashboard); showMessage($('#accounting-message'));
+        } catch (error) { showMessage($('#accounting-message'), error.message, true); grid.replaceChildren(); }
+        finally { grid.removeAttribute('aria-busy'); }
+    }
+    function renderAccountingDashboard(data) {
+        const currency = data.company.currency_code; const totals = data.totals || {};
+        const kpis = $('#accounting-dashboard-kpis'); kpis.replaceChildren(
+            accountingDashboardKpi('Invoices', totals.invoices, currency), accountingDashboardKpi('Expenses', totals.expenses, currency),
+            accountingDashboardKpi('Cash', totals.cash, currency), accountingDashboardKpi('Receivable', totals.receivable, currency),
+            accountingDashboardKpi('Payable', totals.payable, currency)
+        );
+        const setup = document.createElement('button'); setup.type = 'button'; setup.className = 'accounting-kpi-card accounting-kpi-setup'; setup.textContent = 'Setup Your Invoice Layout';
+        setup.dataset.accountingDashboardAction = 'invoices'; setup.disabled = !can('invoicing.read'); kpis.append(setup);
+
+        const cards = $('#accounting-dashboard-cards'); cards.replaceChildren();
+        const sales = data.sales || {}; const salesCard = accountingDashboardCard('Sales', 'sales', [{ label: 'New', key: 'new-sales', permission: 'sales.write', primary: true }]);
+        const salesStats = document.createElement('div'); salesStats.className = 'accounting-dashboard-stats';
+        salesStats.append(accountingDashboardStat('To Validate', sales.draft_count), accountingDashboardStat('Unpaid', `${sales.unpaid_count} · ${formatAccountingAmount(sales.unpaid_amount, currency)}`), accountingDashboardStat('Late', `${sales.late_count} · ${formatAccountingAmount(sales.late_amount, currency)}`));
+        salesCard.body.append(salesStats, accountingDashboardChart(sales.months, 'bars', 'Monthly posted customer invoices'));
+        cards.append(salesCard.card);
+
+        const purchases = data.purchases || {}; const purchaseCard = accountingDashboardCard('Purchases', 'purchases', [{ label: 'New', key: 'new-purchase', permission: 'purchase.write', primary: true }]);
+        const purchaseStats = document.createElement('div'); purchaseStats.className = 'accounting-dashboard-stats';
+        purchaseStats.append(accountingDashboardStat('To Validate', purchases.draft_count), accountingDashboardStat('To Pay', `${purchases.unpaid_count} · ${formatAccountingAmount(purchases.unpaid_amount, currency)}`), accountingDashboardStat('Late', `${purchases.late_count} · ${formatAccountingAmount(purchases.late_amount, currency)}`), accountingDashboardStat('Posted Bills', formatAccountingAmount(purchases.billed_amount, currency)));
+        purchaseCard.body.append(purchaseStats, accountingDashboardChart(purchases.months, 'bars', 'Monthly posted vendor bills'));
+        cards.append(purchaseCard.card);
+
+        const bank = data.bank || {}; const bankCard = accountingDashboardCard('Bank', 'bank', [{ label: 'Transactions', key: 'bank-review', permission: 'accounting.read', primary: true }]);
+        const bankStats = document.createElement('div'); bankStats.className = 'accounting-dashboard-stats';
+        bankStats.append(accountingDashboardStat('To reconcile', bank.to_reconcile), accountingDashboardStat('Balance', formatAccountingAmount(totals.cash, currency)), accountingDashboardStat('Outstanding payments', formatAccountingAmount(bank.outstanding_payments, currency)), accountingDashboardStat('Misc. Operations', formatAccountingAmount(bank.categorized_amount, currency)));
+        bankCard.body.append(bankStats, accountingDashboardChart(bank.months, 'area', 'Monthly closing cash and bank balance'));
+        cards.append(bankCard.card);
+
+        const posClosing = accountingDashboardCard('Point of Sale Closing', 'pos-closing', [], true); posClosing.body.append(accountingUnavailable('Point of Sale is not enabled in this ERP.')); cards.append(posClosing.card);
+        const pos = accountingDashboardCard('Point of Sale', 'pos', [], true); pos.body.append(accountingUnavailable('Point of Sale is not enabled in this ERP.')); cards.append(pos.card);
+
+        const cashCard = accountingDashboardCard('Cash', 'cash', [{ label: 'Transactions', key: 'bank-review', permission: 'accounting.read', primary: true }]);
+        const cashValue = document.createElement('div'); cashValue.className = 'accounting-dashboard-cash-value'; cashValue.textContent = formatAccountingAmount(totals.cash, currency);
+        cashCard.body.append(cashValue, accountingDashboardChart(bank.months, 'area', 'Monthly cash and bank balance')); cards.append(cashCard.card);
+
+        const tax = accountingDashboardCard('Tax Returns', 'tax-returns', [{ label: 'Open Reports', key: 'reports', permission: 'accounting.read' }], true);
+        tax.body.append(accountingUnavailable('Tax filing is not configured. Financial reports remain available.')); cards.append(tax.card);
+
+        const expenseCard = accountingDashboardCard('Expense', 'expense', [{ label: 'Open Reports', key: 'reports', permission: 'accounting.read' }]);
+        expenseCard.body.append(accountingDashboardStat('Posted expenses · last 12 months', formatAccountingAmount(totals.expenses, currency)), accountingDashboardChart(data.expense_months, 'bars', 'Monthly posted expenses')); cards.append(expenseCard.card);
+
+        const salaries = accountingDashboardCard('Salaries', 'salaries', [], true); salaries.body.append(accountingUnavailable('Payroll is not enabled in this ERP.')); cards.append(salaries.card);
+        filterAccountingDashboardCards();
+    }
+    function accountingUnavailable(message) { const note = document.createElement('div'); note.className = 'accounting-dashboard-empty-chart'; note.textContent = message; return note; }
+    function filterAccountingDashboardCards() {
+        const query = String($('#accounting-dashboard-search').value || '').trim().toLocaleLowerCase();
+        const cards = $$('.accounting-dashboard-card', $('#accounting-dashboard-cards'));
+        const visible = cards.filter((card) => { const match = !query || card.textContent.toLocaleLowerCase().includes(query); card.classList.toggle('is-filtered', !match); return match; });
+        $('#accounting-dashboard-count').textContent = visible.length ? `1-${visible.length} / ${visible.length}` : '0 / 0';
+        $('#accounting-dashboard-prev').disabled = true; $('#accounting-dashboard-next').disabled = true;
+        let empty = $('#accounting-dashboard-empty');
+        if (!visible.length) { if (!empty) { empty = document.createElement('p'); empty.id = 'accounting-dashboard-empty'; empty.className = 'empty-cell'; empty.textContent = 'No dashboard sections match your search.'; } $('#accounting-dashboard-cards').append(empty); }
+        else empty?.remove();
+    }
+    function openAccountingDashboardAction(action) {
+        const companyId = String($('#accounting-company').value || state.defaultCompanyId || '');
+        if (action === 'sales' || action === 'new-sales') {
+            if (!can(action === 'new-sales' ? 'sales.write' : 'sales.read')) return;
+            if (companyId) $('#sales-company').value = companyId; selectPage('sales'); if (action === 'new-sales') openSalesOrder(); return;
+        }
+        if (action === 'purchases' || action === 'new-purchase') {
+            if (!can(action === 'new-purchase' ? 'purchase.write' : 'purchase.read')) return;
+            if (companyId) $('#purchase-company').value = companyId; selectPage('purchase'); if (action === 'new-purchase') openPurchaseOrder(); return;
+        }
+        if (action === 'invoices' || action === 'new-invoice') {
+            if (!can(action === 'new-invoice' ? 'invoicing.write' : 'invoicing.read')) return;
+            if (companyId) $('#invoice-company').value = companyId; selectPage('invoicing'); if (action === 'new-invoice') openDirectInvoice({ companyId }).catch((error) => setFormError('direct-invoice-error', error.message)); return;
+        }
+        if (action === 'bank-review') { setAccountingView('bank-statements'); return; }
+        if (action === 'cash-entries') { setAccountingView('entries'); return; }
+        if (action === 'reports') { setAccountingView('reports'); return; }
+    }
     function accountingMoveLink(moveId, moveName, moveState = '') {
         const label = `${moveName || 'Journal Entry'}${moveState ? ` · ${moveState}` : ''}`;
         if (!moveId || !can('accounting.read')) { const text = document.createElement('span'); text.textContent = moveId ? 'Restricted' : '—'; return text; }
@@ -1904,6 +2156,7 @@
         fillSelect($('#accounting-entry-journal'),state.manualEntryOptions.journals||[],{placeholder:'Select General Journal',label:(row)=>`${row.code} · ${row.name}`});
         syncAccountingReportControls();
         if(state.accountingView==='configuration')await initializeAccountingSetup(selected);
+        if(state.accountingView==='overview')await loadAccountingDashboard(selected);
         if(state.accountingView==='reports')await loadAccountingReport(0,false);else if(state.accountingView==='entries')await loadManualJournalEntries(0,false);else if(state.accountingView==='bank-statements')await loadBankStatements(0,false);
     }
     function syncAccountingReportControls() {
@@ -1958,7 +2211,7 @@
         $$('.accounting-module-nav-button[data-accounting-view]').forEach((button)=>button.classList.toggle('active',button.dataset.accountingView===state.accountingView));
         const addEntry=$('#accounting-new-entry-action');if(addEntry)addEntry.hidden=state.accountingView!=='entries';
         if (!load) return;
-        if(state.accountingView==='entries')loadManualJournalEntries(0,false).catch((error)=>showMessage($('#accounting-entry-message'),error.message,true));else if(state.accountingView==='bank-statements')loadBankStatements(0,false).catch((error)=>showMessage($('#bank-statement-message'),error.message,true));else if(state.accountingView==='reports')loadAccountingReport(0,false);else if(state.accountingView==='configuration')initializeAccountingSetup($('#accounting-company').value).catch((error)=>showMessage($('#accounting-message'),error.message,true));
+        if(state.accountingView==='entries')loadManualJournalEntries(0,false).catch((error)=>showMessage($('#accounting-entry-message'),error.message,true));else if(state.accountingView==='bank-statements')loadBankStatements(0,false).catch((error)=>showMessage($('#bank-statement-message'),error.message,true));else if(state.accountingView==='reports')loadAccountingReport(0,false);else if(state.accountingView==='configuration')initializeAccountingSetup($('#accounting-company').value).catch((error)=>showMessage($('#accounting-message'),error.message,true));else if(state.accountingView==='overview')loadAccountingDashboard($('#accounting-company').value);
     }
 
     function syncAccountingWorkspaceAccess() {
@@ -2221,11 +2474,24 @@
     }
 
     async function createInvoiceFromSales() {
-        const order=state.currentSalesOrder;if(!order||!can('invoicing.read')||!can('invoicing.write'))return;
-        $('#sales-invoice').disabled=true;$('#sales-save-state').textContent='Creating invoice…';
-        try{const invoice=(await api(`/api/v1/invoicing/from-sales/${order.id}`,{method:'POST',body:JSON.stringify({})})).invoice;$('#sales-dialog').close();selectPage('invoicing');$('#invoice-company').value=String(order.company_id);await initializeInvoicing(String(order.company_id));await openInvoice(Number(invoice.id));}
-        catch(error){setFormError('sales-form-error',error.message);}
-        finally{$('#sales-invoice').disabled=false;$('#sales-save-state').textContent='';}
+        const order = state.currentSalesOrder;
+        if (!order || !can('invoicing.read') || !can('invoicing.write')) return;
+        $('#sales-invoice').disabled = true;
+        $('#sales-save-state').textContent = 'Creating invoice…';
+        try {
+            const { invoice } = await api(`/api/v1/invoicing/from-sales/${order.id}`, {
+                method: 'POST', body: JSON.stringify({}),
+            });
+            $('#sales-dialog').close();
+            $('#invoice-company').value = String(order.company_id);
+            await selectPage('invoicing', { waitForLoad: true });
+            await openInvoice(Number(invoice.id));
+        } catch (error) {
+            setFormError('sales-form-error', error.message);
+        } finally {
+            $('#sales-invoice').disabled = false;
+            $('#sales-save-state').textContent = '';
+        }
     }
 
     async function saveAccountingAccount(event) {
@@ -6502,6 +6768,7 @@
         $('#crm-mark-lost').addEventListener('click', () => closeCrmOpportunity('lost'));
         $('#crm-add-activity').addEventListener('click', addCrmActivity);
         $('#sales-company').addEventListener('change', async () => {
+            state.salesOffset = 0;
             try { await loadSalesOptions($('#sales-company').value); await loadSalesRecords(); }
             catch (error) { showMessage($('#sales-message'), error.message, true); }
         });
@@ -6521,12 +6788,16 @@
                 });
             } catch (error) { setFormError('commission-plan-error', error.message); }
         });
-        $('#sales-state').addEventListener('change', () => loadSalesRecords().catch((error) => showMessage($('#sales-message'), error.message, true)));
+        $('#sales-state').addEventListener('change', () => { state.salesOffset = 0; loadSalesRecords().catch((error) => showMessage($('#sales-message'), error.message, true)); });
         $('#refresh-sales').addEventListener('click', () => loadSalesRecords().catch((error) => showMessage($('#sales-message'), error.message, true)));
         $('#sales-search').addEventListener('input', () => {
+            state.salesOffset = 0;
             window.clearTimeout(bindEvents.salesSearchTimer);
             bindEvents.salesSearchTimer = window.setTimeout(() => loadSalesRecords().catch((error) => showMessage($('#sales-message'), error.message, true)), 250);
         });
+        $('#sales-page-prev').addEventListener('click', () => { state.salesOffset = Math.max(0, state.salesOffset - state.salesLimit); loadSalesRecords().catch((error) => showMessage($('#sales-message'), error.message, true)); });
+        $('#sales-page-next').addEventListener('click', () => { if (state.salesOffset + state.salesLimit < state.totalSalesRecords) { state.salesOffset += state.salesLimit; loadSalesRecords().catch((error) => showMessage($('#sales-message'), error.message, true)); } });
+        $$('#sales-page [data-sales-sort]').forEach((button) => button.addEventListener('click', () => sortSalesRecords(button.dataset.salesSort)));
         $('#sales-record-company').addEventListener('change', async () => {
             const companyId = $('#sales-record-company').value;
             try { await loadSalesOptions(companyId); $('#sales-form').elements.company_id.value = companyId; $('#sales-customer').value = ''; $('#sales-invoice-contact').value = ''; $('#sales-delivery-contact').value = ''; updateSalesContractOptions(''); $('#sales-template').value = ''; $('#sales-lines').replaceChildren(); if ($('#sales-form').dataset.id === '') addSalesLine(); }
@@ -6563,6 +6834,7 @@
             catch (error) { showMessage($('#sales-message'), error.message, true); }
         });
         $('#sales-form').addEventListener('submit', saveSalesOrder);
+        $('#sales-print').addEventListener('click', printSalesOrder);
         $('#sales-send').addEventListener('click', () => updateSalesState('send'));
         $('#sales-confirm').addEventListener('click', () => updateSalesState('confirm'));
         $('#sales-cancel').addEventListener('click', () => updateSalesState('cancel'));
@@ -6609,7 +6881,8 @@
                 $('#purchase-warehouse').value = String(state.purchaseOptions.warehouses?.[0]?.id || '');
             } catch (error) { setFormError('purchase-form-error', error.message); }
         });
-        $('#purchase-send').addEventListener('click', sendPurchaseOrder);
+
+        $('#purchase-print').addEventListener('click', printPurchaseOrder);
         $('#purchase-confirm').addEventListener('click', confirmPurchaseOrder);
         $('#purchase-create-bill').addEventListener('click', createVendorBill);
         $('#purchase-edit').addEventListener('click', () => state.currentPurchaseOrder && openPurchaseOrder(Number(state.currentPurchaseOrder.id)));
@@ -6622,6 +6895,7 @@
             } catch (error) { setFormError('purchase-tax-error', error.message); }
         });
         $('#vendor-bill-post').addEventListener('click', postVendorBill);
+        $('#vendor-bill-print').addEventListener('click', printVendorBill);
         $('#vendor-credit-note-create').addEventListener('click', openVendorCreditNote);
         $('#vendor-credit-note-form').addEventListener('submit', saveVendorCreditNote);$('#vendor-credit-apply-form').addEventListener('submit',applyVendorCredit);$('#vendor-credit-apply-bill').addEventListener('change',updateVendorCreditApplicationAmount);$('#vendor-credit-apply-search').addEventListener('input',()=>{window.clearTimeout(state.vendorCreditApplicationSearchTimer);state.vendorCreditApplicationSearchTimer=window.setTimeout(()=>searchVendorCreditBills(),250);});$('#vendor-credit-apply-search').addEventListener('keydown',(event)=>{if(event.key==='Enter'){event.preventDefault();window.clearTimeout(state.vendorCreditApplicationSearchTimer);searchVendorCreditBills();}});$('#vendor-credit-apply-dialog').addEventListener('close',()=>{state.vendorCreditApplication=null;});
         $('#vendor-credit-refund-form').addEventListener('submit', registerVendorCreditRefund);
@@ -6674,6 +6948,9 @@
         $('#invoice-create-credit-note').addEventListener('click',openCreditNoteDialog);
         $('#credit-note-form').addEventListener('submit',createCreditNote);
         $('#accounting-company').addEventListener('change',()=>initializeAccounting($('#accounting-company').value).catch((error)=>showMessage($('#accounting-message'),error.message,true)));
+        $('#accounting-dashboard-search').addEventListener('input',filterAccountingDashboardCards);
+        $('#accounting-dashboard-cards').addEventListener('click',(event)=>{const button=event.target.closest('[data-accounting-dashboard-action]');if(button&&!button.disabled)openAccountingDashboardAction(button.dataset.accountingDashboardAction);});
+        $('#accounting-dashboard-kpis').addEventListener('click',(event)=>{const button=event.target.closest('[data-accounting-dashboard-action]');if(button&&!button.disabled)openAccountingDashboardAction(button.dataset.accountingDashboardAction);});
         $$('[data-accounting-view]').forEach((button)=>button.addEventListener('click',()=>setAccountingView(button.dataset.accountingView)));
         $$('[data-accounting-destination]').forEach((button)=>button.addEventListener('click',()=>openAccountingDestination(button.dataset.accountingDestination)));
         $('#accounting-report-type').addEventListener('change',()=>{syncAccountingReportControls();loadAccountingReport(0,false);});
@@ -6992,6 +7269,8 @@
     }
     async function start() {
         bindEvents();
+        window.addEventListener('popstate', restorePageFromLocation);
+        window.addEventListener('hashchange', restorePageFromLocation);
         try {
             const health = await fetch(appUrl('/health'), { credentials: 'same-origin' });
             if (!health.ok) showMessage($('#system-notice'), 'The ERP database is not configured or is currently unavailable. Configure the private environment and database before signing in.', true);

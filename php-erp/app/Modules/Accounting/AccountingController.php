@@ -27,6 +27,13 @@ final class AccountingController
         });
     }
 
+    public function dashboard(Request $request,array $params):Response
+    {
+        return $this->run('Accounting dashboard data could not be loaded.',function(UserContext $user,Authorization $auth,AccountingReportsRepository $repo)use($request):Response{
+            return Response::json(['ok'=>true,'dashboard'=>$repo->dashboard($request->query()['company_id']??$user->defaultCompanyId,$user,$auth)]);
+        });
+    }
+
     public function report(Request $request,array $params):Response
     {
         return $this->run('Accounting report could not be loaded.',function(UserContext $user,Authorization $auth,AccountingReportsRepository $repo)use($request):Response{

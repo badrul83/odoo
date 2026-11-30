@@ -15,12 +15,18 @@ const purchaseOrders = isFreshCompanyStart ? [] : [
   { id: 9, ref: "RFQ0009", vendor: "Wendi Baltz", buyer: "Carrie Helle", deadline: "In 10 days", dateRank: 3, activity: "Laoreet id", total: 56732, status: "RFQ Sent", late: false },
   { id: 10, ref: "RFQ0010", vendor: "Thomas Passot", buyer: "Henry Campbell", deadline: "Today", dateRank: 1, activity: "Volutpat blandit", total: 44978, status: "Purchase Order", late: false },
 ];
+let legacyPurchaseCommissionFieldsRemoved = false;
 try {
   const savedOrders = JSON.parse(localStorage.getItem("odooFmcgPurchaseOrders") || "[]");
   if (Array.isArray(savedOrders)) savedOrders.forEach((saved) => {
-    const existing = purchaseOrders.find((order) => order.id === saved.id || order.ref === saved.ref);
-    if (existing) Object.assign(existing, saved); else purchaseOrders.push(saved);
+    const cleanSavedOrder = { ...saved };
+    ["commissionMode", "commissionRate", "commissionAmount"].forEach((field) => {
+      if (Object.prototype.hasOwnProperty.call(cleanSavedOrder, field)) { delete cleanSavedOrder[field]; legacyPurchaseCommissionFieldsRemoved = true; }
+    });
+    const existing = purchaseOrders.find((order) => order.id === cleanSavedOrder.id || order.ref === cleanSavedOrder.ref);
+    if (existing) Object.assign(existing, cleanSavedOrder); else purchaseOrders.push(cleanSavedOrder);
   });
+  if (legacyPurchaseCommissionFieldsRemoved) localStorage.setItem("odooFmcgPurchaseOrders", JSON.stringify(purchaseOrders));
 } catch { /* Keep the sample RFQs if local purchase storage is unavailable. */ }
 
 const products = isFreshCompanyStart ? [] : [
@@ -580,7 +586,7 @@ function readInventoryWarehouses() {
   return fallback;
 }
 
-const defaultLauncherOrder = ["Discuss", "Appointments", "To-do", "Contacts", "CRM", "Sales", "Dashboards", "Accounting", "Invoicing", "Purchase", "Inventory", "Apps", "Settings"];
+const defaultLauncherOrder = ["Contracts", "Appointments", "To-do", "Contacts", "CRM", "Sales", "Dashboards", "Accounting", "Invoicing", "Purchase", "Inventory", "Settings"];
 
 function readLauncherOrder() {
   try {
@@ -676,6 +682,8 @@ const defaultAccountingAccounts = [
   { code: "6010", name: "Bank and Payment Charges", type: "expense", group: "Operating Expenses", reconcile: false },
   { code: "6020", name: "Delivery and Distribution", type: "expense", group: "Operating Expenses", reconcile: false },
   { code: "6030", name: "Salaries and Wages", type: "expense", group: "Operating Expenses", reconcile: false },
+  { code: "6040", name: "Rent", type: "expense", group: "Operating Expenses", reconcile: false },
+  { code: "6050", name: "Electricity and Utilities", type: "expense", group: "Operating Expenses", reconcile: false },
   { code: "6100", name: "Depreciation Expense", type: "expense", group: "Other Expenses", reconcile: false },
   { code: "3999", name: "Opening Balance Clearing", type: "equity", group: "Equity", reconcile: true },
 ];
@@ -766,23 +774,19 @@ const navigationMenus = {
     { label: "Visits to Leads Rules", page: "crm-visits-to-leads-rules" },
   ],
   orders: [
-    { label: "Requests for Quotation", page: "rfq" },
     { label: "Purchase Orders", page: "orders" },
-    { label: "Vendors", page: "vendors" },
+    { divider: true },
+    { label: "Purchase Analysis", page: "reporting" },
   ],
   products: [
     { label: "Products", page: "products" },
     { label: "Product Categories", page: "categories" },
   ],
-  reporting: [
-    { label: "Purchase Analysis", page: "reporting" },
-  ],
-  configuration: [
-    { label: "Settings", page: "settings" },
+  vendors: [
+    { label: "Vendors", page: "vendors" },
     { label: "Vendor Pricelists", page: "vendor-pricelists" },
     { divider: true },
-    { label: "Products", page: "products" },
-    { label: "Categories", page: "categories" },
+    { label: "Purchase Settings", page: "settings", settingsSection: "purchase" },
   ],
   "sales-orders": [
     { label: "Quotations", page: "sales-quotations" },
@@ -797,6 +801,7 @@ const navigationMenus = {
     { label: "Salespersons", page: "salespersons-report" },
     { label: "Products", page: "sales-products-report" },
     { label: "Customers", page: "sales-customers-report" },
+    { label: "Commissions", page: "crm-commission-plans" },
   ],
   "sales-configuration": [
     { label: "Settings", page: "sales-settings" },
@@ -1007,8 +1012,9 @@ const pageLabels = {
   discuss: "Discuss",
   todo: "To-dos",
   appointments: "Appointments",
-  rfq: "Requests for Quotation",
+  rfq: "Purchase Orders",
   orders: "Purchase Orders",
+  "purchase-history": "Purchase History",
   vendors: "Vendors",
   products: "Products",
   categories: "Categories",
@@ -1134,8 +1140,8 @@ const pageLabels = {
   "sales-products": "Products",
   "sales-report": "Sales Analysis",
   "salespersons-report": "Salespersons",
-  "sales-products-report": "Sales by Product",
-  "sales-customers-report": "Sales by Customer",
+  "sales-products-report": "Sales Analysis By Products",
+  "sales-customers-report": "Sales Analysis By Customers",
   "sales-settings": "Settings",
   "sales-teams": "Sales Teams",
   "sales-payments": "Payment Methods",
@@ -1172,21 +1178,48 @@ const pageLabels = {
   "invoice-product-categories": "Product Categories",
 };
 
+const workspaceResumeStorageKey = "odooWorkspaceResumeV1";
+
+function readRouteSnapshot(storageName, key) {
+  try {
+    const storage = window[storageName];
+    const snapshot = JSON.parse(storage.getItem(key) || "null");
+    if (!snapshot || !pageLabels[snapshot.page] || !validRouteModules.includes(snapshot.module)) return null;
+    const editor = snapshot.editor && typeof snapshot.editor === "object" ? snapshot.editor : null;
+    const route = routeFromHash(routeHashFor(snapshot.module, snapshot.page, editor));
+    return route ? { ...route, editor: route.editor || editor, viewState: snapshot.viewState || null } : null;
+  } catch { return null; }
+}
+
 function readLastRoute() {
   const fallback = { page: "launcher", module: "launcher" };
   const urlRoute = routeFromHash();
-  if (urlRoute) return urlRoute;
-  try {
-    const saved = JSON.parse(localStorage.getItem("odooLastRoute") || "null");
-    if (!saved || !pageLabels[saved.page] || !validRouteModules.includes(saved.module)) return fallback;
-    const editor = ["product-configuration", "sales-product", "warehouse", "category", "uom", "gift-item", "sales-stock-forecast"].includes(saved.editor?.kind) ? saved.editor : null;
-    return routeFromHash(routeHashFor(saved.module, saved.page, editor)) || fallback;
-  } catch { return fallback; }
+  const sessionRoute = readRouteSnapshot("sessionStorage", workspaceResumeStorageKey);
+  const storedRoute = readRouteSnapshot("localStorage", "odooLastRoute");
+  // A stale launcher hash used to win over the newer route saved by module screens.
+  // Module navigation now replaces the hash; this also repairs sessions saved by older builds.
+  const route = !urlRoute || (urlRoute.page === "launcher" && (sessionRoute?.page !== "launcher" && storedRoute?.page !== "launcher"))
+    ? sessionRoute || storedRoute || fallback
+    : urlRoute;
+  const matchingSession = sessionRoute?.page === route.page && sessionRoute?.module === route.module ? sessionRoute : null;
+  const matchingStored = storedRoute?.page === route.page && storedRoute?.module === route.module ? storedRoute : null;
+  let editor = route.editor || matchingSession?.editor || matchingStored?.editor || null;
+  // Older builds saved an open Purchase Receipt in browser storage without putting
+  // it in the URL. If the browser still has the plain Purchase route, resume at its
+  // linked Purchase Order so the user can explicitly choose Receive Products.
+  if (!route.editor && route.module === "purchase" && editor?.kind === "receipt-editor" && editor.editor?.orderId) {
+    editor = { kind: "purchase-order", id: String(editor.editor.orderId), returnPage: "orders" };
+  }
+  return {
+    ...route,
+    editor,
+    viewState: matchingSession?.viewState || matchingStored?.viewState || null,
+  };
 }
 
 const validRouteModules = ["launcher", "purchase", "inventory", "dashboards", "accounting", "invoicing", "sales", "crm", "contacts", "settings", "discuss", "todo", "appointments", "apps"];
 const moduleHomePages = {
-  launcher: "launcher", purchase: "rfq", inventory: "inventory-overview", dashboards: "dashboards-home",
+  launcher: "launcher", purchase: "orders", inventory: "inventory-overview", dashboards: "dashboards-home",
   accounting: "accounting-dashboard", invoicing: "invoice-dashboard", sales: "sales-quotations",
   crm: "crm-pipeline", contacts: "contacts", settings: "settings", discuss: "discuss", todo: "todo", appointments: "appointments", apps: "apps",
 };
@@ -1228,18 +1261,22 @@ function routeHashFor(module, page, editor = null) {
   const supportsConfigurationEditor = module === "inventory" && editor?.kind === "product-configuration";
   const supportsSalesProductEditor = supportsProductEditor && editor?.kind === "sales-product";
   const supportsSalesStockForecast = module === "sales" && page === "sales-stock-forecast" && editor?.kind === "sales-stock-forecast";
-  if (!supportsWarehouseEditor && !supportsCategoryEditor && !supportsUomEditor && !supportsGiftItemEditor && !supportsConfigurationEditor && !supportsSalesProductEditor && !supportsSalesStockForecast) return path;
+  const supportsSalesOrderEditor = module === "sales" && ["sales-quotations", "sales-orders"].includes(page) && editor?.kind === "sales-order";
+  const supportsPurchaseOrderEditor = module === "purchase" && ["rfq", "orders"].includes(page) && editor?.kind === "purchase-order";
+  const supportsReceiptEditor = (module === "purchase" && ["rfq", "orders"].includes(page) || module === "inventory" && page === "inventory-receipts") && editor?.kind === "receipt-editor";
+  if (!supportsWarehouseEditor && !supportsCategoryEditor && !supportsUomEditor && !supportsGiftItemEditor && !supportsConfigurationEditor && !supportsSalesProductEditor && !supportsSalesStockForecast && !supportsSalesOrderEditor && !supportsPurchaseOrderEditor && !supportsReceiptEditor) return path;
   const params = new URLSearchParams({ editor: editor.kind });
-  if (editor.id != null && editor.id !== "") params.set("id", String(editor.id));
-  if (editor.orderId != null && editor.orderId !== "") params.set("order", String(editor.orderId));
-  if (editor.context) params.set("context", String(editor.context));
-  if (editor.purchaseOrderId != null && editor.purchaseOrderId !== "") params.set("purchaseOrder", String(editor.purchaseOrderId));
-  if (editor.returnPage) params.set("returnPage", String(editor.returnPage));
-  if (editor.returnPickerId) params.set("returnPickerId", String(editor.returnPickerId));
-  if (editor.returnToProduct) params.set("returnToProduct", "1");
-  if (editor.fromProduct) params.set("fromProduct", "1");
-  if (editor.configurationId) params.set("configuration", String(editor.configurationId));
-  if (editor.tab) params.set("tab", String(editor.tab));
+  const editorData = editor.kind === "receipt-editor" ? editor.editor || {} : editor;
+  if (editorData.id != null && editorData.id !== "") params.set("id", String(editorData.id));
+  if (editorData.orderId != null && editorData.orderId !== "") params.set("order", String(editorData.orderId));
+  if (editorData.context) params.set("context", String(editorData.context));
+  if (editorData.purchaseOrderId != null && editorData.purchaseOrderId !== "") params.set("purchaseOrder", String(editorData.purchaseOrderId));
+  if (editorData.returnPage) params.set("returnPage", String(editorData.returnPage));
+  if (editorData.returnPickerId) params.set("returnPickerId", String(editorData.returnPickerId));
+  if (editorData.returnToProduct) params.set("returnToProduct", "1");
+  if (editorData.fromProduct) params.set("fromProduct", "1");
+  if (editorData.configurationId) params.set("configuration", String(editorData.configurationId));
+  if (editorData.tab) params.set("tab", String(editorData.tab));
   return `${path}?${params.toString()}`;
 }
 
@@ -1254,13 +1291,12 @@ function routeFromHash(hash = window.location.hash) {
   catch { return null; }
   const [module, segment, extra] = parts;
   if (extra || !validRouteModules.includes(module)) return null;
-  if (!segment) return { page: moduleHomePages[module], module };
-  const page = Object.keys(pageLabels).find((candidate) => {
+  const page = segment ? Object.keys(pageLabels).find((candidate) => {
     // CRM's Activities page shares the `/activities` route segment with the cross-module Activities page.
     // In a CRM URL, prefer the CRM-specific route so refreshes keep the CRM view selected.
     if (module === "crm" && candidate === "activities") return false;
     return moduleForPage(candidate, module) === module && routePageSegment(module, candidate) === segment;
-  });
+  }) : moduleHomePages[module];
   if (!page) return null;
   const supportsProductEditor = module === "inventory" || module === "sales";
   const params = new URLSearchParams(rawQuery);
@@ -1317,17 +1353,109 @@ function routeFromHash(hash = window.location.hash) {
       const returnPage = params.get("returnPage") || "";
       if (returnPage && !pageLabels[returnPage]) return null;
       editor = { kind, id: String(productId), orderId: params.get("order") || null, context, returnPage, purchaseOrderId: params.get("purchaseOrder") || null };
+    } else if (kind === "sales-order") {
+      if (module !== "sales" || !["sales-quotations", "sales-orders"].includes(page)) return null;
+      editor = { kind, id: params.get("id") || null, returnPage: params.get("returnPage") || page };
+    } else if (kind === "purchase-order") {
+      if (module !== "purchase" || !["rfq", "orders"].includes(page)) return null;
+      editor = { kind, id: params.get("id") || null, returnPage: params.get("returnPage") || page };
+    } else if (kind === "receipt-editor") {
+      const purchaseReceipt = module === "purchase" && ["rfq", "orders"].includes(page);
+      const inventoryReceipt = module === "inventory" && page === "inventory-receipts";
+      if (!purchaseReceipt && !inventoryReceipt) return null;
+      const returnPage = params.get("returnPage") || (purchaseReceipt ? "orders" : "inventory-receipts");
+      if (purchaseReceipt && !["rfq", "orders", "purchase-history"].includes(returnPage)) return null;
+      if (inventoryReceipt && !pageLabels[returnPage]) return null;
+      const requestedTab = params.get("tab");
+      editor = { kind, editor: {
+        orderId: params.get("order") || null,
+        id: params.get("id") || null,
+        returnPage,
+        tab: ["operations", "quality-check", "additional-info", "note"].includes(requestedTab) ? requestedTab : "operations",
+      } };
     } else return null;
   }
   return { page, module, editor };
 }
 
 const initialRoute = readLastRoute();
+if (initialRoute.module === "purchase" && initialRoute.page === "rfq") {
+  initialRoute.page = "orders";
+  if (initialRoute.editor?.returnPage === "rfq") initialRoute.editor.returnPage = "orders";
+}
 const invoiceEditorAutosaveKey = "odooInvoiceEditorAutosave";
+const salesOrderEditorAutosaveKey = "odooSalesOrderEditorAutosaveV1";
+const purchaseOrderEditorAutosaveKey = "odooPurchaseOrderEditorAutosaveV1";
+
+function readNewestEditorAutosave(key) {
+  const candidates = [];
+  for (const [priority, storageName] of ["localStorage", "sessionStorage"].entries()) {
+    try {
+      const raw = window[storageName].getItem(key);
+      if (!raw) continue;
+      const snapshot = JSON.parse(raw);
+      if (snapshot && typeof snapshot === "object") candidates.push({ ...snapshot, _storagePriority: priority });
+    } catch { /* Read whichever browser storage is available. */ }
+  }
+  // A session-only write can be newer when persistent storage is blocked or full.
+  // Prefer it over an older localStorage copy instead of silently restoring stale fields.
+  const newest = candidates.sort((left, right) => Number(right.savedAt || 0) - Number(left.savedAt || 0) || right._storagePriority - left._storagePriority)[0];
+  if (newest) delete newest._storagePriority;
+  return newest || null;
+}
+
+function readOrderEditorAutosave(key, route, kind) {
+  if (route?.editor?.kind !== kind) return null;
+  try {
+    const saved = readNewestEditorAutosave(key);
+    // Order editor payloads historically omitted editor.kind. The storage key and URL route
+    // already identify the editor; validate an explicit discriminator when one is present.
+    if (saved?.kind && saved.kind !== kind) return null;
+    if (saved?.editor?.kind && saved.editor.kind !== kind) return null;
+    if (String(saved.editor.id || "") !== String(route.editor.id || "")) return null;
+    if (kind === "purchase-order" && saved?.editor) {
+      const legacyFields = ["commissionMode", "commissionRate", "commissionAmount"];
+      let cleaned = false;
+      legacyFields.forEach((field) => {
+        if (Object.prototype.hasOwnProperty.call(saved.editor, field)) { delete saved.editor[field]; cleaned = true; }
+        if (Object.prototype.hasOwnProperty.call(saved.editor.autosaveFields || {}, field)) { delete saved.editor.autosaveFields[field]; cleaned = true; }
+      });
+      if (cleaned) {
+        const cleanSnapshot = JSON.stringify(saved);
+        try { localStorage.setItem(key, cleanSnapshot); } catch { /* Keep the current tab's draft if persistent storage is unavailable. */ }
+        try { sessionStorage.setItem(key, cleanSnapshot); } catch { /* Keep the current draft in memory. */ }
+      }
+    }
+    return saved;
+  } catch { return null; }
+}
+
+const initialSalesOrderEditorAutosave = readOrderEditorAutosave(salesOrderEditorAutosaveKey, initialRoute, "sales-order");
+const initialPurchaseOrderEditorAutosave = readOrderEditorAutosave(purchaseOrderEditorAutosaveKey, initialRoute, "purchase-order");
+
+function salesOrderEditorForRoute(route) {
+  if (route?.editor?.kind !== "sales-order") return null;
+  const saved = readOrderEditorAutosave(salesOrderEditorAutosaveKey, route, "sales-order");
+  const editor = saved?.editor || { id: route.editor.id ? Number(route.editor.id) : null, returnPage: route.editor.returnPage || route.page };
+  if (saved?.editor?.autosaveFields?.customer?.[0]?.value) editor.customer = saved.editor.autosaveFields.customer[0].value;
+  return editor;
+}
+
+function purchaseOrderEditorForRoute(route) {
+  if (route?.editor?.kind !== "purchase-order") return null;
+  const saved = readOrderEditorAutosave(purchaseOrderEditorAutosaveKey, route, "purchase-order");
+  const editor = saved?.editor || { id: route.editor.id ? Number(route.editor.id) : null, returnPage: route.editor.returnPage || route.page };
+  if (saved?.editor?.autosaveFields?.vendor?.[0]?.value) editor.vendor = saved.editor.autosaveFields.vendor[0].value;
+  return editor;
+}
+
+function normalizePurchaseTab(tab) {
+  return tab === "other-info" ? "other-info" : "products";
+}
 
 function readInvoiceEditorAutosave(route) {
   try {
-    const saved = JSON.parse(sessionStorage.getItem(invoiceEditorAutosaveKey) || "null");
+    const saved = readNewestEditorAutosave(invoiceEditorAutosaveKey);
     return saved?.page === route?.page && saved?.module === route?.module && saved?.editor?.kind ? saved : null;
   } catch { return null; }
 }
@@ -1353,7 +1481,7 @@ const defaultSettings = {
   lockConfirmedOrders: false,
   purchaseWarnings: false,
   receiptReminder: true,
-  purchaseAlternatives: true,
+  purchaseDiscountRate: 5,
   productVariants: true,
   variantGridEntry: true,
   vendorLeadTimes: true,
@@ -1443,11 +1571,23 @@ const defaultSettings = {
 function readSavedSettings() {
   try {
     const saved = JSON.parse(localStorage.getItem("odooFmcgSettings") || "{}");
-    return { ...defaultSettings, ...saved,
+    const discountRate = Number(saved.purchaseDiscountRate ?? defaultSettings.purchaseDiscountRate);
+    const settings = { ...defaultSettings, ...saved,
+      purchaseDiscountRate: Math.max(0, Math.min(100, Number.isFinite(discountRate) ? discountRate : defaultSettings.purchaseDiscountRate)),
       invitedUsers: Array.isArray(saved.invitedUsers) ? saved.invitedUsers : [...defaultSettings.invitedUsers],
       enabledLanguages: Array.isArray(saved.enabledLanguages) ? saved.enabledLanguages : [...defaultSettings.enabledLanguages],
       companies: Array.isArray(saved.companies) && saved.companies.length ? saved.companies : defaultSettings.companies.map((company) => ({ ...company })),
     };
+    const legacySettingsFound = Object.prototype.hasOwnProperty.call(saved, "purchaseCommissionRate") || Object.prototype.hasOwnProperty.call(saved, "purchaseCommissionDefaultMode");
+    delete settings.purchaseCommissionRate;
+    delete settings.purchaseCommissionDefaultMode;
+    if (legacySettingsFound) {
+      try { localStorage.setItem("odooFmcgSettings", JSON.stringify(settings)); } catch { /* The cleaned settings remain available in memory. */ }
+    }
+    ["odooPurchaseCommissionWithVisible", "odooPurchaseCommissionWithoutVisible", "odooPurchaseCommissionOptionsVisible"].forEach((key) => {
+      try { localStorage.removeItem(key); } catch { /* Ignore unavailable browser storage. */ }
+    });
+    return settings;
   } catch { return { ...defaultSettings, invitedUsers: [], enabledLanguages: [...defaultSettings.enabledLanguages], companies: defaultSettings.companies.map((company) => ({ ...company })) }; }
 }
 
@@ -1542,6 +1682,7 @@ const state = {
   salesProductCategoryFilter: "all",
   invoiceProductCategoryFilter: "all",
   sharedProductCatalogViews: { purchase: "kanban", sales: "kanban", invoice: "kanban" },
+  sharedProductCatalogSidebarCollapsed: false,
   productSupplierFilter: "all",
   productStatusFilter: "active",
   inventoryProductPage: 0,
@@ -1569,6 +1710,10 @@ const state = {
   purchaseFilters: { status: "", vendor: "", buyer: "" },
   purchaseFiltersOpen: false,
   purchaseAnalysis: { kind: "orders", dateField: "deadline", dateRange: "last365", customStart: "", customEnd: "", measure: "untaxed", view: "graph", chartType: "line", cumulative: false, stacked: true, sortDirection: "asc" },
+  salesAnalysis: { kind: "orders", dateRange: "last365", measure: "quantity", view: "graph", chartType: "line", cumulative: false, stacked: true, sortDirection: "asc", nonRecurringOnly: true },
+  salespersonAnalysis: { dateRange: "last365", measure: "quantity", view: "graph", chartType: "bar", stacked: true, sortDirection: "desc" },
+  salesCustomerAnalysis: { dateRange: "last365", measure: "quantity", view: "graph", chartType: "bar", stacked: true, sortDirection: "desc", groupByCustomer: true },
+  salesProductAnalysis: { kind: "orders", dateRange: "last365", measure: "quantity", view: "graph", chartType: "pie" },
   view: initialRoute.page === "inventory-products" ? "kanban" : "list",
   selected: new Set(),
   pendingProductDeleteIds: [],
@@ -1598,23 +1743,25 @@ const state = {
   contactListTab: "contacts",
   salesSearch: "",
   salesQuickFilter: "",
-  salesEditor: null,
+  salesEditor: salesOrderEditorForRoute(initialRoute),
   salesProductEditor: initialRoute.editor?.kind === "sales-product" ? { id: initialRoute.editor.id ? Number(initialRoute.editor.id) : null, returnPage: initialRoute.editor.returnPage, configurationId: initialRoute.editor.configurationId || null, pendingConfigurationId: initialRoute.editor.configurationId || null, tab: initialRoute.editor.tab || "configuration" } : false,
   salesProductImageData: null,
-  salesOrderTab: "order-lines",
-  salesTaxMode: "excluded",
-  purchaseEditor: null,
+  salesOrderTab: initialSalesOrderEditorAutosave?.tab || "order-lines",
+  salesTaxMode: initialSalesOrderEditorAutosave?.taxMode || "excluded",
+  purchaseEditor: purchaseOrderEditorForRoute(initialRoute),
+  purchaseHistoryContext: (() => { try { const saved = JSON.parse(localStorage.getItem("odooPurchaseHistoryContext") || "{}"); return saved && typeof saved === "object" ? saved : {}; } catch { return {}; } })(),
+  purchaseHistorySearch: "",
   purchaseProductCart: (() => { try { const rows = JSON.parse(localStorage.getItem("odooFmcgPurchaseProductCart") || "[]"); return Array.isArray(rows) ? rows : []; } catch { return []; } })(),
   purchaseProductCartVendor: "",
   purchaseProductsOpenMenuId: "",
-  receiptEditor: null,
+  receiptEditor: initialRoute.editor?.kind === "receipt-editor" ? { ...(initialRoute.editor.editor || {}) } : null,
   receiptTab: "operations",
   purchaseReceipts: readLocalCollection("odooFmcgPurchaseReceipts"),
   inventoryDeliveries: readLocalCollection("odooFmcgInventoryDeliveries"),
   inventoryDeliveryTab: "operations",
-  purchaseTab: "products",
-  purchaseTaxMode: "excluded",
-  purchaseFavorite: false,
+  purchaseTab: normalizePurchaseTab(initialPurchaseOrderEditorAutosave?.tab),
+  purchaseTaxMode: initialPurchaseOrderEditorAutosave?.taxMode || "excluded",
+  purchaseFavorite: Boolean(initialPurchaseOrderEditorAutosave?.favorite),
   inventoryMoves: readLocalCollection("odooFmcgInventoryMoves"),
   inventoryProductSubscriptions: readLocalCollection("odooFmcgProductSubscriptions"),
   inventoryStockFilters: new Set(),
@@ -1644,8 +1791,8 @@ const state = {
   inventoryRules: readLocalCollection("odooFmcgInventoryRules"),
   inventoryConfig: (() => { try { return JSON.parse(localStorage.getItem("odooFmcgInventoryConfig") || "{}"); } catch { return {}; } })(),
   inventorySettingsDirty: false,
-  inventoryDeliveryEditor: null,
-  inventoryTransferEditor: null,
+  inventoryDeliveryEditor: initialRoute.editor?.kind === "inventory-delivery-editor" ? { ...(initialRoute.editor.editor || {}) } : null,
+  inventoryTransferEditor: initialRoute.editor?.kind === "inventory-transfer-editor" ? { ...(initialRoute.editor.editor || {}) } : null,
   inventoryProductConfigurationEditor: initialRoute.editor?.kind === "product-configuration" ? { ...initialRoute.editor } : null,
   inventoryAdjustMeasure: "Count",
   salesSettings: (() => { try { return JSON.parse(localStorage.getItem("odooFmcgSalesSettings") || "{}"); } catch { return {}; } })(),
@@ -1654,8 +1801,8 @@ const state = {
   invoices: readLocalCollection("odooInvoiceRegister"),
   invoiceEditor: initialInvoiceEditorAutosave?.editor || null,
   invoiceTab: initialInvoiceEditorAutosave?.invoiceTab || "invoice-lines",
-  invoicePaymentEditor: null,
-  contactEditor: null,
+  invoicePaymentEditor: initialRoute.editor?.kind === "invoice-payment-editor" ? { ...(initialRoute.editor.editor || {}) } : null,
+  contactEditor: initialRoute.editor?.kind === "contact-editor" ? { type: initialRoute.editor.type || "contact", kind: initialRoute.editor.contactKind || "contact", id: initialRoute.editor.id ?? null, returnPage: initialRoute.editor.returnPage || initialRoute.page } : null,
   contactCommissionPlans: readLocalCollection("odooContactCommissionPlans"),
   invoicePayments: readLocalCollection("odooInvoicePayments"),
   invoiceExpenses: readLocalCollection("odooInvoiceExpenses"),
@@ -1670,7 +1817,7 @@ const state = {
   accountingAccounts: readAccountingAccounts(),
   accountingJournals: readAccountingJournals(),
   accountingEntries: readLocalCollection("odooAccountingEntries"),
-  accountingFormEditor: null,
+  accountingFormEditor: initialRoute.editor?.kind === "accounting-form-editor" ? { ...(initialRoute.editor.editor || {}) } : null,
   accountingSettings: readAccountingSettings(),
   accountingRange: (() => { const end = inputLocalDate(); const settings = readAccountingSettings(); return { start: accountingFiscalStart(end, settings.fiscalYearStart), end }; })(),
 };
@@ -1797,6 +1944,21 @@ function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 }
 
+function renderChatterActions(items = [
+  { label: "Send message" },
+  { label: "Log note", secondary: true },
+  { label: "Activity", secondary: true },
+]) {
+  const buttons = items.map((item) => {
+    const attributes = Object.entries(item.attributes || {})
+      .filter(([name, value]) => /^data-[a-z0-9-]+$/.test(name) && value !== undefined && value !== null)
+      .map(([name, value]) => ` ${name}="${escapeHtml(value)}"`).join("");
+    const buttonClass = item.secondary ? "action-button secondary" : "action-button";
+    return `<button type="button" class="${buttonClass}"${attributes}>${escapeHtml(item.label)}</button>`;
+  }).join("");
+  return `<div class="erp-chatter-actions">${buttons}</div>`;
+}
+
 function money(value) {
   return Number(value || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
@@ -1812,6 +1974,15 @@ function showToast(message) {
   state.toastTimer = window.setTimeout(() => { toastRegion.innerHTML = ""; }, 3400);
 }
 
+function showPurchaseReceiptValidationError(message) {
+  openModal(`<header class="modal-header purchase-receipt-error-heading"><div class="purchase-receipt-error-title"><span aria-hidden="true">!</span><div><h2 id="purchase-receipt-error-title">Cannot Confirm Receipt</h2><p>Review the received quantity before continuing.</p></div></div></header><div class="modal-body"><div class="purchase-receipt-error-message" role="alert">${escapeHtml(message)}</div><p class="modal-help">Check the purchase order demand and the selected unit, then correct the received quantity.</p></div><footer class="modal-footer"><button class="action-button" type="button" data-action="close-modal">OK</button></footer>`, true);
+  modalRoot.classList.add("purchase-receipt-error-open");
+  const dialog = modalRoot.querySelector(".modal-card");
+  dialog?.classList.add("purchase-receipt-error-modal");
+  dialog?.setAttribute("role", "alertdialog");
+  dialog?.setAttribute("aria-labelledby", "purchase-receipt-error-title");
+}
+
 function showProductSaveNotice({ type = "success", title, message, code = "" }) {
   const isError = type === "error";
   const role = isError ? "alert" : "status";
@@ -1824,34 +1995,168 @@ function showProductSaveNotice({ type = "success", title, message, code = "" }) 
   }, 4200);
 }
 
+function workspaceEditorSnapshot() {
+  if (state.page === "sales-stock-forecast" && state.salesStockForecastProductId) return { kind: "sales-stock-forecast", id: state.salesStockForecastProductId, orderId: state.salesStockForecastOrderId || null, context: state.salesStockForecastContext || "sales", returnPage: state.salesStockForecastReturnPage || "", purchaseOrderId: state.salesStockForecastPurchaseOrderId || null };
+  if (state.inventoryGiftItemEditor) return { kind: "gift-item", id: state.inventoryGiftItemEditor.id || null, returnPage: state.inventoryGiftItemEditor.returnPage || state.page, returnToProduct: Boolean(state.inventoryGiftItemEditor.returnToProduct), returnPickerId: state.inventoryGiftItemEditor.returnPickerId || "" };
+  if (state.inventoryWarehouseEditor) return { kind: "warehouse", id: state.inventoryWarehouseEditor.id || null };
+  if (state.inventoryProductConfigurationEditor) return { kind: "product-configuration", id: state.inventoryProductConfigurationEditor.id || null, returnPage: state.inventoryProductConfigurationEditor.returnPage || state.page, fromProduct: Boolean(state.inventoryProductConfigurationEditor.fromProduct), tab: state.inventoryProductConfigurationEditor.tab || "units-pricing" };
+  if (state.salesProductEditor) return { kind: "sales-product", id: state.salesProductEditor.id || null, returnPage: state.salesProductEditor.returnPage || state.page, configurationId: state.salesProductEditor.pendingConfigurationId || state.salesProductEditor.configurationId || null, tab: state.salesProductEditor.tab || "configuration" };
+  if (state.contactEditor) return { kind: "contact-editor", type: state.contactEditor.type || "contact", contactKind: state.contactEditor.kind || "contact", id: state.contactEditor.id ?? null, returnPage: state.contactEditor.returnPage || state.page };
+  if (state.inventoryDeliveryEditor) return { kind: "inventory-delivery-editor", editor: { id: state.inventoryDeliveryEditor.id || null, kind: state.inventoryDeliveryEditor.kind || "", recordId: state.inventoryDeliveryEditor.recordId || null, returnPage: state.inventoryDeliveryEditor.returnPage || state.page, tab: state.inventoryDeliveryTab || "operations", sourceLocation: state.inventoryDeliveryEditor.sourceLocation || "" } };
+  if (state.inventoryTransferEditor) return { kind: "inventory-transfer-editor", editor: { returnPage: state.inventoryTransferEditor.returnPage || state.page } };
+  if (state.receiptEditor) return { kind: "receipt-editor", editor: { orderId: state.receiptEditor.orderId || null, id: state.receiptEditor.id || null, returnPage: state.receiptEditor.returnPage || state.page, tab: state.receiptTab || "operations" } };
+  if (state.salesEditor) return { kind: "sales-order", id: state.salesEditor.id || null, returnPage: state.salesEditor.returnPage || state.page };
+  if (state.purchaseEditor) return { kind: "purchase-order", id: state.purchaseEditor.id || null, returnPage: state.purchaseEditor.returnPage || state.page };
+  if (state.accountingFormEditor) return { kind: "accounting-form-editor", editor: { type: state.accountingFormEditor.type || "", returnPage: state.accountingFormEditor.returnPage || state.page, journalType: state.accountingFormEditor.journalType || "" } };
+  if (state.inventoryUomEditor) return { kind: "uom", id: state.inventoryUomEditor.id || null };
+  if (state.inventoryCategoryEditor) return { kind: "category", id: state.inventoryCategoryEditor.id || null };
+  if (state.invoiceEditor) return { kind: "invoice-editor", editor: { id: state.invoiceEditor.id || null, kind: state.invoiceEditor.kind || "", contactId: state.invoiceEditor.contactId || null, partner: state.invoiceEditor.partner || "", returnPage: state.invoiceEditor.returnPage || state.page } };
+  if (state.invoicePaymentEditor) return { kind: "invoice-payment-editor", editor: { invoiceId: state.invoicePaymentEditor.invoiceId || null, vendor: Boolean(state.invoicePaymentEditor.vendor), returnPage: state.invoicePaymentEditor.returnPage || state.page } };
+  if (state.settingsUserEditor) return { kind: "settings-user-editor", editor: { userId: state.settingsUserEditor.userId || null, isNew: Boolean(state.settingsUserEditor.isNew) } };
+  if (state.companyProfileEditor) return { kind: "company-profile-editor", editor: { companyId: state.companyProfileEditor.companyId || null, isNew: Boolean(state.companyProfileEditor.isNew), returnSection: state.companyProfileEditor.returnSection || "general", tab: state.companyProfileEditor.tab || "general" } };
+  if (state.companyBranchEditor) return { kind: "company-branch-editor", editor: { parentCompanyId: state.companyBranchEditor.parentCompanyId || null } };
+  return null;
+}
+
+const workspaceViewStateKeys = [
+  "search", "salesSearch", "quickFilter", "salesQuickFilter", "view", "purchaseScope", "purchasePage", "purchaseFilters", "purchaseAnalysis",
+  "dashboardActive", "dashboardPeriod", "dashboardOffset", "dashboardSidebarCollapsed", "dashboardNewSection", "dashboardCollapsedSections",
+  "salesPeriod", "contactListTab", "invoiceTab", "salesOrderTab", "salesTaxMode", "purchaseTab", "purchaseTaxMode", "purchaseFavorite", "receiptTab", "inventoryDeliveryTab",
+  "discussFilter", "discussActiveThreadId", "todoSearch", "todoOpenOnly", "todoCollapsedGroups", "settingsSection", "settingsSearch", "settingsUserTab", "userPreferenceTab",
+  "inventoryProductPage", "productCategoryFilter", "purchaseProductCategoryFilter", "salesProductCategoryFilter", "invoiceProductCategoryFilter", "productSupplierFilter", "productStatusFilter", "productTypeFilter", "productFavoriteFilter", "productGroupBy", "productPromotionFilter", "productGiftOfferFilter", "productGiftItemFilter",
+  "inventoryStockCategoryFilter", "inventoryStockGroupBy", "inventoryStockReportDate", "inventoryStockReportDateTime", "inventoryStockFilters", "inventoryProductAppFilters", "inventoryAdjustMeasure", "inventoryPutawayRulesFromCategory",
+];
+const workspaceSetStateKeys = new Set(["dashboardCollapsedSections", "todoCollapsedGroups", "inventoryStockFilters", "inventoryProductAppFilters"]);
+
+function workspaceViewSnapshot() {
+  const viewState = {};
+  workspaceViewStateKeys.forEach((key) => {
+    const value = state[key];
+    if (value === undefined) return;
+    viewState[key] = value instanceof Set ? [...value] : value;
+  });
+  return viewState;
+}
+
+function restoreWorkspaceViewState(viewState) {
+  if (!viewState || typeof viewState !== "object") return;
+  workspaceViewStateKeys.forEach((key) => {
+    if (!(key in viewState)) return;
+    state[key] = workspaceSetStateKeys.has(key) ? new Set(Array.isArray(viewState[key]) ? viewState[key] : []) : viewState[key];
+  });
+  state.purchaseTab = normalizePurchaseTab(state.purchaseTab);
+}
+
+function restoreWorkspaceEditorState(route) {
+  const saved = route?.editor;
+  if (!saved) return;
+  if (saved.kind === "contact-editor") state.contactEditor = { type: saved.type || "contact", kind: saved.contactKind || "contact", id: saved.id ?? null, returnPage: saved.returnPage || state.page };
+  else if (saved.kind === "inventory-delivery-editor") { state.inventoryDeliveryEditor = { ...(saved.editor || {}) }; state.inventoryDeliveryTab = saved.editor?.tab || "operations"; }
+  else if (saved.kind === "inventory-transfer-editor") state.inventoryTransferEditor = { ...(saved.editor || {}) };
+  else if (saved.kind === "receipt-editor") { state.receiptEditor = { ...(saved.editor || {}) }; state.receiptTab = saved.editor?.tab || "operations"; }
+  else if (saved.kind === "accounting-form-editor") state.accountingFormEditor = { ...(saved.editor || {}) };
+  else if (saved.kind === "invoice-payment-editor") state.invoicePaymentEditor = { ...(saved.editor || {}) };
+  else if (saved.kind === "invoice-editor") state.invoiceEditor = readInvoiceEditorAutosave(route)?.editor || state.invoiceEditor || { ...(saved.editor || {}) };
+  else if (saved.kind === "settings-user-editor") state.settingsUserEditor = { ...(saved.editor || {}) };
+  else if (saved.kind === "company-profile-editor") state.companyProfileEditor = { ...(saved.editor || {}), profile: {} };
+  else if (saved.kind === "company-branch-editor") state.companyBranchEditor = { ...(saved.editor || {}) };
+}
+
+// Restore persisted state only after the workspace state keys and restore
+// helpers have been initialized. Calling these above their declarations hits
+// the temporal dead zone and prevents the entire app (including the launcher)
+// from rendering on a fresh load or hard refresh.
+restoreWorkspaceViewState(initialRoute.viewState);
+restoreWorkspaceEditorState(initialRoute);
+
+const workspaceFormDraftPrefix = "odooWorkspaceFormDraftV1:";
+const workspaceFormAutosavedIds = new Set(["sale-order-form", "order-form", "invoice-form"]);
+
+function workspaceFormDraftKey() {
+  const editor = workspaceEditorSnapshot();
+  const identity = editor ? {
+    kind: editor.kind, id: editor.id ?? editor.editor?.id ?? editor.editor?.invoiceId ?? editor.editor?.recordId ?? null,
+    type: editor.type || editor.editor?.type || "", contactKind: editor.contactKind || "",
+    orderId: editor.orderId || editor.editor?.orderId || "", returnPage: editor.returnPage || editor.editor?.returnPage || "",
+  } : null;
+  return `${workspaceFormDraftPrefix}${encodeURIComponent(JSON.stringify({ module: state.module, page: state.page, editor: identity }))}`;
+}
+
+function workspaceFormControls() {
+  return [...(pageContent?.querySelectorAll("input, select, textarea") || [])]
+    .filter((element) => !workspaceFormAutosavedIds.has(element.form?.id)
+      && !["button", "submit", "reset", "image", "hidden", "file", "password"].includes(String(element.type || "").toLowerCase())
+      && !element.hasAttribute("data-no-resume"));
+}
+
+function saveWorkspaceFormDraft() {
+  if (!pageContent) return;
+  const controls = workspaceFormControls();
+  if (!controls.length) return;
+  const draft = controls.map((element, index) => ({
+    id: element.id || "", name: element.name || "", type: String(element.type || element.tagName).toLowerCase(), index,
+    value: element instanceof HTMLSelectElement && element.multiple
+      ? [...element.selectedOptions].map((option) => option.value)
+      : element.value,
+    checked: element instanceof HTMLInputElement && ["checkbox", "radio"].includes(element.type) ? element.checked : undefined,
+  }));
+  try { sessionStorage.setItem(workspaceFormDraftKey(), JSON.stringify({ draft, savedAt: Date.now() })); }
+  catch { /* Route and scroll recovery remain available if a draft is too large to store. */ }
+}
+
+function restoreWorkspaceFormDraft() {
+  if (!pageContent) return;
+  let saved;
+  try { saved = JSON.parse(sessionStorage.getItem(workspaceFormDraftKey()) || "null"); }
+  catch { return; }
+  if (!Array.isArray(saved?.draft)) return;
+  const controls = workspaceFormControls();
+  saved.draft.forEach((entry) => {
+    let element = entry.id ? document.getElementById(entry.id) : null;
+    if (!element || !pageContent.contains(element)) {
+      const byIndex = controls[Number(entry.index)];
+      element = byIndex && (!entry.name || byIndex.name === entry.name) ? byIndex : null;
+    }
+    if (!element || element.form && workspaceFormAutosavedIds.has(element.form.id)) return;
+    if (element instanceof HTMLInputElement && ["checkbox", "radio"].includes(element.type)) element.checked = Boolean(entry.checked);
+    else if (element instanceof HTMLSelectElement && element.multiple && Array.isArray(entry.value)) {
+      [...element.options].forEach((option) => { option.selected = entry.value.includes(option.value); });
+    } else if ("value" in element && entry.value != null) element.value = String(entry.value);
+  });
+}
+
 function persistLastRoute({ historyMode = "push" } = {}) {
-  const editor = state.page === "sales-stock-forecast" && state.salesStockForecastProductId
-    ? { kind: "sales-stock-forecast", id: state.salesStockForecastProductId, orderId: state.salesStockForecastOrderId || null, context: state.salesStockForecastContext || "sales", returnPage: state.salesStockForecastReturnPage || "", purchaseOrderId: state.salesStockForecastPurchaseOrderId || null }
-    : state.inventoryGiftItemEditor
-    ? { kind: "gift-item", id: state.inventoryGiftItemEditor.id || null, returnPage: state.inventoryGiftItemEditor.returnPage || state.page, returnToProduct: Boolean(state.inventoryGiftItemEditor.returnToProduct), returnPickerId: state.inventoryGiftItemEditor.returnPickerId || "" }
-    : state.inventoryUomEditor
-    ? { kind: "uom", id: state.inventoryUomEditor.id || null }
-    : state.inventoryCategoryEditor
-    ? { kind: "category", id: state.inventoryCategoryEditor.id || null }
-    : state.inventoryWarehouseEditor
-    ? { kind: "warehouse", id: state.inventoryWarehouseEditor.id || null }
-    : state.inventoryProductConfigurationEditor
-    ? { kind: "product-configuration", id: state.inventoryProductConfigurationEditor.id || null, returnPage: state.inventoryProductConfigurationEditor.returnPage || state.page, fromProduct: Boolean(state.inventoryProductConfigurationEditor.fromProduct), tab: state.inventoryProductConfigurationEditor.tab || "units-pricing" }
-    : state.salesProductEditor
-      ? { kind: "sales-product", id: state.salesProductEditor.id || null, returnPage: state.salesProductEditor.returnPage || state.page, configurationId: state.salesProductEditor.pendingConfigurationId || state.salesProductEditor.configurationId || null, tab: state.salesProductEditor.tab || "configuration" }
-      : null;
-  const routeSnapshot = { page: state.page, module: state.module, ...(editor ? { editor } : {}) };
+  const previousSessionRoute = readRouteSnapshot("sessionStorage", workspaceResumeStorageKey);
+  const editor = workspaceEditorSnapshot();
+  const routeSnapshot = { page: state.page, module: state.module, ...(editor ? { editor } : {}), viewState: workspaceViewSnapshot(), savedAt: Date.now() };
   try { localStorage.setItem("odooLastRoute", JSON.stringify(routeSnapshot)); }
   catch { /* Keep the current route for this tab if browser storage is unavailable. */ }
-  if (historyMode === "none") return;
+  try { sessionStorage.setItem(workspaceResumeStorageKey, JSON.stringify(routeSnapshot)); }
+  catch { /* The URL still retains the module route if session storage is unavailable. */ }
   const nextHash = routeHashFor(state.module, state.page, editor);
   if (window.location.hash === nextHash) return;
-  if (historyMode === "replace") window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${nextHash}`);
-  else window.location.hash = nextHash;
+  if (previousSessionRoute?.page === state.page && previousSessionRoute?.module === state.module) {
+    flushPageScrollSave();
+    try {
+      const savedScroll = JSON.parse(sessionStorage.getItem(pageScrollStorageKey) || "null");
+      if (savedScroll?.route === currentPageScrollRoute()) {
+        savedScroll.route = `${window.location.pathname}${window.location.search}${nextHash}`;
+        sessionStorage.setItem(pageScrollStorageKey, JSON.stringify(savedScroll));
+      }
+    } catch { /* Route persistence still works if scroll storage is unavailable. */ }
+  }
+  if (historyMode === "push") window.location.hash = nextHash;
+  else window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${nextHash}`);
 }
 
 function setPage(page, routeOverride = null) {
-  let nextPage = pageLabels[page] ? page : "rfq";
+  flushWorkspaceFormDraftSave();
+  flushPageScrollSave();
+  let nextPage = pageLabels[page] ? page : "orders";
+  if (nextPage === "rfq") {
+    nextPage = "orders";
+    if (routeOverride?.editor?.returnPage === "rfq") routeOverride.editor.returnPage = "orders";
+  }
   if (state.page === "sales-stock-forecast" && nextPage !== "sales-stock-forecast") state.salesStockForecastReturn = null;
   const requiredInventorySetting = inventorySettingPageRequirements[nextPage];
   if (requiredInventorySetting && !inventorySettingsRequirementsMet(requiredInventorySetting)) {
@@ -1860,7 +2165,9 @@ function setPage(page, routeOverride = null) {
     showToast("Enable this Inventory feature in Settings before opening its workflow.");
   }
   if (inventoryGiftItemReturnView && nextPage !== inventoryGiftItemReturnView.page) inventoryGiftItemReturnView = null;
-  if (nextPage !== "settings") state.companyProfileEditor = null;
+  state.companyProfileEditor = nextPage === "settings" && routeOverride?.editor?.kind === "company-profile-editor" ? { ...(routeOverride.editor.editor || {}), profile: {} } : null;
+  state.companyBranchEditor = null;
+  state.settingsUserEditor = routeOverride?.editor?.kind === "settings-user-editor" ? { ...(routeOverride.editor.editor || {}) } : null;
   if (nextPage !== "inventory-putaway-rules") state.inventoryCategoryPutawayFilter = "";
   state.inventoryPutawayRulesFromCategory = false;
   if (nextPage !== "inventory-products") state.inventoryProductFiltersOpen = false;
@@ -1881,33 +2188,43 @@ function setPage(page, routeOverride = null) {
     state.salesStockForecastReturnPage = "";
     state.salesStockForecastPurchaseOrderId = null;
   }
-  state.salesEditor = null;
+  state.salesEditor = salesOrderEditorForRoute(routeOverride);
   state.salesProductEditor = routeOverride?.editor?.kind === "sales-product" ? { id: routeOverride.editor.id ? Number(routeOverride.editor.id) : null, returnPage: routeOverride.editor.returnPage || nextPage, configurationId: routeOverride.editor.configurationId || null, pendingConfigurationId: routeOverride.editor.configurationId || null, tab: routeOverride.editor.tab || "configuration" } : false;
-  state.purchaseEditor = null;
-  state.receiptEditor = null;
+  state.purchaseEditor = purchaseOrderEditorForRoute(routeOverride);
+  state.receiptEditor = routeOverride?.editor?.kind === "receipt-editor" ? { ...(routeOverride.editor.editor || {}) } : null;
   state.invoiceEditor = null;
   state.invoicePaymentEditor = null;
-  state.contactEditor = null;
-  state.accountingFormEditor = null;
-  state.inventoryDeliveryEditor = null;
-  state.inventoryTransferEditor = null;
+  state.contactEditor = routeOverride?.editor?.kind === "contact-editor" ? { type: routeOverride.editor.type || "contact", kind: routeOverride.editor.contactKind || "contact", id: routeOverride.editor.id ?? null, returnPage: routeOverride.editor.returnPage || nextPage } : null;
+  state.accountingFormEditor = routeOverride?.editor?.kind === "accounting-form-editor" ? { ...(routeOverride.editor.editor || {}) } : null;
+  state.inventoryDeliveryEditor = routeOverride?.editor?.kind === "inventory-delivery-editor" ? { ...(routeOverride.editor.editor || {}) } : null;
+  state.inventoryTransferEditor = routeOverride?.editor?.kind === "inventory-transfer-editor" ? { ...(routeOverride.editor.editor || {}) } : null;
+  state.invoicePaymentEditor = routeOverride?.editor?.kind === "invoice-payment-editor" ? { ...(routeOverride.editor.editor || {}) } : null;
   state.inventoryWarehouseEditor = routeOverride?.editor?.kind === "warehouse" ? { ...routeOverride.editor } : null;
   state.inventoryCategoryEditor = routeOverride?.editor?.kind === "category" ? { ...routeOverride.editor } : null;
   state.inventoryUomEditor = routeOverride?.editor?.kind === "uom" ? { ...routeOverride.editor } : null;
   state.inventoryGiftItemEditor = routeOverride?.editor?.kind === "gift-item" ? { ...routeOverride.editor } : null;
   state.inventoryCategoryAccountPicker = null;
   state.inventoryProductConfigurationEditor = routeOverride?.editor?.kind === "product-configuration" ? { ...routeOverride.editor } : null;
-  state.salesOrderTab = "order-lines";
+  const salesOrderDraft = readOrderEditorAutosave(salesOrderEditorAutosaveKey, routeOverride, "sales-order");
+  const purchaseOrderDraft = readOrderEditorAutosave(purchaseOrderEditorAutosaveKey, routeOverride, "purchase-order");
+  state.salesOrderTab = salesOrderDraft?.tab || "order-lines";
+  state.salesTaxMode = salesOrderDraft?.taxMode || "excluded";
+  state.purchaseTab = normalizePurchaseTab(purchaseOrderDraft?.tab);
+  state.purchaseTaxMode = purchaseOrderDraft?.taxMode || "excluded";
+  state.purchaseFavorite = Boolean(purchaseOrderDraft?.favorite);
   state.search = "";
   state.quickFilter = "";
   state.salesQuickFilter = "";
   state.view = nextPage === "inventory-products" ? "kanban" : "list";
   state.selected.clear();
   state.launcher = false;
+  restoreWorkspaceViewState(routeOverride?.viewState);
+  restoreWorkspaceEditorState(routeOverride);
   persistLastRoute({ historyMode: ["warehouse", "category", "uom"].includes(routeOverride?.editor?.kind) ? "push" : routeOverride ? "none" : "push" });
   closeMenus();
   closeActivityPopover();
   render();
+  restoreWorkspaceFormDraft();
 }
 
 function closeMenus() {
@@ -1928,21 +2245,23 @@ function closeMenus() {
 }
 
 function openLauncher() {
+  flushWorkspaceFormDraftSave();
   state.page = "launcher";
   state.module = "launcher";
   state.launcher = true;
+  state.salesEditor = null;
   state.salesProductEditor = false;
   state.inventoryProductConfigurationEditor = null;
   state.inventoryCategoryEditor = null;
   state.inventoryUomEditor = null;
   state.inventoryCategoryAccountPicker = null;
+  state.purchaseEditor = null;
+  state.receiptEditor = null;
   persistLastRoute();
   state.invoiceEditor = null;
   state.invoicePaymentEditor = null;
   state.contactEditor = null;
   state.accountingFormEditor = null;
-  state.purchaseEditor = null;
-  state.receiptEditor = null;
   state.search = "";
   state.selected.clear();
   closeMenus();
@@ -1953,6 +2272,11 @@ function openLauncher() {
 function applyHashRoute() {
   const route = routeFromHash();
   if (!route) return;
+  if (route.module === "purchase" && route.page === "rfq") {
+    route.page = "orders";
+    if (route.editor?.returnPage === "rfq") route.editor.returnPage = "orders";
+  }
+  flushWorkspaceFormDraftSave();
   if (route.page === "launcher") { openLauncher(); return; }
   if (inventoryGiftItemReturnView && route.page === inventoryGiftItemReturnView.page && route.module === inventoryGiftItemReturnView.module && route.editor?.kind === "sales-product") {
     const returnView = inventoryGiftItemReturnView;
@@ -1978,26 +2302,42 @@ function applyHashRoute() {
         ? { kind: "gift-item", ...state.inventoryGiftItemEditor }
       : state.salesProductEditor
         ? { kind: "sales-product", ...state.salesProductEditor, configurationId: state.salesProductEditor.pendingConfigurationId || state.salesProductEditor.configurationId || null }
+      : state.salesEditor
+        ? { kind: "sales-order", id: state.salesEditor.id || null, returnPage: state.salesEditor.returnPage || state.page }
+      : state.receiptEditor
+        ? { kind: "receipt-editor", editor: { orderId: state.receiptEditor.orderId || null, id: state.receiptEditor.id || null, returnPage: state.receiptEditor.returnPage || state.page, tab: state.receiptTab || "operations" } }
+      : state.purchaseEditor
+        ? { kind: "purchase-order", id: state.purchaseEditor.id || null, returnPage: state.purchaseEditor.returnPage || state.page }
         : state.page === "sales-stock-forecast" && state.salesStockForecastProductId
           ? { kind: "sales-stock-forecast", id: String(state.salesStockForecastProductId), orderId: state.salesStockForecastOrderId || null, context: state.salesStockForecastContext || "sales", returnPage: state.salesStockForecastReturnPage || "", purchaseOrderId: state.salesStockForecastPurchaseOrderId || null }
         : null;
+    const nextEditorData = nextEditor?.kind === "receipt-editor" ? nextEditor.editor || {} : nextEditor || {};
+    const currentEditorData = currentEditor?.kind === "receipt-editor" ? currentEditor.editor || {} : currentEditor || {};
     const sameEditor = (!nextEditor && !currentEditor) || (nextEditor && currentEditor
       && nextEditor.kind === currentEditor.kind
-      && String(nextEditor.id || "") === String(currentEditor.id || "")
-      && nextEditor.returnPage === currentEditor.returnPage
-      && Boolean(nextEditor.fromProduct) === Boolean(currentEditor.fromProduct)
-      && Boolean(nextEditor.returnToProduct) === Boolean(currentEditor.returnToProduct)
-      && String(nextEditor.returnPickerId || "") === String(currentEditor.returnPickerId || "")
-      && String(nextEditor.configurationId || "") === String(currentEditor.configurationId || "")
-      && String(nextEditor.orderId || "") === String(currentEditor.orderId || "")
-      && String(nextEditor.context || "sales") === String(currentEditor.context || "sales")
-      && String(nextEditor.purchaseOrderId || "") === String(currentEditor.purchaseOrderId || ""));
+      && String(nextEditorData.id || "") === String(currentEditorData.id || "")
+      && nextEditorData.returnPage === currentEditorData.returnPage
+      && Boolean(nextEditorData.fromProduct) === Boolean(currentEditorData.fromProduct)
+      && Boolean(nextEditorData.returnToProduct) === Boolean(currentEditorData.returnToProduct)
+      && String(nextEditorData.returnPickerId || "") === String(currentEditorData.returnPickerId || "")
+      && String(nextEditorData.configurationId || "") === String(currentEditorData.configurationId || "")
+      && String(nextEditorData.orderId || "") === String(currentEditorData.orderId || "")
+      && String(nextEditorData.context || "sales") === String(currentEditorData.context || "sales")
+      && String(nextEditorData.purchaseOrderId || "") === String(currentEditorData.purchaseOrderId || ""));
     if (!sameEditor) {
       state.inventoryProductConfigurationEditor = nextEditor?.kind === "product-configuration" ? { ...nextEditor } : null;
       state.inventoryCategoryEditor = nextEditor?.kind === "category" ? { ...nextEditor } : null;
       state.inventoryUomEditor = nextEditor?.kind === "uom" ? { ...nextEditor } : null;
       state.inventoryGiftItemEditor = nextEditor?.kind === "gift-item" ? { ...nextEditor } : null;
       state.salesProductEditor = nextEditor?.kind === "sales-product" ? { ...nextEditor, id: nextEditor.id ? Number(nextEditor.id) : null, pendingConfigurationId: nextEditor.configurationId || null } : false;
+      state.salesEditor = salesOrderEditorForRoute(route);
+      state.purchaseEditor = purchaseOrderEditorForRoute(route);
+      state.receiptEditor = nextEditor?.kind === "receipt-editor" ? { ...(nextEditor.editor || {}) } : null;
+      state.receiptTab = nextEditor?.kind === "receipt-editor" ? nextEditor.editor?.tab || "operations" : "operations";
+      const salesOrderDraft = readOrderEditorAutosave(salesOrderEditorAutosaveKey, route, "sales-order");
+      const purchaseOrderDraft = readOrderEditorAutosave(purchaseOrderEditorAutosaveKey, route, "purchase-order");
+      if (salesOrderDraft) { state.salesOrderTab = salesOrderDraft.tab || "order-lines"; state.salesTaxMode = salesOrderDraft.taxMode || "excluded"; }
+      if (purchaseOrderDraft) { state.purchaseTab = normalizePurchaseTab(purchaseOrderDraft.tab); state.purchaseTaxMode = purchaseOrderDraft.taxMode || "excluded"; state.purchaseFavorite = Boolean(purchaseOrderDraft.favorite); }
       state.salesStockForecastProductId = nextEditor?.kind === "sales-stock-forecast" ? Number(nextEditor.id) || null : null;
       state.salesStockForecastOrderId = nextEditor?.kind === "sales-stock-forecast" ? nextEditor.orderId || null : null;
       state.salesStockForecastContext = nextEditor?.kind === "sales-stock-forecast" ? nextEditor.context || "sales" : "sales";
@@ -2005,10 +2345,13 @@ function applyHashRoute() {
       state.salesStockForecastPurchaseOrderId = nextEditor?.kind === "sales-stock-forecast" ? nextEditor.purchaseOrderId || null : null;
       state.salesProductImageData = null;
       render();
-    } else if (nextEditor && nextEditor.tab !== currentEditor.tab) {
+      restoreWorkspaceFormDraft();
+    } else if (nextEditor && nextEditorData.tab !== currentEditorData.tab) {
       if (nextEditor.kind === "product-configuration") state.inventoryProductConfigurationEditor.tab = nextEditor.tab;
       else if (nextEditor.kind === "sales-product") state.salesProductEditor.tab = nextEditor.tab;
+      else if (nextEditor.kind === "receipt-editor") { state.receiptTab = nextEditorData.tab || "operations"; state.receiptEditor = { ...(nextEditor.editor || {}) }; }
       render();
+      restoreWorkspaceFormDraft();
     }
     persistLastRoute({ historyMode: "none" });
     return;
@@ -2018,6 +2361,30 @@ function applyHashRoute() {
 
 window.addEventListener("hashchange", applyHashRoute);
 window.addEventListener("popstate", applyHashRoute);
+
+let workspaceResumeTimer = 0;
+function queueWorkspaceResumeSave() {
+  window.clearTimeout(workspaceResumeTimer);
+  workspaceResumeTimer = window.setTimeout(() => persistLastRoute({ historyMode: "replace" }), 180);
+}
+document.addEventListener("input", queueWorkspaceResumeSave, true);
+document.addEventListener("change", queueWorkspaceResumeSave, true);
+document.addEventListener("click", queueWorkspaceResumeSave, true);
+
+let workspaceFormDraftTimer = 0;
+function queueWorkspaceFormDraftSave() {
+  window.clearTimeout(workspaceFormDraftTimer);
+  workspaceFormDraftTimer = window.setTimeout(saveWorkspaceFormDraft, 120);
+}
+function flushWorkspaceFormDraftSave() {
+  window.clearTimeout(workspaceFormDraftTimer);
+  workspaceFormDraftTimer = 0;
+  saveWorkspaceFormDraft();
+}
+document.addEventListener("input", queueWorkspaceFormDraftSave, true);
+document.addEventListener("change", queueWorkspaceFormDraftSave, true);
+document.addEventListener("click", flushWorkspaceFormDraftSave, true);
+window.addEventListener("pagehide", flushWorkspaceFormDraftSave);
 
 function persistDiscussThreads() {
   try { localStorage.setItem("odooDiscussThreads", JSON.stringify(state.discussThreads)); return true; }
@@ -2217,15 +2584,19 @@ function renderAppsPage() {
     ["Dashboards", "Sales and finance analysis", "dashboard"],
     ["Accounting", "Journal entries, ledgers and financial reports", "accounting"],
     ["Invoicing", "Invoices, bills, payments and reporting", "invoice"],
-    ["Purchase", "RFQs, purchase orders and suppliers", "purchase"],
+  ["Purchase", "Purchase orders, products and suppliers", "purchase"],
     ["Inventory", "Receipts, depot stock, deliveries and product movements", "inventory"],
     ["Settings", "Company, user and business configuration", "settings"],
   ];
-  return `<section class="apps-page"><header><div><p>WORKSPACE</p><h1>Applications</h1><span>Open an app in this ODOO workspace.</span></div><button class="action-button secondary" type="button" data-action="launcher">Home Menu</button></header><div class="apps-catalog">${apps.map(([name, description, iconName]) => `<button class="apps-catalog-card" type="button" data-app="${name}"><span class="apps-catalog-icon ${iconName}">${iconName === "inventory" ? inventoryLogoMarkup() : iconName === "crm" ? "◆" : iconName === "dashboard" ? "▦" : iconName === "accounting" ? "✦" : iconName === "invoice" ? "৳" : iconName === "purchase" ? "▰" : iconName === "settings" ? "⚙" : iconName === "sales" ? "▥" : iconName === "contacts" ? "◉" : iconName === "appointments" ? "31" : iconName === "todo" ? "✎" : "▰"}</span><span><strong>${name}</strong><small>${description}</small></span><b aria-hidden="true">›</b></button>`).join("")}</div><p class="apps-catalog-note">Applications open within this local workspace. Live Odoo services require a connected server.</p></section>`;
+  return `<section class="apps-page"><header><div><p>WORKSPACE</p><h1>Applications</h1><span>Open an app in this ODOO workspace.</span></div><button class="action-button secondary" type="button" data-action="launcher">Home Menu</button></header><div class="apps-catalog">${apps.map(([name, description, iconName]) => `<button class="apps-catalog-card" type="button" data-app="${name}"><span class="apps-catalog-icon ${iconName}">${iconName === "inventory" ? inventoryLogoMarkup() : iconName === "purchase" ? purchaseLogoMarkup() : iconName === "crm" ? "◆" : iconName === "dashboard" ? "▦" : iconName === "accounting" ? "✦" : iconName === "invoice" ? "৳" : iconName === "settings" ? "⚙" : iconName === "sales" ? "▥" : iconName === "contacts" ? "◉" : iconName === "appointments" ? "31" : iconName === "todo" ? "✎" : "▰"}</span><span><strong>${name}</strong><small>${description}</small></span><b aria-hidden="true">›</b></button>`).join("")}</div><p class="apps-catalog-note">Applications open within this local workspace. Live Odoo services require a connected server.</p></section>`;
 }
 
 function openDiscussMessageModal() {
   openModal(`<header class="modal-header"><div><h2>New Message</h2><p>Start a local team conversation</p></div><button class="modal-close" type="button" data-action="close-modal" aria-label="Close">×</button></header><form id="discuss-new-form"><div class="modal-body"><div class="field"><label for="discuss-recipient">To</label><input id="discuss-recipient" name="recipient" maxlength="80" placeholder="Conversation or team name" required></div><div class="field"><label for="discuss-message">Message</label><textarea id="discuss-message" name="message" rows="4" maxlength="2000" placeholder="Write your message..." required></textarea></div><p class="form-hint">This message is saved in this browser only.</p></div><footer class="modal-footer"><button class="action-button" type="submit">Send</button><button class="action-button secondary" type="button" data-action="close-modal">Discard</button></footer></form>`);
+}
+
+function purchaseLogoMarkup() {
+  return '<img class="purchase-logo-svg" src="./assets/purchase-logo.png" alt="">';
 }
 
 function icon(name) {
@@ -2256,7 +2627,7 @@ function icon(name) {
 
 function renderLauncher() {
   const apps = [
-    { name: "Discuss", cls: "discuss", svg: '<path d="M5 5h14v11H9l-4 3V5Z" fill="currentColor" opacity=".9"/><path d="M7 8h10M7 11h7" stroke="#fff" stroke-width="1.4"/>' },
+    { name: "Contracts", cls: "contracts", svg: '<path d="M6 3h8l4 4v14H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" fill="#fff" stroke="currentColor" stroke-width="1.6"/><path d="M14 3v5h5M8 12h8M8 15h8M8 18h5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>' },
     { name: "Appointments", cls: "appointments", svg: '<rect x="3" y="4" width="18" height="17" rx="3" fill="#fff" stroke="#cbd4dc"/><path d="M7 2.8v4M17 2.8v4M3 9h18" stroke="#00677f" stroke-width="1.7"/><text x="5.2" y="17.7" fill="#12b9a8" font-size="9.4" font-weight="800" font-family="Arial">31</text><path d="m14.1 15.4 1.7 1.7 3.1-3.5" fill="none" stroke="#00677f" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>' },
     { name: "To-do", cls: "todo", svg: '<path d="m5 17.7 1.2-4.1L16.8 3l4.2 4.2-10.6 10.6L6.3 19 5 17.7Z" fill="#00677f"/><path d="m15.1 4.7 4.2 4.2M4 21h16" fill="none" stroke="#13b9a6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>' },
     { name: "Contacts", cls: "contacts", svg: '<rect x="3" y="4" width="18" height="16" rx="2" fill="#11c5b4"/><path d="M7 8h5v8H7z" fill="#fff"/><circle cx="9.5" cy="10" r="1.4" fill="#8a4d82"/><path d="M7.8 14c.6-1.8 2.8-1.8 3.4 0" fill="none" stroke="#8a4d82" stroke-width="1.1"/><path d="M15 8h3M15 11h3M15 14h3" stroke="#fff" stroke-width="1.3"/>' },
@@ -2265,9 +2636,8 @@ function renderLauncher() {
     { name: "Dashboards", cls: "dashboard", svg: '<rect x="4" y="4" width="6" height="6" rx="1" fill="#945b83"/><rect x="13" y="4" width="7" height="3" rx="1" fill="#e96f83"/><rect x="13" y="9" width="7" height="3" rx="1" fill="#e96f83"/><rect x="4" y="13" width="6" height="7" rx="1" fill="#2d9bea"/><rect x="13" y="14" width="3" height="6" rx="1" fill="#14b8a6"/><rect x="18" y="14" width="2" height="6" rx="1" fill="#14b8a6"/>' },
     { name: "Accounting", cls: "accounting", svg: '<path d="M4 4h6v6H4z" fill="#9b5b87"/><path d="M14 4h6v3h-6zM14 9h6v3h-6z" fill="#f0788a"/><path d="M4 14h6v6H4z" fill="#1699e9"/><path d="M14 14h3v6h-3zM19 14h1v6h-1z" fill="#10b9a5"/>' },
     { name: "Invoicing", cls: "invoice", svg: '<path d="M6 3h12v17l-3-2-3 2-3-2-3 2V3Z" fill="currentColor"/><circle cx="12" cy="11" r="4" fill="#fff"/><path d="M12 8v6M14 9.5c-.7-.8-3-.8-3 0 0 1.6 3 0 3 1.8 0 .9-1.7 1.5-3 .5" stroke="#1187b2" stroke-width="1.2"/>' },
-    { name: "Purchase", cls: "purchase", svg: '<rect x="3" y="5" width="18" height="14" rx="2" fill="#995487"/><path d="M3 8h18" stroke="#09c3b1" stroke-width="4"/><path d="M3 12h18" stroke="#fff" stroke-width="1.1" opacity=".85"/>' },
+    { name: "Purchase", cls: "purchase", svg: "" },
     { name: "Inventory", cls: "inventory", svg: "" },
-    { name: "Apps", cls: "apps", svg: '<path d="M12 2a10 10 0 0 0-8.7 5h8.7V2ZM2 12a10 10 0 0 0 9 9v-9H2Zm10 10a10 10 0 0 0 9-9h-9v9Zm10-10a10 10 0 0 0-9-9v9h9Z" fill="currentColor"/>' },
     { name: "Settings", cls: "settings", svg: '<path d="m12 2 8.7 5v10L12 22l-8.7-5V7L12 2Z" fill="currentColor"/><circle cx="12" cy="12" r="3.2" fill="#fff"/>' },
   ];
   const order = new Map(state.launcherOrder.map((name, index) => [name, index]));
@@ -2276,7 +2646,7 @@ function renderLauncher() {
   const desktopShortcuts = state.desktopInventoryProducts || desktopProductItems.length
     ? `<section class="launcher-shortcuts"><h2>My Desktop</h2><div class="launcher-shortcut-grid">${state.desktopInventoryProducts ? `<button class="launcher-shortcut-tile" type="button" data-desktop-page="inventory-products"><span class="launcher-shortcut-icon">▦</span><span>Products</span></button>` : ""}${desktopProductItems.map((product) => `<div class="launcher-shortcut-item"><button class="launcher-shortcut-tile" type="button" data-desktop-product="${product.id}"><span class="launcher-shortcut-icon">${escapeHtml(String(product.name || "P").trim().slice(0, 1).toUpperCase() || "P")}</span><span>${escapeHtml(product.name)}</span></button><button class="launcher-shortcut-remove" type="button" data-remove-desktop-product="${product.id}" aria-label="Remove ${escapeHtml(product.name)} from desktop">×</button></div>`).join("")}</div></section>`
     : "";
-  launcherView.innerHTML = `<header class="launcher-heading"><div><span class="launcher-eyebrow">ODOO WORKSPACE</span><h1>Applications</h1><p>Drag an icon to arrange your launcher.</p></div><button class="launcher-reset" type="button" data-launcher-reset>Reset layout</button></header><div class="launcher-grid">${apps.map((app) => `<button class="launcher-tile" type="button" draggable="true" data-app="${escapeHtml(app.name)}" aria-label="Open ${escapeHtml(app.name)}; drag to rearrange"><span class="launcher-icon ${app.cls}">${app.name === "Inventory" ? inventoryLogoMarkup() : `<svg viewBox="0 0 24 24" aria-hidden="true">${app.svg}</svg>`}</span><span>${escapeHtml(app.name)}</span></button>`).join("")}</div>${desktopShortcuts}`;
+  launcherView.innerHTML = `<header class="launcher-heading"><div><span class="launcher-eyebrow">ODOO WORKSPACE</span><h1>Applications</h1><p>Drag an icon to arrange your launcher.</p></div><button class="launcher-reset" type="button" data-launcher-reset>Reset layout</button></header><div class="launcher-grid">${apps.map((app) => `<button class="launcher-tile" type="button" draggable="true" data-app="${escapeHtml(app.name)}" aria-label="Open ${escapeHtml(app.name)}; drag to rearrange"><span class="launcher-icon ${app.cls}">${app.name === "Inventory" ? inventoryLogoMarkup() : app.name === "Purchase" ? purchaseLogoMarkup() : `<svg viewBox="0 0 24 24" aria-hidden="true">${app.svg}</svg>`}</span><span>${escapeHtml(app.name)}</span></button>`).join("")}</div>${desktopShortcuts}`;
   launcherView.hidden = false;
   pageContent.hidden = true;
 }
@@ -2299,6 +2669,63 @@ function purchaseOrderStatusKey(order) {
 
 function purchaseOrderIsPurchase(order) {
   return ["purchase order", "purchase", "confirmed"].includes(purchaseOrderStatusKey(order));
+}
+
+function purchaseOrderDisplayRef(order) {
+  const ref = String(order?.ref || "");
+  return (purchaseOrderIsPurchase(order) || purchaseOrderStatusKey(order) === "draft") ? ref.replace(/^RFQ(?=\d)/i, "PO") : ref;
+}
+
+function purchaseOrderInvoiceLines(order) {
+  return (order?.lines || []).filter((line) => !line.type).map((line) => {
+    const product = salesProducts.find((item) => item.sku === line.sku || item.name === line.product);
+    const unit = line.uom || product?.stockUom || "Piece";
+    return {
+      product: product?.name || line.product,
+      sku: product?.sku || line.sku,
+      description: product?.name || line.product,
+      uom: unit,
+      qty: Number(line.qty) || 0,
+      price: Number(line.price) || 0,
+      priceManuallySet: true,
+      discount: Number(line.discount || 0),
+      taxId: line.taxId || product?.purchaseTaxId || null,
+      stockFactor: product ? purchaseUnitFactor(product, unit) : null,
+    };
+  });
+}
+
+function purchaseBillMatchPercent(order, billLines = []) {
+  const orderLines = (order?.lines || []).filter((line) => !line.type && Number(line.qty) > 0);
+  if (!orderLines.length) return 0;
+  let comparedValue = 0;
+  let matchedValue = 0;
+  const matchedKeys = new Set();
+  for (const orderLine of orderLines) {
+    const orderQty = Number(orderLine.qty) || 0;
+    const orderPrice = Number(orderLine.price) || 0;
+    const orderAmount = orderQty * orderPrice;
+    const key = String(orderLine.sku || orderLine.product || "").trim().toLowerCase();
+    const matchingLines = billLines.filter((line) => String(line.sku || line.product || "").trim().toLowerCase() === key);
+    const billedQty = matchingLines.reduce((sum, line) => sum + Number(line.qty || 0), 0);
+    const billedPrice = billedQty ? matchingLines.reduce((sum, line) => sum + Number(line.qty || 0) * Number(line.price || 0), 0) / billedQty : 0;
+    const billedAmount = billedQty * billedPrice;
+    comparedValue += Math.max(orderAmount, billedAmount);
+    matchedValue += Math.min(orderQty, billedQty) * Math.min(orderPrice, billedPrice);
+    if (matchingLines.length) matchedKeys.add(key);
+  }
+  for (const line of billLines) {
+    const key = String(line.sku || line.product || "").trim().toLowerCase();
+    if (key && !matchedKeys.has(key)) comparedValue += Math.max(0, Number(line.qty || 0) * Number(line.price || 0));
+  }
+  if (comparedValue > 0) return Math.max(0, Math.min(100, Math.round(matchedValue / comparedValue * 100)));
+  const exactMatches = orderLines.filter((orderLine) => {
+    const key = String(orderLine.sku || orderLine.product || "").trim().toLowerCase();
+    const billQty = billLines.filter((line) => String(line.sku || line.product || "").trim().toLowerCase() === key).reduce((sum, line) => sum + Number(line.qty || 0), 0);
+    const billPrice = billQty ? billLines.filter((line) => String(line.sku || line.product || "").trim().toLowerCase() === key).reduce((sum, line) => sum + Number(line.qty || 0) * Number(line.price || 0), 0) / billQty : 0;
+    return Math.abs(billQty - Number(orderLine.qty || 0)) < 0.0001 && Math.abs(billPrice - Number(orderLine.price || 0)) < 0.005;
+  }).length;
+  return Math.round(exactMatches / orderLines.length * 100);
 }
 
 function purchaseDeadlineLabel(value) {
@@ -2354,6 +2781,14 @@ function purchaseOrderIsMine(order) {
 
 function purchaseOrderMatchesKpi(order, label) {
   const status = purchaseOrderStatusKey(order);
+  if (label === "Confirmed Orders") return purchaseOrderIsPurchase(order);
+  if (label === "To Receive") return purchaseOrderIsPurchase(order) && purchaseOrderHasOutstandingReceipt(order);
+  if (label === "Quality Check") return purchaseOrderIsPurchase(order) && purchaseOrderNeedsQualityCheck(order) && purchaseOrderFullyReceived(order) && !purchaseOrderQualityPassed(order);
+  if (label === "Bill To Confirm") {
+    if (!purchaseOrderIsPurchase(order) || !purchaseOrderQualityPassed(order)) return false;
+    const bill = vendorBillForPurchaseOrder(order.id);
+    return !bill || !["Posted", "Partial", "Paid", "Overdue"].includes(invoiceDisplayStatus(bill));
+  }
   if (label === "New") return ["rfq", "draft"].includes(status);
   if (label === "RFQ Sent") return ["rfq sent", "sent"].includes(status);
   if (label === "Late RFQ") return purchaseOrderIsLate(order) && ["rfq", "rfq sent", "sent", "to approve"].includes(status);
@@ -2402,19 +2837,20 @@ function purchasePerformanceMetrics(rows) {
 function filteredOrders() {
   let rows = purchaseOrders.filter((order) => {
     const status = purchaseOrderStatusKey(order);
-    if (state.page === "orders" && !purchaseOrderIsPurchase(order)) return false;
+    if (state.page === "orders" && !purchaseOrderIsPurchase(order) && purchaseOrderStatusKey(order) !== "draft") return false;
     const purchaseStatusFilter = String(state.purchaseFilters?.status || "").toLowerCase() === "purchase order";
     if (state.page === "rfq" && purchaseOrderIsPurchase(order) && state.quickFilter !== "Late Receipt" && !purchaseStatusFilter) return false;
     if (state.purchaseScope === "my" && !purchaseOrderIsMine(order)) return false;
     if (state.quickFilter && !purchaseOrderMatchesKpi(order, state.quickFilter)) return false;
     const filters = state.purchaseFilters || {};
-    if (filters.status && status !== String(filters.status).toLowerCase()) return false;
+    const selectedStatus = ["rfq", "rfq sent"].includes(String(filters.status || "").toLowerCase()) ? "" : String(filters.status || "").toLowerCase();
+    if (selectedStatus && status !== selectedStatus) return false;
     if (filters.vendor && String(order.vendor || "").toLowerCase() !== String(filters.vendor).toLowerCase()) return false;
     if (filters.buyer && String(order.buyer || order.buyerName || "").toLowerCase() !== String(filters.buyer).toLowerCase()) return false;
     const query = state.search.trim().toLowerCase();
     if (query) {
       const company = order.company || state.settings.companyName || "";
-      if (![order.ref, order.vendor, order.buyer, order.buyerName, order.deadline, order.orderDate, company, order.status, order.vendorReference]
+      if (![order.ref, order.vendor, order.buyer, order.buyerName, order.deadline, order.orderDate, order.sourceDocument, order.origin, order.source, order.requisitionRef, company, order.status, order.vendorReference]
         .some((value) => String(value || "").toLowerCase().includes(query))) return false;
     }
     return true;
@@ -2450,8 +2886,42 @@ function kpiCards() {
   return '<section class="purchase-dashboard"><div class="purchase-scope-switch" role="group" aria-label="Purchase scope">'
     + scopes.map((scope) => '<button type="button" data-purchase-scope="' + scope.key + '" aria-pressed="' + (state.purchaseScope === scope.key) + '" class="' + (state.purchaseScope === scope.key ? "is-active" : "") + '">' + scope.label + '</button>').join("")
     + '</div><div class="purchase-kpi-rows">' + scopes.map(rowMarkup).join("") + '</div><div class="purchase-performance-grid">' + scopes.map(metricMarkup).join("") + '</div></section>';
-}function statusClass(status) {
-  return ({ "RFQ": "rfq", "RFQ Sent": "sent", "To Approve": "approval", "Purchase Order": "purchase", "Cancelled": "cancelled" })[status] || "";
+  }
+
+function purchaseOrdersDashboard() {
+  const allOrders = purchaseOrders.filter(purchaseOrderIsPurchase);
+  const scopeRows = state.purchaseScope === "my" ? allOrders.filter(purchaseOrderIsMine) : allOrders;
+  const recentWindow = new Date();
+  recentWindow.setHours(0, 0, 0, 0);
+  recentWindow.setDate(recentWindow.getDate() - 6);
+  const recentOrders = scopeRows.filter((order) => {
+    const date = Date.parse(String(order.confirmedAt || order.purchaseOrderDate || order.orderDate || order.createdAt || order.createdDate || ""));
+    return Number.isFinite(date) && date >= recentWindow.getTime();
+  });
+  const totalValue = scopeRows.reduce((sum, order) => sum + Number(order.total || 0), 0);
+  const recentValue = recentOrders.reduce((sum, order) => sum + Number(order.total || 0), 0);
+  const averageValue = scopeRows.length ? totalValue / scopeRows.length : 0;
+  const leadTime = purchasePerformanceMetrics(scopeRows).days;
+  const metrics = [
+    ["Avg Order Value", salesCurrency(averageValue)],
+    ["Purchased Last 7 Days", salesCurrency(recentValue)],
+    ["Lead Time to Purchase", `${leadTime.toFixed(1)} Days`],
+    ["Confirmed Last 7 Days", String(recentOrders.length)],
+  ];
+  const workflowCards = [
+    ["To Receive", scopeRows.filter((order) => purchaseOrderMatchesKpi(order, "To Receive")).length],
+    ["Quality Check", scopeRows.filter((order) => purchaseOrderMatchesKpi(order, "Quality Check")).length],
+    ["Bill To Confirm", scopeRows.filter((order) => purchaseOrderMatchesKpi(order, "Bill To Confirm")).length],
+  ];
+  return `<section class="purchase-dashboard purchase-orders-dashboard" aria-label="Purchase order dashboard">
+    <nav class="purchase-scope-switch" role="group" aria-label="Purchase order scope">${[["all", "All Orders"], ["my", "My Orders"]].map(([scope, label]) => `<button type="button" data-purchase-scope="${scope}" aria-pressed="${state.purchaseScope === scope}" class="${state.purchaseScope === scope ? "is-active" : ""}">${label}</button>`).join("")}</nav>
+    <div class="purchase-kpi-rows"><div class="purchase-kpi-row">${workflowCards.map(([key, count]) => `<button type="button" class="kpi-card${state.quickFilter === key ? " is-active" : ""}" data-kpi="${escapeHtml(key)}" data-scope-kpi="${state.purchaseScope}"><span class="kpi-value">${count}</span><span class="kpi-label">${escapeHtml(key)}</span></button>`).join("")}</div></div>
+    <div class="purchase-performance-grid"><div class="purchase-orders-metrics">${metrics.map(([label, value]) => `<div class="purchase-metric-card"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`).join("")}</div></div>
+  </section>`;
+}
+
+function statusClass(status) {
+  return ({ "Draft": "rfq", "RFQ": "rfq", "RFQ Sent": "sent", "To Approve": "approval", "Purchase Order": "purchase", "Cancelled": "cancelled" })[status] || "";
 }
 
 function personClass(name) {
@@ -2478,41 +2948,67 @@ function selectionToolbar() {
 }
 
 function renderOrderRows(rows) {
-  const headers = '<thead><tr><th class="check-cell"><input type="checkbox" data-action="select-all" aria-label="Select all rows" ' + (rows.length && rows.every((row) => state.selected.has(row.id)) ? "checked" : "") + '></th><th class="star-cell"></th><th>Reference</th><th>Vendor</th><th>Company</th><th>Buyer</th><th>Order Deadline</th><th>Activities</th><th class="money-cell">Total</th><th>Status</th></tr></thead>';
+  const headers = '<thead><tr><th class="check-cell"><input type="checkbox" data-action="select-all" aria-label="Select all rows" ' + (rows.length && rows.every((row) => state.selected.has(row.id)) ? "checked" : "") + '></th><th class="star-cell"></th><th>Reference</th><th>Vendor</th><th>Company</th><th>Buyer</th><th>Order Deadline</th><th>Activities</th><th>Source Document</th><th class="money-cell">Total</th><th>Status</th></tr></thead>';
   const body = rows.length ? '<tbody>' + rows.map((row) => {
     const status = String(row.status || "RFQ");
     const company = row.company || row.companyName || state.settings.companyName || "";
     const buyer = row.buyer || row.buyerName || row.responsible || row.user || "";
+    const sourceDocument = row.sourceDocument || row.origin || row.source || row.requisitionRef || "";
     const activity = (purchaseOrderIsPurchase(row) ? purchaseOrderIsLateReceipt(row) : purchaseOrderIsLate(row))
       ? '<span class="purchase-activity purchase-activity-warning" title="Overdue"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2 19 18H1L10 2Z"/><path d="M10 7v5M10 15h.01"/></svg>Warning</span>'
       : '<span class="purchase-activity" title="No overdue activity"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5v5l3 2"/></svg>' + escapeHtml(row.activity || "") + '</span>';
-    return '<tr class="' + (state.selected.has(row.id) ? "is-selected" : "") + '">'
-      + '<td class="check-cell"><input type="checkbox" data-select-row="' + escapeHtml(row.id) + '" aria-label="Select ' + escapeHtml(row.ref) + '" ' + (state.selected.has(row.id) ? "checked" : "") + '></td>'
+    return '<tr class="' + (state.selected.has(row.id) ? "is-selected " : "") + 'purchase-order-open-row" data-open-order-row="' + escapeHtml(row.id) + '" aria-label="Open Purchase Order ' + escapeHtml(purchaseOrderDisplayRef(row)) + '">'
+      + '<td class="check-cell"><input type="checkbox" data-select-row="' + escapeHtml(row.id) + '" aria-label="Select ' + escapeHtml(purchaseOrderDisplayRef(row)) + '" ' + (state.selected.has(row.id) ? "checked" : "") + '></td>'
       + '<td class="star-cell"><button type="button" class="star-button" data-favorite="' + escapeHtml(row.id) + '" aria-label="Toggle favorite">' + (state.favoriteIds.has(row.id) ? "★" : "☆") + '</button></td>'
-      + '<td><button class="reference-link" type="button" data-open-order="' + escapeHtml(row.id) + '">' + escapeHtml(row.ref) + '</button></td>'
+      + '<td><button class="reference-link" type="button" data-open-order="' + escapeHtml(row.id) + '">' + escapeHtml(purchaseOrderDisplayRef(row)) + '</button></td>'
       + '<td class="vendor-cell">' + escapeHtml(row.vendor || "") + '</td><td class="company-cell">' + escapeHtml(company || "—") + '</td>'
       + '<td><span class="buyer-chip"><span class="person-avatar ' + personClass(buyer) + '">' + escapeHtml(initials(buyer)) + '</span>' + escapeHtml(buyer || "—") + '</span></td>'
       + '<td class="deadline ' + (purchaseOrderIsLate(row) ? "late" : row.dateRank < 2 ? "soon" : "") + '">' + escapeHtml(row.deadline || row.orderDeadline || "—") + '</td>'
-      + '<td class="activity-cell">' + activity + '</td><td class="money-cell">' + money(Number(row.total || 0)) + '</td>'
+       + '<td class="activity-cell">' + activity + '</td><td class="source-document-cell">' + escapeHtml(sourceDocument || "—") + '</td><td class="money-cell">' + money(Number(row.total || 0)) + '</td>'
       + '<td><span class="status-pill ' + statusClass(status) + '">' + escapeHtml(status) + '</span></td>'
       + '</tr>';
-  }).join("") + '</tbody>' : '<tbody><tr><td colspan="10"><div class="empty-state"><div class="empty-illustration"><svg viewBox="0 0 58 66" aria-hidden="true"><path d="M10 3h25l13 13v45H10z" fill="#fff" stroke="#a2afbf" stroke-width="1.5"/><path d="M35 3v13h13" fill="none" stroke="#a2afbf" stroke-width="1.5"/><circle cx="20" cy="29" r="2" fill="#a2afbf"/><circle cx="38" cy="29" r="2" fill="#a2afbf"/><path d="M21 37q8 6 16 0M17 47h22M17 53h22" fill="none" stroke="#a2afbf" stroke-width="1.5"/></svg></div><h2>' + (state.quickFilter ? "No purchases match this filter." : state.page === "orders" ? "No purchase orders found. Let’s create one!" : "No request for quotation found. Let’s create one!") + '</h2><p>Use search or filters to find a purchase document, or create a new request for quotation.</p><button class="action-button" type="button" data-action="new-record">Create</button></div></td></tr></tbody>';
+  }).join("") + '</tbody>' : '<tbody><tr><td colspan="11"><div class="empty-state"><div class="empty-illustration"><svg viewBox="0 0 58 66" aria-hidden="true"><path d="M10 3h25l13 13v45H10z" fill="#fff" stroke="#a2afbf" stroke-width="1.5"/><path d="M35 3v13h13" fill="none" stroke="#a2afbf" stroke-width="1.5"/><circle cx="20" cy="29" r="2" fill="#a2afbf"/><circle cx="38" cy="29" r="2" fill="#a2afbf"/><path d="M21 37q8 6 16 0M17 47h22M17 53h22" fill="none" stroke="#a2afbf" stroke-width="1.5"/></svg></div><h2>' + (state.quickFilter ? "No purchases match this filter." : "No purchase orders found. Let’s create one!") + '</h2><p>Use search or filters to find a purchase order, or create a new one.</p><button class="action-button" type="button" data-action="new-record">Create</button></div></td></tr></tbody>';
   return '<div class="table-wrap"><table class="data-table purchase-order-table">' + headers + body + '</table></div>';
 }function renderOrderCards(rows) {
   if (!rows.length) return `<div class="empty-state"><h2>No records found</h2><p>Try changing your search or create a new purchase document.</p></div>`;
-  if (state.view === "kanban") return `<div class="kanban-grid">${rows.map((row) => `<article class="kanban-card"><h3>${escapeHtml(row.ref)} <span class="status-pill ${statusClass(row.status)}">${escapeHtml(row.status)}</span></h3><p><strong>Vendor:</strong> ${escapeHtml(row.vendor)}</p><p><strong>Buyer:</strong> ${escapeHtml(row.buyer)}</p><p><strong>Deadline:</strong> ${escapeHtml(row.deadline)}</p><p class="kanban-total">Total&nbsp; ${money(row.total)}</p><button class="action-button tertiary" type="button" data-open-order="${row.id}">Open</button></article>`).join("")}</div>`;
+  if (state.view === "kanban") return `<div class="kanban-grid">${rows.map((row) => `<article class="kanban-card"><h3>${escapeHtml(purchaseOrderDisplayRef(row))} <span class="status-pill ${statusClass(row.status)}">${escapeHtml(row.status)}</span></h3><p><strong>Vendor:</strong> ${escapeHtml(row.vendor)}</p><p><strong>Buyer:</strong> ${escapeHtml(row.buyer)}</p><p><strong>Deadline:</strong> ${escapeHtml(row.deadline)}</p><p class="kanban-total">Total&nbsp; ${money(row.total)}</p><button class="action-button tertiary" type="button" data-open-order="${row.id}">Open</button></article>`).join("")}</div>`;
   if (state.view === "chart" || state.view === "pivot") return renderAnalysis(rows);
   if (state.view === "calendar") return `<div class="kanban-grid">${rows.map((row) => `<article class="kanban-card"><h3>${escapeHtml(row.deadline)}</h3><p>${escapeHtml(row.ref)} · ${escapeHtml(row.vendor)}</p><span class="status-pill ${statusClass(row.status)}">${escapeHtml(row.status)}</span></article>`).join("")}</div>`;
-  return `<div class="table-wrap"><table class="data-table"><thead><tr><th>Reference</th><th>Vendor</th><th>Buyer</th><th>Activity</th><th class="money-cell">Total</th><th>Status</th></tr></thead><tbody>${rows.map((row) => `<tr><td><button class="reference-link" data-open-order="${row.id}">${escapeHtml(row.ref)}</button></td><td>${escapeHtml(row.vendor)}</td><td>${escapeHtml(row.buyer)}</td><td>${escapeHtml(row.activity)}</td><td class="money-cell">${money(row.total)}</td><td><span class="status-pill ${statusClass(row.status)}">${escapeHtml(row.status)}</span></td></tr>`).join("")}</tbody></table></div>`;
+  return `<div class="table-wrap"><table class="data-table"><thead><tr><th>Reference</th><th>Vendor</th><th>Buyer</th><th>Activity</th><th class="money-cell">Total</th><th>Status</th></tr></thead><tbody>${rows.map((row) => `<tr><td><button class="reference-link" data-open-order="${row.id}">${escapeHtml(purchaseOrderDisplayRef(row))}</button></td><td>${escapeHtml(row.vendor)}</td><td>${escapeHtml(row.buyer)}</td><td>${escapeHtml(row.activity)}</td><td class="money-cell">${money(row.total)}</td><td><span class="status-pill ${statusClass(row.status)}">${escapeHtml(row.status)}</span></td></tr>`).join("")}</tbody></table></div>`;
 }
 
 function renderAnalysis(rows) {
   const values = [18, 37, 27, 56, 46, 70, 49, 82, 63, 91, 72, 100];
-  return `<section class="report-page"><div class="report-grid"><article class="report-panel"><h2>Purchase volume</h2><p>Committed purchases over time</p><div class="bar-chart">${values.map((value, index) => `<div class="bar-group"><i class="bar ${index % 3 === 0 ? "alt" : ""}" style="height:${value}%"></i><span class="bar-label">${["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][index]}</span></div>`).join("")}</div><div class="legend"><span><i></i>Purchase value</span><span><i class="alt"></i>RFQ value</span></div></article><article class="report-panel"><h2>Purchase by vendor</h2><p>Top suppliers by order amount</p><table class="report-table"><thead><tr><th>Vendor</th><th>Orders</th><th>Total</th></tr></thead><tbody>${[...rows].sort((a,b)=>b.total-a.total).slice(0,5).map((row) => `<tr><td>${escapeHtml(row.vendor)}</td><td>1</td><td>${money(row.total)}</td></tr>`).join("")}</tbody></table></article></div></section>`;
+  return `<section class="report-page"><div class="report-grid"><article class="report-panel"><h2>Purchase volume</h2><p>Committed purchases over time</p><div class="bar-chart">${values.map((value, index) => `<div class="bar-group"><i class="bar ${index % 3 === 0 ? "alt" : ""}" style="height:${value}%"></i><span class="bar-label">${["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][index]}</span></div>`).join("")}</div><div class="legend"><span><i></i>Confirmed purchase value</span><span><i class="alt"></i>Draft purchase value</span></div></article><article class="report-panel"><h2>Purchase by vendor</h2><p>Top suppliers by order amount</p><table class="report-table"><thead><tr><th>Vendor</th><th>Orders</th><th>Total</th></tr></thead><tbody>${[...rows].sort((a,b)=>b.total-a.total).slice(0,5).map((row) => `<tr><td>${escapeHtml(row.vendor)}</td><td>1</td><td>${money(row.total)}</td></tr>`).join("")}</tbody></table></article></div></section>`;
 }
 
 function purchaseSelectOptions(values, selected) {
   return '<option value="">All</option>' + values.map((value) => '<option value="' + escapeHtml(value) + '" ' + (String(value).toLowerCase() === String(selected || "").toLowerCase() ? "selected" : "") + '>' + escapeHtml(value) + '</option>').join("");
+}
+
+function renderPurchaseHistoryPage() {
+  const context = state.purchaseHistoryContext || {};
+  const product = salesProducts.find((item) => String(item.sku || "") === String(context.sku || ""));
+  const sourceOrder = purchaseOrders.find((item) => Number(item.id) === Number(context.orderId));
+  const title = product ? `Purchase History for [${product.sku}] ${product.name}` : "Purchase History";
+  const rows = purchaseOrders
+    .filter((order) => order.status === "Purchase Order" && (!context.vendor || String(order.vendor || "").toLowerCase() === String(context.vendor).toLowerCase()))
+    .flatMap((order) => (order.lines || []).filter((line) => !line.type && String(line.sku || "") === String(context.sku || "")).map((line) => {
+      const quantity = Number(line.qty || 0);
+      const unitPrice = Number(line.price || 0);
+      const amount = quantity * unitPrice * (1 - Math.max(0, Math.min(100, Number(line.discount || 0))) / 100);
+      const confirmedAt = order.confirmedAt || "";
+      const confirmationDate = confirmedAt && !Number.isNaN(new Date(confirmedAt).getTime())
+        ? new Date(confirmedAt).toLocaleString("en-US", { month: "numeric", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit", timeZone: "Asia/Dhaka" })
+        : "—";
+      return { order, quantity, unit: line.uom || product?.stockUom || "", unitPrice, amount, confirmationDate };
+    }))
+    .sort((a, b) => new Date(b.order.confirmedAt || b.order.createdAt || 0) - new Date(a.order.confirmedAt || a.order.createdAt || 0));
+  const historyRowsMarkup = rows.map(({ order, quantity, unit, unitPrice, amount, confirmationDate }) => `<tr data-purchase-history-row data-search-text="${escapeHtml([purchaseOrderDisplayRef(order), order.vendor, order.company, order.buyer].join(" "))}"><td><button type="button" class="reference-link" data-open-order="${escapeHtml(order.id)}">${escapeHtml(purchaseOrderDisplayRef(order))}</button></td><td>${escapeHtml(confirmationDate)}</td><td>${escapeHtml(order.vendor || "—")}</td><td>${escapeHtml(order.company || state.settings.companyName || "—")}</td><td class="numeric-cell" title="${escapeHtml(unit)}">${Number(quantity).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 3 })}</td><td class="money-cell">${salesCurrency(unitPrice)}</td><td class="money-cell">${salesCurrency(amount)}</td></tr>`).join("");
+  const emptyDescription = product ? `Confirmed Purchase Orders for ${escapeHtml(product.name)}${context.vendor ? ` from ${escapeHtml(context.vendor)}` : ""} will appear here.` : "Select a product from a Purchase Order line to view its history.";
+  const body = `${historyRowsMarkup}<tr data-purchase-history-empty ${rows.length ? "hidden" : ""}><td colspan="7"><div class="empty-state"><h2 data-purchase-history-empty-title>${rows.length ? "No matching purchase history" : "No confirmed purchase history"}</h2><p>${rows.length ? "No purchase history rows match this search." : emptyDescription}</p></div></td></tr>`;
+  const range = rows.length ? `1-${rows.length} / ${rows.length}` : "0 / 0";
+  return `<section class="purchase-history-page"><header class="purchase-history-toolbar"><div class="purchase-history-title"><button type="button" class="sales-breadcrumb" data-purchase-history-back>… / Purchase Orders</button><h1>${escapeHtml(title)}${sourceOrder ? ` <span>/ ${escapeHtml(purchaseOrderDisplayRef(sourceOrder))}</span>` : ""}</h1></div><div class="purchase-history-tools"><label class="purchase-history-search"><span aria-hidden="true">⌕</span>${context.vendor ? `<b>Vendor</b><em>${escapeHtml(context.vendor)}</em>` : ""}<input type="search" data-purchase-history-search value="${escapeHtml(state.purchaseHistorySearch || "")}" placeholder="Search…" aria-label="Search purchase history"></label><span class="purchase-history-count" data-purchase-history-count>${range}</span></div></header><div class="table-wrap"><table class="data-table purchase-history-table"><thead><tr><th>Order Reference</th><th>Confirmation Date</th><th>Vendor</th><th>Company</th><th class="numeric-cell">Quantity</th><th class="money-cell">Unit Price</th><th class="money-cell">Total Untaxed</th></tr></thead><tbody>${body}</tbody></table></div></section>`;
 }
 
 function renderOrdersPage() {
@@ -2531,10 +3027,10 @@ function renderOrdersPage() {
   const suppliers = [...new Set(purchaseOrders.map((row) => row.vendor).filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b)));
   const buyers = [...new Set(purchaseOrders.map((row) => row.buyer || row.buyerName).filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b)));
   const filterMenu = state.purchaseFiltersOpen
-    ? '<div class="purchase-filter-panel"><strong>Filter Purchase Orders</strong><label>Status<select data-purchase-filter="status">' + purchaseSelectOptions(["RFQ", "RFQ Sent", "To Approve", "Purchase Order", "Cancelled"], filters.status) + '</select></label><label>Vendor<select data-purchase-filter="vendor">' + purchaseSelectOptions(suppliers, filters.vendor) + '</select></label><label>Buyer<select data-purchase-filter="buyer">' + purchaseSelectOptions(buyers, filters.buyer) + '</select></label><button type="button" class="purchase-filter-clear" data-action="clear-purchase-filters">Clear filters</button></div>'
+    ? '<div class="purchase-filter-panel"><strong>Filter Purchase Orders</strong><label>Status<select data-purchase-filter="status">' + purchaseSelectOptions(["Draft", "To Approve", "Purchase Order", "Cancelled"], filters.status) + '</select></label><label>Vendor<select data-purchase-filter="vendor">' + purchaseSelectOptions(suppliers, filters.vendor) + '</select></label><label>Buyer<select data-purchase-filter="buyer">' + purchaseSelectOptions(buyers, filters.buyer) + '</select></label><button type="button" class="purchase-filter-clear" data-action="clear-purchase-filters">Clear filters</button></div>'
     : "";
   const toolbarMarkup = toolbar(title, { pagerMarkup: pager });
-  return '<section class="purchase-orders-page">' + toolbarMarkup + (state.page === "rfq" ? kpiCards() : "")
+  return '<section class="purchase-orders-page">' + toolbarMarkup + (state.page === "orders" ? purchaseOrdersDashboard() : state.page === "rfq" ? kpiCards() : "")
     + selectionToolbar() + '<section class="list-toolbar"><div class="list-toolbar-left">' + filterLabel + '<span class="results-count">' + total + ' record' + (total === 1 ? "" : "s") + '</span></div><div class="list-toolbar-right"><div class="purchase-filter-controls"><button class="soft-icon-button' + (state.purchaseFiltersOpen ? " is-active" : "") + '" type="button" data-action="filters" title="Filters" aria-label="Filters" aria-expanded="' + state.purchaseFiltersOpen + '">' + icon("filter") + '</button>' + filterMenu + '</div><button class="soft-icon-button" type="button" data-action="configure-columns" title="List settings" aria-label="List settings">' + icon("sliders") + '</button></div></section>'
     + (state.view === "list" ? renderOrderRows(rows) : renderOrderCards(rows));
 }function simpleTable(headers, rows, emptyText = "No records found") {
@@ -2609,6 +3105,11 @@ function sharedProductCategoryButton(category, { selected = false, count = null,
   return `<button type="button" class="purchase-catalog-category ${selected ? "is-active" : ""}" ${dataAttrs} aria-pressed="${selected}">${escapeHtml(label)}${count === null ? "" : ` <span>${count}</span>`}</button>`;
 }
 
+function sharedCatalogSidebarToggleMarkup() {
+  const expanded = !state.sharedProductCatalogSidebarCollapsed;
+  return `<button type="button" class="shared-catalog-sidebar-toggle" data-shared-catalog-sidebar-toggle aria-expanded="${expanded}" aria-label="${expanded ? "Collapse" : "Expand"} catalog sidebar" title="${expanded ? "Collapse" : "Expand"} catalog sidebar"><span aria-hidden="true">${expanded ? "◀" : "▶"}</span></button>`;
+}
+
 function renderSharedProductCatalog(channel, filterKey, label) {
   const viewKey = filterKey.replace("ProductCategoryFilter", "");
   const selectedView = state.sharedProductCatalogViews?.[viewKey] === "list" ? "list" : "kanban";
@@ -2639,7 +3140,7 @@ function renderSharedProductCatalog(channel, filterKey, label) {
   const purchaseCartButton = channel === "purchase" ? `<button type="button" class="purchase-products-cart-button" data-open-purchase-product-cart>🛒 Cart <span>${purchaseProductCartCount()}</span></button>` : "";
   const viewControls = `<div class="view-controls" role="group" aria-label="Product catalog view"><button class="view-button ${selectedView === "kanban" ? "is-active" : ""}" type="button" data-shared-product-view data-view-key="${viewKey}" data-view="kanban" aria-label="Card view" title="Card view">${icon("kanban")}</button><button class="view-button ${selectedView === "list" ? "is-active" : ""}" type="button" data-shared-product-view data-view-key="${viewKey}" data-view="list" aria-label="List view" title="List view">${icon("list")}</button></div>`;
   const selectAll = selectedView === "kanban" ? `<label class="inventory-select-all"><input type="checkbox" data-action="select-all" data-indeterminate="${someSelected && !allSelected}" aria-label="Select all visible products" ${allSelected ? "checked" : ""} ${visibleProducts.length ? "" : "disabled"}> Select all</label>` : "";
-  return `${selectionToolbar()}<section class="list-toolbar shared-products-summary"><div class="list-toolbar-left">${selectAll}<span class="results-count">Inventory catalog · ${visibleProducts.length} of ${products.length} ${label.toLowerCase()} products</span></div><div class="list-toolbar-right">${purchaseCartButton}<span class="shared-products-category-label">${selectedCategory === "all" ? "All inventory categories" : escapeHtml(selectedCategory)}</span>${viewControls}</div></section><div class="shared-products-catalog-layout ${channel === "purchase" ? "purchase-products-catalog-layout" : ""}"><aside class="shared-products-category-panel"><section class="purchase-catalog-categories"><h3>Inventory Categories</h3>${categoryButtons}</section></aside><main class="shared-products-catalog-main">${content}</main></div>`;
+  return `${selectionToolbar()}<section class="list-toolbar shared-products-summary"><div class="list-toolbar-left">${selectAll}<span class="results-count">Inventory catalog · ${visibleProducts.length} of ${products.length} ${label.toLowerCase()} products</span></div><div class="list-toolbar-right">${purchaseCartButton}<span class="shared-products-category-label">${selectedCategory === "all" ? "All inventory categories" : escapeHtml(selectedCategory)}</span>${viewControls}</div></section><div class="shared-products-catalog-layout ${channel === "purchase" ? "purchase-products-catalog-layout" : ""} ${state.sharedProductCatalogSidebarCollapsed ? "is-sidebar-collapsed" : ""}"><aside class="shared-products-category-panel">${sharedCatalogSidebarToggleMarkup()}${channel === "purchase" ? purchaseProductCartSidebarMarkup() : ""}<section class="purchase-catalog-categories"><h3>Inventory Categories</h3>${categoryButtons}</section></aside><main class="shared-products-catalog-main">${content}</main></div>`;
 }
 
 function renderProducts() {
@@ -2729,8 +3230,8 @@ function purchaseAnalysisRows() {
   const query = String(state.search || "").trim().toLowerCase();
   return purchaseOrders.filter((order) => {
     if (purchaseOrderStatusKey(order) === "cancelled") return false;
-    if (config.kind === "confirmed" && !purchaseOrderIsPurchase(order)) return false;
-    if (config.kind === "rfq" && purchaseOrderIsPurchase(order)) return false;
+    if (config.kind === "confirmed" && purchaseOrderStatusKey(order) !== "purchase order") return false;
+    if (config.kind === "draft" && purchaseOrderStatusKey(order) !== "draft") return false;
     const date = purchaseAnalysisDate(order);
     if (!date || (start && date < start) || (end && date > end)) return false;
     if (query && ![order.ref, order.vendor, order.buyer, order.buyerName, order.company, order.status, order.vendorReference].some((value) => String(value || "").toLowerCase().includes(query))) return false;
@@ -2748,11 +3249,11 @@ function purchaseAnalysisGroupKey(date, monthly) {
   return monthly ? `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}` : `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-function purchaseAnalysisPoints(records) {
+function purchaseAnalysisPoints(records, config = state.purchaseAnalysis) {
   if (!records.length) return [];
   const dates = records.map((item) => item.date).sort((a, b) => a - b);
   const daySpan = Math.ceil((dates.at(-1) - dates[0]) / 86400000);
-  const monthly = daySpan > 45;
+  const monthly = Boolean(config.forceMonthly) || daySpan > 45;
   const grouped = new Map();
   for (const item of records) {
     const key = purchaseAnalysisGroupKey(item.date, monthly);
@@ -2762,15 +3263,15 @@ function purchaseAnalysisPoints(records) {
     grouped.set(key, current);
   }
   const points = [...grouped.values()].sort((a, b) => a.date - b.date);
-  if (state.purchaseAnalysis.cumulative) {
+  if (config.cumulative) {
     let accumulated = 0;
     points.forEach((point) => { accumulated += point.value; point.value = accumulated; });
   }
   return points;
 }
 
-function purchaseAnalysisFormat(value) {
-  if (state.purchaseAnalysis.measure === "count" || state.purchaseAnalysis.measure === "quantity") return Number(value || 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
+function purchaseAnalysisFormat(value, config = state.purchaseAnalysis) {
+  if (config.measure === "count" || config.measure === "quantity") return Number(value || 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
   return money(value);
 }
 
@@ -2778,53 +3279,77 @@ function purchaseAnalysisDateKey(date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-function purchaseAnalysisLabel(point, monthly) {
+function purchaseAnalysisLabel(point, monthly, config = state.purchaseAnalysis) {
   return monthly
-    ? point.date.toLocaleDateString("en-US", { month: "short", year: "2-digit" })
+    ? point.date.toLocaleDateString("en-US", config.monthLabelLong ? { month: "long", year: "numeric" } : { month: "short", year: "2-digit" })
     : point.date.toLocaleDateString("en-US", { day: "2-digit", month: "short" });
 }
 
-function purchaseAnalysisChart(points) {
+function purchaseAnalysisChart(points, config = state.purchaseAnalysis) {
   if (!points.length) return `<div class="purchase-analysis-empty"><strong>No data to display</strong><span>Change the date range or add matching purchase records.</span></div>`;
-  if (state.purchaseAnalysis.chartType === "pie") {
+  if (config.chartType === "pie") {
     const positive = points.filter((point) => point.value > 0).slice(-8);
     const total = positive.reduce((sum, point) => sum + point.value, 0);
     let offset = 0;
     const rings = positive.map((point, index) => {
       const pct = total ? point.value / total * 100 : 0;
       const dash = `${pct} ${100 - pct}`;
-      const markup = `<circle class="purchase-analysis-pie-segment segment-${index % 8}" r="15.9155" cx="21" cy="21" fill="transparent" stroke-dasharray="${dash}" stroke-dashoffset="${-offset}" />`;
+    const markup = `<circle class="purchase-analysis-pie-segment segment-${index % 8}" r="15.9155" cx="21" cy="21" fill="transparent" stroke-dasharray="${dash}" stroke-dashoffset="${-offset}"><title>${escapeHtml(purchaseAnalysisLabel(point, config.forceMonthly || points.length > 20, config))}: ${escapeHtml(purchaseAnalysisFormat(point.value, config))}</title></circle>`;
       offset += pct;
       return markup;
     }).join("");
-    return `<div class="purchase-analysis-pie-wrap"><svg class="purchase-analysis-pie" viewBox="0 0 42 42" role="img" aria-label="Purchase analysis by date">${rings}<circle cx="21" cy="21" r="10" fill="#fff" /></svg><div class="purchase-analysis-pie-legend">${positive.map((point, index) => `<div><i class="segment-${index % 8}"></i><span>${escapeHtml(purchaseAnalysisLabel(point, points.length > 20))}</span><strong>${purchaseAnalysisFormat(point.value)}</strong></div>`).join("")}</div></div>`;
+    return `<div class="purchase-analysis-pie-wrap"><svg class="purchase-analysis-pie" viewBox="0 0 42 42" role="img" aria-label="Analysis by date">${rings}<circle cx="21" cy="21" r="10" fill="#fff" /></svg><div class="purchase-analysis-pie-legend">${positive.map((point, index) => `<div><i class="segment-${index % 8}"></i><span>${escapeHtml(purchaseAnalysisLabel(point, config.forceMonthly || points.length > 20, config))}</span><strong>${purchaseAnalysisFormat(point.value, config)}</strong></div>`).join("")}</div></div>`;
   }
   const width = 1600, height = 640, left = 74, right = 18, top = 20, bottom = 72;
   const plotWidth = width - left - right, plotHeight = height - top - bottom;
   const max = Math.max(1, ...points.map((point) => point.value));
-  const niceMax = Math.ceil(max / (Math.pow(10, Math.floor(Math.log10(max))) / 5 || 1)) * (Math.pow(10, Math.floor(Math.log10(max))) / 5 || 1);
+  let niceMax;
+  let yTicks;
+  if (config.niceAxis) {
+    const roughStep = max / 9;
+    const scale = Math.pow(10, Math.floor(Math.log10(roughStep)));
+    const normalized = roughStep / scale;
+    const multiplier = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 2.5 ? 2.5 : normalized <= 5 ? 5 : 10;
+    const tickStep = multiplier * scale;
+    niceMax = Math.ceil(max / tickStep) * tickStep;
+    yTicks = Array.from({ length: Math.ceil(niceMax / tickStep) + 1 }, (_, index) => index * tickStep);
+  } else {
+    const tickStep = Math.pow(10, Math.floor(Math.log10(max))) / 5 || 1;
+    niceMax = Math.ceil(max / tickStep) * tickStep;
+    yTicks = Array.from({ length: 5 }, (_, index) => niceMax * index / 4);
+  }
   const count = Math.max(1, points.length - 1);
   const coordinates = points.map((point, index) => ({ x: left + (points.length === 1 ? plotWidth / 2 : index / count * plotWidth), y: top + plotHeight - (Math.max(0, point.value) / niceMax * plotHeight), point }));
-  const yTicks = Array.from({ length: 5 }, (_, index) => niceMax * index / 4);
   const grid = yTicks.map((tick) => {
     const y = top + plotHeight - tick / niceMax * plotHeight;
-    const label = tick >= 1000 ? `${(tick / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 })}k` : tick.toLocaleString("en-US", { maximumFractionDigits: 0 });
+    const label = tick >= 1000 ? `${(tick / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 })}k` : tick.toLocaleString("en-US", { minimumFractionDigits: config.decimalTicks ? 2 : 0, maximumFractionDigits: config.decimalTicks ? 2 : 0 });
     return `<g><line x1="${left}" x2="${width - right}" y1="${y}" y2="${y}" /><text x="${left - 12}" y="${y + 4}" text-anchor="end">${escapeHtml(label)}</text></g>`;
   }).join("");
-  const monthly = Math.ceil((points.at(-1).date - points[0].date) / 86400000) > 45;
+  const monthly = Boolean(config.forceMonthly) || Math.ceil((points.at(-1).date - points[0].date) / 86400000) > 45;
   const xLabels = coordinates.map(({ x, point }, index) => {
     const step = Math.ceil(points.length / 24);
     if (index % step && index !== points.length - 1) return "";
-    return `<text x="${x}" y="${top + plotHeight + 30}" text-anchor="middle">${escapeHtml(purchaseAnalysisLabel(point, monthly))}</text>`;
+    return `<text x="${x}" y="${top + plotHeight + 30}" text-anchor="middle">${escapeHtml(purchaseAnalysisLabel(point, monthly, config))}</text>`;
   }).join("");
-  const line = coordinates.map(({ x, y }, index) => `${index ? "L" : "M"}${x.toFixed(2)},${y.toFixed(2)}`).join(" ");
+  const line = config.smoothLine && coordinates.length > 1
+    ? coordinates.slice(0, -1).map((point, index) => {
+      const next = coordinates[index + 1];
+      const previous = coordinates[index - 1] || point;
+      const afterNext = coordinates[index + 2] || next;
+      const cp1x = point.x + (next.x - previous.x) / 6;
+      const cp1y = point.y + (next.y - previous.y) / 6;
+      const cp2x = next.x - (afterNext.x - point.x) / 6;
+      const cp2y = next.y - (afterNext.y - point.y) / 6;
+      return `${index ? "" : `M${point.x.toFixed(2)},${point.y.toFixed(2)} `}C${cp1x.toFixed(2)},${cp1y.toFixed(2)} ${cp2x.toFixed(2)},${cp2y.toFixed(2)} ${next.x.toFixed(2)},${next.y.toFixed(2)}`;
+    }).join(" ")
+    : coordinates.map(({ x, y }, index) => `${index ? "L" : "M"}${x.toFixed(2)},${y.toFixed(2)}`).join(" ");
   const area = `${line} L${coordinates.at(-1).x},${top + plotHeight} L${coordinates[0].x},${top + plotHeight} Z`;
   const bars = coordinates.map(({ x, y, point }) => {
     const barWidth = Math.max(3, Math.min(38, plotWidth / points.length * .62));
-    return `<rect x="${x - barWidth / 2}" y="${y}" width="${barWidth}" height="${top + plotHeight - y}" rx="2"><title>${escapeHtml(purchaseAnalysisLabel(point, monthly))}: ${escapeHtml(purchaseAnalysisFormat(point.value))}</title></rect>`;
+    return `<rect x="${x - barWidth / 2}" y="${y}" width="${barWidth}" height="${top + plotHeight - y}" rx="2"><title>${escapeHtml(purchaseAnalysisLabel(point, monthly, config))}: ${escapeHtml(purchaseAnalysisFormat(point.value, config))}</title></rect>`;
   }).join("");
-  const dots = coordinates.map(({ x, y, point }) => `<circle cx="${x}" cy="${y}" r="3.5"><title>${escapeHtml(purchaseAnalysisLabel(point, monthly))}: ${escapeHtml(purchaseAnalysisFormat(point.value))}</title></circle>`).join("");
-  return `<div class="purchase-analysis-chart-scroll"><svg class="purchase-analysis-chart" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="Purchase analysis chart"><defs><linearGradient id="purchase-analysis-gradient" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#319af2" stop-opacity=".34"/><stop offset="100%" stop-color="#319af2" stop-opacity=".015"/></linearGradient></defs>${grid}<g class="chart-series ${state.purchaseAnalysis.chartType}">${state.purchaseAnalysis.chartType === "bar" ? bars : `<path class="chart-area" d="${area}" />${state.purchaseAnalysis.chartType === "line" ? `<path class="chart-line" d="${line}" />${dots}` : ""}`}</g>${xLabels}</svg></div>`;
+  const dots = coordinates.map(({ x, y, point }) => `<circle cx="${x}" cy="${y}" r="3.5"><title>${escapeHtml(purchaseAnalysisLabel(point, monthly, config))}: ${escapeHtml(purchaseAnalysisFormat(point.value, config))}</title></circle>`).join("");
+  return `<div class="purchase-analysis-chart-scroll"><svg class="purchase-analysis-chart" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="Analysis chart"><defs><linearGradient id="purchase-analysis-gradient" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#319af2" stop-opacity=".34"/><stop offset="100%" stop-color="#319af2" stop-opacity=".015"/></linearGradient></defs>${grid}<g class="chart-series ${config.chartType}">${config.chartType === "bar" ? bars : `<path class="chart-area" d="${area}" />${config.chartType === "line" ? `<path class="chart-line" d="${line}" />${dots}` : ""}`}</g>${xLabels}</svg></div>`;
 }
 
 function purchaseAnalysisPivot(records) {
@@ -2846,7 +3371,7 @@ function renderReporting() {
   const records = purchaseAnalysisRows();
   const points = purchaseAnalysisPoints(records);
   const dateRangeLabels = { last30: "Last 30 Days", last90: "Last 90 Days", last365: "Last 365 Days", thisYear: "This Year", all: "All Time", custom: "Custom Range" };
-  const filterMarkup = `<div class="purchase-analysis-filters"><span class="purchase-analysis-search-icon">⌕</span><select aria-label="Order type" data-purchase-analysis-field="kind"><option value="orders" ${config.kind === "orders" ? "selected" : ""}>Purchase Orders</option><option value="confirmed" ${config.kind === "confirmed" ? "selected" : ""}>Confirmed Orders</option><option value="rfq" ${config.kind === "rfq" ? "selected" : ""}>Requests for Quotation</option></select><select aria-label="Date field" data-purchase-analysis-field="dateField"><option value="deadline" ${config.dateField === "deadline" ? "selected" : ""}>Order Deadline</option><option value="orderDate" ${config.dateField === "orderDate" ? "selected" : ""}>Order Date</option><option value="expectedArrival" ${config.dateField === "expectedArrival" ? "selected" : ""}>Expected Arrival</option></select><select aria-label="Date range" data-purchase-analysis-field="dateRange">${Object.entries(dateRangeLabels).map(([value, label]) => `<option value="${value}" ${config.dateRange === value ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select><label class="purchase-analysis-query">${icon("search")}<input id="global-search" type="search" value="${escapeHtml(state.search)}" placeholder="Search..." autocomplete="off"></label></div>`;
+  const filterMarkup = `<div class="purchase-analysis-filters"><span class="purchase-analysis-search-icon">⌕</span><select aria-label="Order type" data-purchase-analysis-field="kind"><option value="orders" ${!['confirmed', 'draft'].includes(config.kind) ? "selected" : ""}>Purchase Orders</option><option value="confirmed" ${config.kind === "confirmed" ? "selected" : ""}>Confirmed Orders</option><option value="draft" ${config.kind === "draft" ? "selected" : ""}>Draft Orders</option></select><select aria-label="Date field" data-purchase-analysis-field="dateField"><option value="deadline" ${config.dateField === "deadline" ? "selected" : ""}>Order Deadline</option><option value="orderDate" ${config.dateField === "orderDate" ? "selected" : ""}>Order Date</option><option value="expectedArrival" ${config.dateField === "expectedArrival" ? "selected" : ""}>Expected Arrival</option></select><select aria-label="Date range" data-purchase-analysis-field="dateRange">${Object.entries(dateRangeLabels).map(([value, label]) => `<option value="${value}" ${config.dateRange === value ? "selected" : ""}>${escapeHtml(label)}</option>`).join("")}</select><label class="purchase-analysis-query">${icon("search")}<input id="global-search" type="search" value="${escapeHtml(state.search)}" placeholder="Search..." autocomplete="off"></label></div>`;
   const measureLabels = { untaxed: "Untaxed Total", total: "Total", count: "Count", quantity: "Quantity" };
   const customDates = config.dateRange === "custom" ? `<div class="purchase-analysis-custom-dates"><label>From <input type="date" data-purchase-analysis-field="customStart" value="${escapeHtml(config.customStart)}"></label><label>To <input type="date" data-purchase-analysis-field="customEnd" value="${escapeHtml(config.customEnd)}"></label></div>` : "";
   const viewButtons = `<div class="purchase-analysis-views" role="group" aria-label="Analysis view"><button type="button" data-purchase-analysis-view="graph" class="${config.view === "graph" ? "is-active" : ""}" aria-label="Graph view" title="Graph view">▥</button><button type="button" data-purchase-analysis-view="pivot" class="${config.view === "pivot" ? "is-active" : ""}" aria-label="Pivot view" title="Pivot view">▦</button></div>`;
@@ -2918,7 +3443,7 @@ function settingsAppMark(name) {
     referrals: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#e86584"/><circle cx="12" cy="12" r="6.6" fill="#fff"/><path d="M12 5.5 14 10l4.5 2-4.5 2-2 4.5-2-4.5-4.5-2 4.5-2 2-4.5Z" fill="#865fa6"/></svg>',
     website: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Z" fill="#14b9ae"/><path d="M4 15c4-5 9-7 16-6-2.5 5.5-8 9-15 8Z" fill="#24a7ce"/><path d="M7 5.5c3 1 5 3.4 6 7.5" fill="none" stroke="#fff" stroke-width="1.6"/></svg>',
     elearning: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 8 10-6 10 6-10 6L2 8Z" fill="#8c60aa"/><path d="M5 11v6c4.6 4 9.4 4 14 0v-6l-7 4-7-4Z" fill="#18b9a1"/><path d="M22 8v7" stroke="#f3a83e" stroke-width="2"/></svg>',
-    purchase: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="15" rx="2" fill="#875a7b"/><path d="M2 8h20M6 13h12" stroke="#f3ad48" stroke-width="2"/></svg>',
+    purchase: purchaseLogoMarkup(),
     inventory: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7l9-5Z" fill="#e7774f"/><path d="m3 7 9 5 9-5M12 12v10" fill="none" stroke="#865b91" stroke-width="1.8"/><path d="m12 2 9 5-9 5-9-5 9-5Z" fill="#f2a342"/></svg>',
     maintenance: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 3a6 6 0 0 0-7.2 7.2L2.5 15a3.2 3.2 0 1 0 4.5 4.5l4.8-4.8A6 6 0 0 0 19 7l-3.3 3.3-3.1-3.1L16 3.8a5.8 5.8 0 0 0-1.5-.8Z" fill="#18a8d5"/><circle cx="5" cy="17" r="1.2" fill="#fff"/></svg>',
     manufacturing: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12 8 8v4l6-4v4l8-5v14H2V12Z" fill="#16b89e"/><path d="M6 17h3v4H6zM13 15h3v6h-3z" fill="#f4a243"/><path d="M18 3h4v4h-4z" fill="#eb6f54"/></svg>',
@@ -3453,13 +3978,13 @@ function renderGeneralSettings() {
 function renderPurchaseSettings() {
   const supplierChoices = purchaseSupplierOptions().map((vendor) => [vendor.name, vendor.name]);
   const orders = `<div class="settings-grid two-col purchase-settings-grid">
-    ${settingSelect("defaultPurchaseVendor", "Default Vendor", "Preselect this approved Contact on new RFQs. The vendor list remains available for changing it.", [["", "No default vendor"], ...supplierChoices])}
+    ${settingSelect("defaultPurchaseVendor", "Default Vendor", "Preselect this approved Contact on new Purchase Orders. The vendor list remains available for changing it.", [["", "No default vendor"], ...supplierChoices])}
+    <div class="setting-field purchase-discount-setting"><label for="purchase-discount-rate">Default Purchase Discount (%)</label><small>Applied to the Purchase Order subtotal. Adjust the rate here; the saved order keeps its rate.</small><input id="purchase-discount-rate" name="purchaseDiscountRate" type="number" min="0" max="100" step="0.01" data-setting="purchaseDiscountRate" value="${escapeHtml(Math.max(0, Math.min(100, Number(settingValue("purchaseDiscountRate") ?? 5))))}"></div>
     ${settingSwitch("approvalGate", "Purchase Order Approval", "Request managers to approve orders above a minimum amount.")}
     ${settingSwitch("lockConfirmedOrders", "Lock Confirmed Orders", "Automatically lock confirmed orders to prevent editing.")}
     ${settingSwitch("purchaseWarnings", "Warnings", "Get warnings in orders for products or vendors.")}
     ${settingSwitch("purchaseAgreements", "Purchase Agreements", "Manage blanket orders and purchase templates.")}
     ${settingSwitch("receiptReminder", "Receipt Reminder", "Automatically remind vendors about the receipt date.")}
-    ${settingSwitch("purchaseAlternatives", "Purchase Alternative", "Link RFQs together and compare supplier quotations.")}
   </div>`;
   const invoicing = `<div class="settings-grid two-col purchase-settings-grid">
     ${settingSwitch("threeWayMatch", "3-way matching", "Make sure you only pay bills for goods that you received and ordered.", "RECEIVED QTY")}
@@ -3495,6 +4020,56 @@ function renderInvoicingSettings() {
 
 function salesCurrency(value) {
   return `${money(value)} ৳`;
+}
+
+function salesAmountInWords(value) {
+  const roundedAmount = Math.round((Number(value) || 0) * 100);
+  const taka = Math.floor(Math.abs(roundedAmount) / 100);
+  const paisa = Math.abs(roundedAmount) % 100;
+  const negative = roundedAmount < 0;
+  const smallNumbers = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
+  const tens = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+  const numberWords = (number) => {
+    if (number < 20) return smallNumbers[number];
+    if (number < 100) return `${tens[Math.floor(number / 10)]}${number % 10 ? ` ${smallNumbers[number % 10]}` : ""}`;
+    if (number < 1000) return `${smallNumbers[Math.floor(number / 100)]} hundred${number % 100 ? ` ${numberWords(number % 100)}` : ""}`;
+    for (const [size, label] of [[10000000, "crore"], [100000, "lakh"], [1000, "thousand"]]) {
+      if (number >= size) return `${numberWords(Math.floor(number / size))} ${label}${number % size ? ` ${numberWords(number % size)}` : ""}`;
+    }
+    return String(number);
+  };
+  return `${negative ? "minus " : ""}${numberWords(taka)} taka${paisa ? ` and ${numberWords(paisa)} paisa` : ""} only`;
+}
+
+function sharedOrderDiscountTotal(lines = []) {
+  return lines.reduce((sum, line) => {
+    if (!line || line.type === "section" || line.type === "note") return sum;
+    const quantity = Math.max(0, Number(line.qty ?? line.quantity ?? 0));
+    const price = Math.max(0, Number(line.price ?? line.unitPrice ?? 0));
+    const discount = Math.max(0, Math.min(100, Number(line.discount || 0)));
+    return sum + quantity * price * discount / 100;
+  }, 0);
+}
+
+function sharedOrderDiscountColumnVisible() {
+  const key = "sales-order-lines";
+  const visible = state.columnVisibility[key] || defaultColumnVisibility(key);
+  return !Array.isArray(visible) || visible.includes("Disc.%");
+}
+
+function syncDiscountCommissionSummary(form = document) {
+  const row = form.querySelector("[data-discount-commission-row]");
+  if (!row) return;
+  row.hidden = !sharedOrderDiscountColumnVisible();
+}
+
+function renderSharedOrderSummary({ amount, wordsId, totalId, totalText, totalLabel = "Total · BDT", actionsMarkup = "", discountAmount = 0, showDiscountCommission = false, summaryRowsMarkup = "" }) {
+  return `<div class="purchase-order-summary shared-order-summary"><div class="sales-amount-words-panel"><span>Amount In Word :</span><strong id="${escapeHtml(wordsId)}" data-order-total-words aria-live="polite">${escapeHtml(salesAmountInWords(amount))}</strong></div><div>${actionsMarkup}<div class="sales-total-box purchase-total-box">${summaryRowsMarkup}<div class="sales-discount-commission-row" data-discount-commission-row ${showDiscountCommission ? "" : "hidden"}><span>Discount Commission</span><strong data-discount-commission-amount>${escapeHtml(salesCurrency(discountAmount))}</strong></div><div class="sales-grand-total"><span>${escapeHtml(totalLabel)}</span><strong id="${escapeHtml(totalId)}">${escapeHtml(totalText)}</strong></div></div></div></div>`;
+}
+
+function salesLineAmountMarkup(value) {
+  const amount = Number(value) || 0;
+  return `<strong class="sales-line-amount-value">TK. ${money(amount)}</strong>`;
 }
 
 function inputLocalDate(date = new Date()) {
@@ -3586,38 +4161,374 @@ function salesReportPanel(title, subtitle, metrics) {
   return `<article class="report-panel"><h2>${escapeHtml(title)}</h2><p>${escapeHtml(subtitle)}</p><div class="sales-metric-list">${metrics.map(([label, value]) => `<div><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`).join("") || `<div class="sales-report-empty">Sales activity will appear after orders are confirmed.</div>`}</div></article>`;
 }
 
+function salesProductAnalysisRows() {
+  const grouped = new Map();
+  const config = state.salesProductAnalysis;
+  const today = purchaseAnalysisToday();
+  let start = null;
+  const end = config.dateRange === "all" ? null : new Date(today);
+  if (config.dateRange === "last30") { start = new Date(today); start.setDate(start.getDate() - 29); }
+  if (config.dateRange === "last90") { start = new Date(today); start.setDate(start.getDate() - 89); }
+  if (config.dateRange === "last365") { start = new Date(today); start.setDate(start.getDate() - 364); }
+  if (config.dateRange === "thisYear") start = new Date(today.getFullYear(), 0, 1);
+  const query = String(state.search || "").trim().toLowerCase();
+  state.salesOrders.filter((order) => {
+    if (config.kind === "orders" && !["Sales Order", "Delivered"].includes(order.status)) return false;
+    if (config.kind === "quotations" && !["Quotation", "Quotation Sent"].includes(order.status)) return false;
+    const date = purchaseAnalysisParseDate(order.orderDate || order.confirmedAt || order.createdAt || order.createdDate);
+    return Boolean(date && (!start || date >= start) && (!end || date <= end));
+  }).forEach((order) => {
+    salesAnalysisProductLines(order).forEach((line) => {
+      const product = salesProducts.find((item) => (line.sku && String(item.sku || item.defaultCode || "").toLowerCase() === String(line.sku).toLowerCase()) || (line.product && String(item.name || "").toLowerCase() === String(line.product).toLowerCase()));
+      const name = String(line.product || product?.name || "Unknown product");
+      const sku = String(line.sku || product?.sku || product?.defaultCode || "");
+      const category = String(product?.category || "Uncategorized");
+      const key = sku || String(product?.id || name).toLowerCase();
+      const row = grouped.get(key) || { key, name, sku, category, quantity: 0, revenue: 0, units: line.uom || product?.stockUom || "Units", orders: new Set() };
+      const quantity = salesAnalysisLineQuantity(line);
+      const revenue = Number(line.subtotal ?? line.amount ?? (quantity * Number(line.price ?? line.unitPrice ?? product?.salesPrice ?? 0))) || 0;
+      row.quantity += quantity;
+      row.revenue += revenue;
+      row.orders.add(String(order.id ?? order.ref));
+      grouped.set(key, row);
+    });
+  });
+  return [...grouped.values()]
+    .map((row) => ({ ...row, orderCount: row.orders.size, value: config.measure === "revenue" ? row.revenue : config.measure === "orders" ? row.orders.size : row.quantity }))
+    .filter((row) => !query || `${row.name} ${row.sku} ${row.category}`.toLowerCase().includes(query))
+    .sort((a, b) => b.value - a.value || a.name.localeCompare(b.name));
+}
+
+function salesProductAnalysisChart(rows) {
+  const values = rows.filter((row) => row.value > 0);
+  if (!values.length) return `<div class="sales-product-analysis-empty"><strong>No data to display</strong><span>Confirm sales orders or change the search to view product analysis.</span></div>`;
+  const colors = ["#329dea", "#287fe0", "#0967c8", "#15569e", "#9a66bc", "#85419e", "#73318f", "#651b83", "#ee5c78", "#d83b5a", "#a8223d", "#41c4ad", "#009f86", "#07836f", "#0f6358", "#f5a05b", "#fa8338", "#c95a0c", "#833d12", "#827fe0", "#5a55d7", "#3e3a9d", "#2c286f", "#abb1bd", "#7d8492", "#484e5c", "#ffd464", "#ffb821", "#c38814", "#936b10"];
+  const chartType = state.salesProductAnalysis.chartType;
+  const measure = state.salesProductAnalysis.measure;
+  const total = values.reduce((sum, row) => sum + row.value, 0);
+  const legend = values.map((row, index) => `<div title="${escapeHtml(row.sku ? `[${row.sku}] ${row.name}` : row.name)}"><i style="--sales-product-color:${colors[index % colors.length]}"></i><span>${escapeHtml(row.sku ? `[${row.sku}] ${row.name}` : row.name)}</span></div>`).join("");
+  if (chartType === "pie") {
+    let cursor = -90;
+    const segments = values.map((row, index) => {
+      const sweep = row.value / total * 360;
+      const start = cursor;
+      const end = cursor + sweep;
+      cursor = end;
+      const x1 = 350 + 325 * Math.cos(start * Math.PI / 180), y1 = 350 + 325 * Math.sin(start * Math.PI / 180);
+      const x2 = 350 + 325 * Math.cos(end * Math.PI / 180), y2 = 350 + 325 * Math.sin(end * Math.PI / 180);
+      const largeArc = sweep > 180 ? 1 : 0;
+      const path = values.length === 1 ? "" : `M 350 350 L ${x1.toFixed(2)} ${y1.toFixed(2)} A 325 325 0 ${largeArc} 1 ${x2.toFixed(2)} ${y2.toFixed(2)} Z`;
+      const title = `${row.sku ? `[${row.sku}] ` : ""}${row.name}: ${row.value.toLocaleString("en-US", { maximumFractionDigits: 2 })} (${(row.value / total * 100).toFixed(2)}%)`;
+      return values.length === 1
+        ? `<circle cx="350" cy="350" r="325" fill="${colors[index % colors.length]}"><title>${escapeHtml(title)}</title></circle>`
+        : `<path d="${path}" fill="${colors[index % colors.length]}" stroke="#fff" stroke-width=".6"><title>${escapeHtml(title)}</title></path>`;
+    }).join("");
+    return `<div class="sales-product-analysis-visual sales-product-analysis-pie-layout"><svg class="sales-product-analysis-pie" viewBox="0 0 700 700" role="img" aria-label="${escapeHtml(measure === "revenue" ? "Sales value" : measure === "orders" ? "Orders" : "Quantity ordered")} by product">${segments}</svg><div class="sales-product-analysis-legend" style="--sales-product-legend-rows:${Math.ceil(values.length / 3)}">${legend}</div></div>`;
+  }
+  const width = 1500, height = 650, left = 64, right = 20, top = 30, bottom = 150;
+  const plotWidth = width - left - right, plotHeight = height - top - bottom;
+  const points = values.slice(0, 36);
+  const max = Math.max(...points.map((row) => row.value), 1);
+  const step = Math.pow(10, Math.floor(Math.log10(max)));
+  const niceMax = Math.ceil(max / (step / 5)) * (step / 5);
+  const coordinates = points.map((row, index) => ({ row, x: left + (index + .5) * plotWidth / points.length, y: top + plotHeight - row.value / niceMax * plotHeight }));
+  const grid = Array.from({ length: 6 }, (_, index) => {
+    const value = niceMax * index / 5;
+    const y = top + plotHeight - value / niceMax * plotHeight;
+    return `<g><line x1="${left}" x2="${width - right}" y1="${y}" y2="${y}"/><text x="${left - 10}" y="${y + 4}" text-anchor="end">${value.toLocaleString("en-US", { maximumFractionDigits: 1 })}</text></g>`;
+  }).join("");
+  const bars = coordinates.map(({ row, x, y }, index) => `<rect x="${x - Math.max(2, plotWidth / points.length * .31)}" y="${y}" width="${Math.max(4, plotWidth / points.length * .62)}" height="${top + plotHeight - y}" fill="${colors[index % colors.length]}"><title>${escapeHtml(row.name)}: ${row.value.toLocaleString("en-US", { maximumFractionDigits: 2 })}</title></rect>`).join("");
+  const line = coordinates.map(({ x, y }, index) => `${index ? "L" : "M"} ${x.toFixed(2)} ${y.toFixed(2)}`).join(" ");
+  const dots = coordinates.map(({ row, x, y }) => `<circle cx="${x}" cy="${y}" r="4"><title>${escapeHtml(row.name)}: ${row.value.toLocaleString("en-US", { maximumFractionDigits: 2 })}</title></circle>`).join("");
+  const labels = coordinates.map(({ row, x }) => `<text transform="translate(${x},${top + plotHeight + 18}) rotate(55)" text-anchor="start">${escapeHtml(row.name.slice(0, 22))}</text>`).join("");
+  return `<div class="sales-product-analysis-visual sales-product-analysis-cartesian"><svg viewBox="0 0 ${width} ${height}" role="img" aria-label="Sales analysis by product">${grid}<g class="sales-product-analysis-series ${chartType}">${chartType === "bar" ? bars : `<path d="${line}" class="sales-product-analysis-line"/>${dots}`}</g>${labels}</svg><div class="sales-product-analysis-legend sales-product-analysis-cartesian-legend">${legend}</div></div>`;
+}
+
+function renderSalesProductAnalysis(rows) {
+  const config = state.salesProductAnalysis;
+  const metricOptions = [["quantity", "Qty Ordered"], ["revenue", "Sales"], ["orders", "# of Orders"]];
+  const dateRangeLabels = { last30: "Last 30 Days", last90: "Last 90 Days", last365: "Last 365 Days", thisYear: "This Year", all: "All Time" };
+  const kindLabels = { orders: "Sales Orders", quotations: "Quotations", all: "All Sales" };
+  const chip = (key, label, clearLabel) => `<span class="sales-analysis-chip"><i>${icon("filter")}</i><button type="button" data-sales-product-analysis-cycle="${key}">${escapeHtml(label)}</button><button type="button" data-sales-product-analysis-clear="${key}" aria-label="Clear ${escapeHtml(clearLabel)} filter">×</button></span>`;
+  const filters = `<div class="purchase-analysis-filters sales-analysis-filters"><span class="purchase-analysis-search-icon">⌕</span>${chip("kind", kindLabels[config.kind] || "Sales Orders", "order type")}${chip("date", `Order Date: ${dateRangeLabels[config.dateRange] || "Last 365 Days"}`, "date")}<label class="purchase-analysis-query">${icon("search")}<input id="global-search" type="search" value="${escapeHtml(state.search)}" placeholder="Search..." autocomplete="off" aria-label="Search products"></label></div>`;
+  const views = `<div class="purchase-analysis-views" role="group" aria-label="Analysis view"><button type="button" data-sales-product-analysis-view="graph" class="${config.view === "graph" ? "is-active" : ""}" aria-label="Graph view" title="Graph view">▥</button><button type="button" data-sales-product-analysis-view="pivot" class="${config.view === "pivot" || config.view === "table" ? "is-active" : ""}" aria-label="Pivot view" title="Pivot view">▦</button></div>`;
+  const controls = `<div class="purchase-analysis-controls"><div class="purchase-analysis-measures"><label class="purchase-analysis-measure"><span>Measure</span><select aria-label="Measure" data-sales-product-analysis-measure>${metricOptions.map(([value, label]) => `<option value="${value}" ${config.measure === value ? "selected" : ""}>${label}</option>`).join("")}</select></label><button type="button" class="purchase-analysis-spreadsheet" data-sales-product-analysis-export>Spreadsheet</button></div><div class="purchase-analysis-options"><div class="purchase-analysis-chart-types" role="group" aria-label="Chart type">${[["bar", "▮", "Bar"], ["line", "⌁", "Line"], ["pie", "◔", "Pie"]].map(([value, symbol, label]) => `<button type="button" data-sales-product-analysis-chart="${value}" class="${config.chartType === value ? "is-active" : ""}" aria-label="${label} chart" title="${label} chart">${symbol}</button>`).join("")}</div></div></div>`;
+  const content = config.view === "pivot" || config.view === "table"
+    ? `<div class="sales-product-analysis-table-wrap"><table class="sales-product-analysis-table"><thead><tr><th>Product</th><th>Category</th><th>Qty Ordered</th><th>Unit</th><th>Orders</th><th class="number">Sales</th></tr></thead><tbody>${rows.map((row) => `<tr><td>${escapeHtml(row.sku ? `[${row.sku}] ${row.name}` : row.name)}</td><td>${escapeHtml(row.category)}</td><td>${row.quantity.toLocaleString("en-US", { maximumFractionDigits: 2 })}</td><td>${escapeHtml(row.units)}</td><td>${row.orderCount}</td><td class="number">${salesCurrency(row.revenue)}</td></tr>`).join("") || `<tr><td colspan="6" class="sales-product-analysis-no-data">No products match the selected filters.</td></tr>`}</tbody><tfoot><tr><th>Total</th><th></th><th>${rows.reduce((sum, row) => sum + row.quantity, 0).toLocaleString("en-US", { maximumFractionDigits: 2 })}</th><th></th><th>${new Set(rows.flatMap((row) => [...row.orders])).size}</th><th class="number">${salesCurrency(rows.reduce((sum, row) => sum + row.revenue, 0))}</th></tr></tfoot></table></div>`
+    : salesProductAnalysisChart(rows);
+  return `<section class="purchase-analysis-page sales-analysis-page salesperson-analysis-page sales-product-analysis-page"><header class="purchase-analysis-header"><div class="purchase-analysis-title"><h1>Sales Analysis By Products</h1><button type="button" class="more-button" data-action="toolbar-more" aria-label="More options">⋮</button></div>${filters}${views}</header>${controls}<section class="purchase-analysis-visual sales-product-analysis-results" aria-label="Sales analysis by products">${content}</section></section>`;
+}
+
+function salesAnalysisRows() {
+  const config = state.salesAnalysis;
+  const today = purchaseAnalysisToday();
+  let start = null;
+  let end = config.dateRange === "all" ? null : new Date(today);
+  if (config.dateRange === "last30") { start = new Date(today); start.setDate(start.getDate() - 29); }
+  if (config.dateRange === "last90") { start = new Date(today); start.setDate(start.getDate() - 89); }
+  if (config.dateRange === "last365") { start = new Date(today); start.setDate(start.getDate() - 364); }
+  if (config.dateRange === "thisYear") start = new Date(today.getFullYear(), 0, 1);
+  const query = String(state.search || "").trim().toLowerCase();
+  return state.salesOrders.filter((order) => {
+    const quotation = ["Quotation", "Quotation Sent"].includes(order.status);
+    if (config.kind === "orders" && !["Sales Order", "Delivered"].includes(order.status)) return false;
+    if (config.kind === "quotations" && !quotation) return false;
+    if (config.nonRecurringOnly && (order.isRecurring || order.recurring || order.subscriptionId || order.isSubscription || /subscription/i.test(String(order.salesChannel || "")))) return false;
+    const date = purchaseAnalysisParseDate(order.orderDate || order.confirmedAt || order.createdAt || order.createdDate);
+    if (!date || (start && date < start) || (end && date > end)) return false;
+    const lineText = (order.lines || []).flatMap((line) => [line.product, line.sku]).join(" ");
+    if (query && ![order.ref, order.customer, order.salesperson, order.status, lineText].some((value) => String(value || "").toLowerCase().includes(query))) return false;
+    return true;
+  }).map((order) => {
+    const date = purchaseAnalysisParseDate(order.orderDate || order.confirmedAt || order.createdAt || order.createdDate);
+    const quantity = salesAnalysisProductLines(order).reduce((sum, line) => sum + salesAnalysisLineQuantity(line), 0);
+    const untaxed = Number(order.taxExcluded ?? order.untaxedTotal ?? order.amountUntaxed ?? order.total ?? 0) || 0;
+    const total = Number(order.total ?? order.amountTotal ?? untaxed) || 0;
+    const value = config.measure === "total" ? total : config.measure === "count" ? 1 : config.measure === "quantity" ? quantity : untaxed;
+    return { order, date, quantity, untaxed, total, value };
+  });
+}
+
+function salesAnalysisProductLines(order) {
+  return (order?.lines || []).filter((line) => {
+    const type = String(line?.type || "").toLowerCase();
+    return type !== "section" && type !== "note" && (type === "product" || Boolean(line?.product || line?.sku));
+  });
+}
+
+function salesAnalysisLineQuantity(line) {
+  const values = [line?.qty, line?.quantity, line?.orderedQty, line?.orderQuantity]
+    .map((value) => value === "" || value == null ? NaN : Number(value))
+    .filter(Number.isFinite);
+  return values.find((value) => value !== 0) ?? values[0] ?? 0;
+}
+
+function salesAnalysisPivot(records) {
+  const monthly = records.length > 1 && Math.ceil((Math.max(...records.map((item) => item.date)) - Math.min(...records.map((item) => item.date))) / 86400000) > 45;
+  const groups = new Map();
+  records.forEach((item) => {
+    const key = purchaseAnalysisGroupKey(item.date, monthly);
+    const group = groups.get(key) || { date: monthly ? new Date(item.date.getFullYear(), item.date.getMonth(), 1) : new Date(item.date), orders: 0, quantity: 0, untaxed: 0, total: 0 };
+    group.orders += 1; group.quantity += item.quantity; group.untaxed += item.untaxed; group.total += item.total;
+    groups.set(key, group);
+  });
+  const rows = [...groups.values()].sort((a, b) => (a.date - b.date) * (state.salesAnalysis.sortDirection === "asc" ? 1 : -1));
+  const sums = records.reduce((sum, item) => ({ orders: sum.orders + 1, quantity: sum.quantity + item.quantity, untaxed: sum.untaxed + item.untaxed, total: sum.total + item.total }), { orders: 0, quantity: 0, untaxed: 0, total: 0 });
+  return `<div class="purchase-analysis-pivot-wrap"><table class="purchase-analysis-pivot"><thead><tr><th>Date</th><th>Sales Orders</th><th>Qty Ordered</th><th>Untaxed Total</th><th>Total</th></tr></thead><tbody>${rows.map((row) => `<tr><td>${escapeHtml(purchaseAnalysisLabel({ date: row.date }, monthly))}</td><td>${row.orders}</td><td>${row.quantity.toLocaleString("en-US", { maximumFractionDigits: 2 })}</td><td class="number">${salesCurrency(row.untaxed)}</td><td class="number">${salesCurrency(row.total)}</td></tr>`).join("") || `<tr><td colspan="5" class="purchase-analysis-empty-row">No records match the selected filters.</td></tr>`}</tbody><tfoot><tr><th>Total</th><th>${sums.orders}</th><th>${sums.quantity.toLocaleString("en-US", { maximumFractionDigits: 2 })}</th><th class="number">${salesCurrency(sums.untaxed)}</th><th class="number">${salesCurrency(sums.total)}</th></tr></tfoot></table></div>`;
+}
+
+function salesAnalysisList(records) {
+  return `<div class="purchase-analysis-pivot-wrap"><table class="purchase-analysis-pivot"><thead><tr><th>Order</th><th>Order Date</th><th>Customer</th><th>Salesperson</th><th>Qty Ordered</th><th class="number">Untaxed Total</th><th class="number">Total</th></tr></thead><tbody>${records.map((row) => `<tr><td>${escapeHtml(row.order.ref || "—")}</td><td>${escapeHtml(purchaseAnalysisDateKey(row.date))}</td><td>${escapeHtml(row.order.customer || "—")}</td><td>${escapeHtml(row.order.salesperson || "Unassigned")}</td><td>${row.quantity.toLocaleString("en-US", { maximumFractionDigits: 2 })}</td><td class="number">${salesCurrency(row.untaxed)}</td><td class="number">${salesCurrency(row.total)}</td></tr>`).join("") || `<tr><td colspan="7" class="purchase-analysis-empty-row">No records match the selected filters.</td></tr>`}</tbody></table></div>`;
+}
+
+function renderSalesAnalysis() {
+  const config = state.salesAnalysis;
+  const records = salesAnalysisRows();
+  const dateRangeLabels = { last30: "Last 30 Days", last90: "Last 90 Days", last365: "Last 365 Days", thisYear: "This Year", all: "All Time" };
+  const typeLabel = config.kind === "orders" ? "Sales Orders" : config.kind === "quotations" ? "Quotations" : "All Sales";
+  const chip = (key, label, clearLabel) => `<span class="sales-analysis-chip"><i>${icon("filter")}</i><button type="button" data-sales-analysis-cycle="${key}">${escapeHtml(label)}</button><button type="button" data-sales-analysis-clear="${key}" aria-label="Clear ${escapeHtml(clearLabel)} filter">×</button></span>`;
+  const filters = `<div class="purchase-analysis-filters sales-analysis-filters"><span class="purchase-analysis-search-icon">⌕</span>${chip("kind", typeLabel, "order type")}${chip("recurring", config.nonRecurringOnly ? "Non-recurring" : "All Recurrence", "recurring")}${chip("date", `Order Date: ${dateRangeLabels[config.dateRange] || "Last 365 Days"}`, "date")}<label class="purchase-analysis-query">${icon("search")}<input id="global-search" type="search" value="${escapeHtml(state.search)}" placeholder="Search..." autocomplete="off"></label></div>`;
+  const viewButtons = `<div class="purchase-analysis-views sales-analysis-views" role="group" aria-label="Analysis view"><button type="button" data-sales-analysis-view="graph" class="${config.view === "graph" ? "is-active" : ""}" aria-label="Graph view" title="Graph view">▥</button><button type="button" data-sales-analysis-view="pivot" class="${config.view === "pivot" ? "is-active" : ""}" aria-label="Pivot view" title="Pivot view">▦</button><button type="button" data-sales-analysis-view="list" class="${config.view === "list" ? "is-active" : ""}" aria-label="List view" title="List view">☰</button></div>`;
+  const measures = { quantity: "Qty Ordered", untaxed: "Untaxed Total", total: "Total", count: "# of Orders" };
+  const controlBar = `<div class="purchase-analysis-controls"><div class="purchase-analysis-measures"><label class="purchase-analysis-measure"><span>Measure</span><select aria-label="Measure" data-sales-analysis-measure>${Object.entries(measures).map(([value, label]) => `<option value="${value}" ${config.measure === value ? "selected" : ""}>${label}</option>`).join("")}</select></label><button type="button" class="purchase-analysis-spreadsheet" data-sales-analysis-export>Spreadsheet</button></div><div class="purchase-analysis-options"><label class="purchase-analysis-switch"><input type="checkbox" data-sales-analysis-toggle="cumulative" ${config.cumulative ? "checked" : ""}><span></span>Cumulative</label><label class="purchase-analysis-switch"><input type="checkbox" data-sales-analysis-toggle="stacked" ${config.stacked ? "checked" : ""}><span></span>Stacked</label><span class="purchase-analysis-divider"></span><div class="sales-analysis-sort" role="group" aria-label="Sort order"><button type="button" data-sales-analysis-sort="asc" class="${config.sortDirection === "asc" ? "is-active" : ""}" aria-label="Ascending" title="Ascending">↓</button><button type="button" data-sales-analysis-sort="desc" class="${config.sortDirection === "desc" ? "is-active" : ""}" aria-label="Descending" title="Descending">↑</button></div><span class="purchase-analysis-divider"></span><div class="purchase-analysis-chart-types" role="group" aria-label="Chart type">${[["bar", "▮", "Bar"], ["line", "⌁", "Line"], ["pie", "◔", "Pie"]].map(([value, symbol, label]) => `<button type="button" data-sales-analysis-chart-type="${value}" class="${config.chartType === value ? "is-active" : ""}" title="${label} chart" aria-label="${label} chart">${symbol}</button>`).join("")}</div></div></div>`;
+  let points = purchaseAnalysisPoints(records, { ...config, forceMonthly: config.dateRange === "last365" || config.dateRange === "last90" || config.dateRange === "thisYear" });
+  if (config.sortDirection === "desc") points = [...points].reverse();
+  const content = config.view === "pivot" ? salesAnalysisPivot(records) : config.view === "list" ? salesAnalysisList(records) : purchaseAnalysisChart(points, { ...config, forceMonthly: config.dateRange === "last365" || config.dateRange === "last90" || config.dateRange === "thisYear", monthLabelLong: true, decimalTicks: true, niceAxis: true, smoothLine: true });
+  return `<section class="purchase-analysis-page sales-analysis-page"><header class="purchase-analysis-header"><div class="purchase-analysis-title"><h1>Sales Analysis</h1><button type="button" class="more-button" data-action="toolbar-more" aria-label="More options">⋮</button></div>${filters}${viewButtons}</header>${controlBar}<section class="purchase-analysis-visual" aria-label="Sales analysis results">${content}</section></section>`;
+}
+
+function salespersonAnalysisRows() {
+  const config = state.salespersonAnalysis;
+  const today = purchaseAnalysisToday();
+  let start = null;
+  let end = config.dateRange === "all" ? null : new Date(today);
+  if (config.dateRange === "last30") { start = new Date(today); start.setDate(start.getDate() - 29); }
+  if (config.dateRange === "last90") { start = new Date(today); start.setDate(start.getDate() - 89); }
+  if (config.dateRange === "last365") { start = new Date(today); start.setDate(start.getDate() - 364); }
+  if (config.dateRange === "thisYear") start = new Date(today.getFullYear(), 0, 1);
+  const query = String(state.search || "").trim().toLowerCase();
+  const grouped = new Map();
+  state.salesOrders.filter((order) => ["Sales Order", "Delivered"].includes(order.status)).forEach((order) => {
+    const date = purchaseAnalysisParseDate(order.orderDate || order.confirmedAt || order.createdAt || order.createdDate);
+    if (!date || (start && date < start) || (end && date > end)) return;
+    const salesperson = String(order.salesperson || order.salespersonName || "Unassigned");
+    const lineText = (order.lines || []).flatMap((line) => [line.product, line.sku]).join(" ");
+    if (query && ![salesperson, order.ref, order.customer, lineText].some((value) => String(value || "").toLowerCase().includes(query))) return;
+    const row = grouped.get(salesperson) || { salesperson, quantity: 0, untaxed: 0, total: 0, orders: 0 };
+    row.quantity += salesAnalysisProductLines(order).reduce((sum, line) => sum + salesAnalysisLineQuantity(line), 0);
+    row.untaxed += Number(order.taxExcluded ?? order.untaxedTotal ?? order.amountUntaxed ?? order.total ?? 0) || 0;
+    row.total += Number(order.total ?? order.amountTotal ?? order.taxExcluded ?? 0) || 0;
+    row.orders += 1;
+    grouped.set(salesperson, row);
+  });
+  return [...grouped.values()].map((row) => ({ ...row, value: config.measure === "untaxed" ? row.untaxed : config.measure === "total" ? row.total : config.measure === "count" ? row.orders : row.quantity }))
+    .sort((a, b) => (a.value - b.value) * (config.sortDirection === "asc" ? 1 : -1) || a.salesperson.localeCompare(b.salesperson));
+}
+
+function salespersonAnalysisChart(rows) {
+  const values = rows.filter((row) => row.value > 0);
+  if (!values.length) return `<div class="purchase-analysis-empty"><strong>No data to display</strong><span>Change the date range or add matching sales records.</span></div>`;
+  const config = state.salespersonAnalysis;
+  const colors = ["#329dea", "#875e81", "#29a085", "#f0a340", "#e56f71", "#6f82c7", "#76a9a2", "#a18c55"];
+  if (config.chartType === "pie") {
+    const total = values.reduce((sum, row) => sum + row.value, 0);
+    let angle = -90;
+    const slices = values.map((row, index) => {
+      const sweep = row.value / total * 360;
+      const startAngle = angle; angle += sweep;
+      if (values.length === 1) return `<circle cx="350" cy="350" r="320" fill="${colors[index % colors.length]}"><title>${escapeHtml(row.salesperson)}: ${purchaseAnalysisFormat(row.value, config)}</title></circle>`;
+      const sx = 350 + 320 * Math.cos(startAngle * Math.PI / 180), sy = 350 + 320 * Math.sin(startAngle * Math.PI / 180);
+      const ex = 350 + 320 * Math.cos(angle * Math.PI / 180), ey = 350 + 320 * Math.sin(angle * Math.PI / 180);
+      return `<path d="M350 350 L${sx} ${sy} A320 320 0 ${sweep > 180 ? 1 : 0} 1 ${ex} ${ey} Z" fill="${colors[index % colors.length]}"><title>${escapeHtml(row.salesperson)}: ${purchaseAnalysisFormat(row.value, config)}</title></path>`;
+    }).join("");
+    return `<div class="salesperson-analysis-pie-layout"><svg viewBox="0 0 700 700" role="img" aria-label="Sales by salesperson">${slices}</svg><div class="sales-person-analysis-legend">${values.map((row, index) => `<div><i style="background:${colors[index % colors.length]}"></i><span>${escapeHtml(row.salesperson)}</span><strong>${purchaseAnalysisFormat(row.value, config)}</strong></div>`).join("")}</div></div>`;
+  }
+  const width = 1800, height = 690, left = 56, right = 25, top = 20, bottom = 48;
+  const plotWidth = width - left - right, plotHeight = height - top - bottom;
+  const max = Math.max(...values.map((row) => row.value), 1);
+  const unit = Math.pow(10, Math.floor(Math.log10(max)));
+  const tickStep = unit / 5;
+  const niceMax = Math.ceil(max / tickStep) * tickStep;
+  const grid = Array.from({ length: 7 }, (_, index) => {
+    const value = niceMax * index / 6;
+    const y = top + plotHeight - value / niceMax * plotHeight;
+    const label = value >= 1000 ? `${(value / 1000).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}k` : value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return `<g><line x1="${left}" x2="${width - right}" y1="${y}" y2="${y}"/><text x="${left - 10}" y="${y + 4}" text-anchor="end">${escapeHtml(label)}</text></g>`;
+  }).join("");
+  const slot = plotWidth / values.length;
+  const coordinates = values.map((row, index) => ({ row, x: left + slot * (index + .5), y: top + plotHeight - row.value / niceMax * plotHeight }));
+  const bars = coordinates.map(({ row, x, y }, index) => `<rect x="${x - slot * .37}" y="${y}" width="${slot * .74}" height="${top + plotHeight - y}" rx="3" fill="#329dea"><title>${escapeHtml(row.salesperson)}: ${purchaseAnalysisFormat(row.value, config)}</title></rect>`).join("");
+  const line = coordinates.map(({ x, y }, index) => `${index ? "L" : "M"}${x.toFixed(2)},${y.toFixed(2)}`).join(" ");
+  const dots = coordinates.map(({ row, x, y }) => `<circle cx="${x}" cy="${y}" r="4"><title>${escapeHtml(row.salesperson)}: ${purchaseAnalysisFormat(row.value, config)}</title></circle>`).join("");
+  const labels = coordinates.map(({ row, x }) => `<text x="${x}" y="${height - 8}" text-anchor="middle">${escapeHtml(row.salesperson)}</text>`).join("");
+  return `<div class="salesperson-analysis-chart-scroll"><svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="${escapeHtml(config.measure === "quantity" ? "Quantity ordered" : "Sales value")} by salesperson">${grid}<g class="salesperson-analysis-series ${config.chartType}">${config.chartType === "bar" ? bars : `<path d="${line}" class="chart-line"/>${dots}`}</g>${labels}</svg></div>`;
+}
+
+function salespersonAnalysisPivot(rows) {
+  const totals = rows.reduce((sum, row) => ({ quantity: sum.quantity + row.quantity, untaxed: sum.untaxed + row.untaxed, total: sum.total + row.total, orders: sum.orders + row.orders }), { quantity: 0, untaxed: 0, total: 0, orders: 0 });
+  return `<div class="purchase-analysis-pivot-wrap"><table class="purchase-analysis-pivot"><thead><tr><th>Salesperson</th><th>Sales Orders</th><th>Qty Ordered</th><th>Untaxed Total</th><th>Total</th></tr></thead><tbody>${rows.map((row) => `<tr><td>${escapeHtml(row.salesperson)}</td><td>${row.orders}</td><td>${row.quantity.toLocaleString("en-US", { maximumFractionDigits: 2 })}</td><td class="number">${salesCurrency(row.untaxed)}</td><td class="number">${salesCurrency(row.total)}</td></tr>`).join("") || `<tr><td colspan="5" class="purchase-analysis-empty-row">No salespeople match the selected filters.</td></tr>`}</tbody><tfoot><tr><th>Total</th><th>${totals.orders}</th><th>${totals.quantity.toLocaleString("en-US", { maximumFractionDigits: 2 })}</th><th class="number">${salesCurrency(totals.untaxed)}</th><th class="number">${salesCurrency(totals.total)}</th></tr></tfoot></table></div>`;
+}
+
+function renderSalespersonAnalysis() {
+  const config = state.salespersonAnalysis;
+  const rows = salespersonAnalysisRows();
+  const dateRangeLabels = { last30: "Last 30 Days", last90: "Last 90 Days", last365: "Last 365 Days", thisYear: "This Year", all: "All Time" };
+  const filters = `<div class="purchase-analysis-filters sales-analysis-filters"><span class="purchase-analysis-search-icon">⌕</span><span class="sales-analysis-chip"><i>${icon("filter")}</i><button type="button" data-salesperson-analysis-cycle-date>Order Date: ${escapeHtml(dateRangeLabels[config.dateRange] || "Last 365 Days")}</button><button type="button" data-salesperson-analysis-clear-date aria-label="Clear date filter">×</button></span><span class="sales-analysis-chip sales-analysis-group-chip"><i>▱</i><button type="button" aria-label="Grouped by salesperson">Salesperson</button></span><label class="purchase-analysis-query">${icon("search")}<input id="global-search" type="search" value="${escapeHtml(state.search)}" placeholder="Search..." autocomplete="off"></label></div>`;
+  const views = `<div class="purchase-analysis-views" role="group" aria-label="Analysis view"><button type="button" data-salesperson-analysis-view="graph" class="${config.view === "graph" ? "is-active" : ""}" aria-label="Graph view" title="Graph view">▥</button><button type="button" data-salesperson-analysis-view="pivot" class="${config.view === "pivot" ? "is-active" : ""}" aria-label="Pivot view" title="Pivot view">▦</button></div>`;
+  const measures = { quantity: "Qty Ordered", untaxed: "Untaxed Total", total: "Total", count: "# of Orders" };
+  const controls = `<div class="purchase-analysis-controls"><div class="purchase-analysis-measures"><label class="purchase-analysis-measure"><span>Measure</span><select aria-label="Measure" data-salesperson-analysis-measure>${Object.entries(measures).map(([value, label]) => `<option value="${value}" ${config.measure === value ? "selected" : ""}>${label}</option>`).join("")}</select></label><button type="button" class="purchase-analysis-spreadsheet" data-salesperson-analysis-export>Spreadsheet</button></div><div class="purchase-analysis-options"><label class="purchase-analysis-switch"><input type="checkbox" data-salesperson-analysis-toggle="stacked" ${config.stacked ? "checked" : ""}><span></span>Stacked</label><span class="purchase-analysis-divider"></span><button type="button" data-salesperson-analysis-sort="${config.sortDirection === "asc" ? "desc" : "asc"}" title="Sort direction">${config.sortDirection === "asc" ? "↓" : "↑"}</button><span class="purchase-analysis-divider"></span><div class="purchase-analysis-chart-types" role="group" aria-label="Chart type">${[["bar", "▮", "Bar"], ["line", "⌁", "Line"], ["pie", "◔", "Pie"]].map(([value, symbol, label]) => `<button type="button" data-salesperson-analysis-chart="${value}" class="${config.chartType === value ? "is-active" : ""}" aria-label="${label} chart" title="${label} chart">${symbol}</button>`).join("")}</div></div></div>`;
+  const content = config.view === "pivot" ? salespersonAnalysisPivot(rows) : salespersonAnalysisChart(rows);
+  return `<section class="purchase-analysis-page sales-analysis-page salesperson-analysis-page"><header class="purchase-analysis-header"><div class="purchase-analysis-title"><h1>Sales Analysis By Salespersons</h1><button type="button" class="more-button" data-action="toolbar-more" aria-label="More options">⋮</button></div>${filters}${views}</header>${controls}<section class="purchase-analysis-visual" aria-label="Sales analysis by salesperson">${content}</section></section>`;
+}
+
+function salesCustomerAnalysisRows() {
+  const config = state.salesCustomerAnalysis;
+  const today = purchaseAnalysisToday();
+  let start = null;
+  let end = config.dateRange === "all" ? null : new Date(today);
+  if (config.dateRange === "last30") { start = new Date(today); start.setDate(start.getDate() - 29); }
+  if (config.dateRange === "last90") { start = new Date(today); start.setDate(start.getDate() - 89); }
+  if (config.dateRange === "last365") { start = new Date(today); start.setDate(start.getDate() - 364); }
+  if (config.dateRange === "thisYear") start = new Date(today.getFullYear(), 0, 1);
+  const query = String(state.search || "").trim().toLowerCase();
+  const grouped = new Map();
+  state.salesOrders.filter((order) => ["Sales Order", "Delivered"].includes(order.status)).forEach((order) => {
+    const date = purchaseAnalysisParseDate(order.orderDate || order.confirmedAt || order.createdAt || order.createdDate);
+    if (!date || (start && date < start) || (end && date > end)) return;
+    const customer = String(order.customer || "None").trim() || "None";
+    const lineText = (order.lines || []).flatMap((line) => [line.product, line.sku]).join(" ");
+    if (query && ![customer, order.ref, order.salesperson, order.status, lineText].some((value) => String(value || "").toLowerCase().includes(query))) return;
+    const groupKey = config.groupByCustomer ? String(order.customerId || customer.toLowerCase()) : "all-customers";
+    const row = grouped.get(groupKey) || { customer: config.groupByCustomer ? customer : "All Customers", orders: 0, quantity: 0, untaxed: 0, total: 0 };
+    row.orders += 1;
+    row.quantity += salesAnalysisProductLines(order).reduce((sum, line) => sum + salesAnalysisLineQuantity(line), 0);
+    row.untaxed += Number(order.taxExcluded ?? order.untaxedTotal ?? order.amountUntaxed ?? order.total ?? 0) || 0;
+    row.total += Number(order.total ?? order.amountTotal ?? order.taxExcluded ?? 0) || 0;
+    grouped.set(groupKey, row);
+  });
+  return [...grouped.values()].map((row) => ({
+    ...row,
+    value: config.measure === "untaxed" ? row.untaxed : config.measure === "total" ? row.total : config.measure === "count" ? row.orders : row.quantity,
+  })).sort((a, b) => (b.value - a.value) * (config.sortDirection === "desc" ? 1 : -1) || a.customer.localeCompare(b.customer));
+}
+
+function salesCustomerAnalysisChart(rows) {
+  const values = rows.filter((row) => row.value > 0);
+  if (!values.length) return `<div class="purchase-analysis-empty"><strong>No data to display</strong><span>Change the date range or add matching confirmed sales orders.</span></div>`;
+  const config = state.salesCustomerAnalysis;
+  const colors = ["#329dea", "#287fe0", "#0967c8", "#15569e", "#29a085", "#875e81", "#f0a340", "#e56f71"];
+  const format = (value) => config.measure === "quantity" || config.measure === "count" ? Number(value || 0).toLocaleString("en-US", { maximumFractionDigits: 2 }) : salesCurrency(value);
+  if (config.chartType === "pie") {
+    const total = values.reduce((sum, row) => sum + row.value, 0);
+    let angle = -90;
+    const slices = values.map((row, index) => {
+      const sweep = row.value / total * 360;
+      const startAngle = angle; angle += sweep;
+      const color = colors[index % colors.length];
+      if (values.length === 1) return `<circle cx="350" cy="350" r="320" fill="${color}"><title>${escapeHtml(row.customer)}: ${escapeHtml(format(row.value))}</title></circle>`;
+      const sx = 350 + 320 * Math.cos(startAngle * Math.PI / 180), sy = 350 + 320 * Math.sin(startAngle * Math.PI / 180);
+      const ex = 350 + 320 * Math.cos(angle * Math.PI / 180), ey = 350 + 320 * Math.sin(angle * Math.PI / 180);
+      return `<path d="M350 350 L${sx.toFixed(2)} ${sy.toFixed(2)} A320 320 0 ${sweep > 180 ? 1 : 0} 1 ${ex.toFixed(2)} ${ey.toFixed(2)} Z" fill="${color}"><title>${escapeHtml(row.customer)}: ${escapeHtml(format(row.value))} (${(row.value / total * 100).toFixed(2)}%)</title></path>`;
+    }).join("");
+    const legend = values.map((row, index) => `<div><i style="background:${colors[index % colors.length]}"></i><span>${escapeHtml(row.customer)}</span><strong>${escapeHtml(format(row.value))}</strong></div>`).join("");
+    return `<div class="salesperson-analysis-pie-layout"><svg viewBox="0 0 700 700" role="img" aria-label="${config.measure === "quantity" ? "Quantity ordered" : "Sales"} by customer">${slices}</svg><div class="sales-person-analysis-legend">${legend}</div></div>`;
+  }
+  const width = Math.max(1800, values.length * 86), height = 690, left = 58, right = 24, top = 20, bottom = 104;
+  const plotWidth = width - left - right, plotHeight = height - top - bottom;
+  const max = Math.max(...values.map((row) => row.value), 1);
+  const roughStep = max / 10;
+  const scale = Math.pow(10, Math.floor(Math.log10(roughStep || 1)));
+  const normalized = roughStep / scale;
+  const step = (normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 2.5 ? 2.5 : normalized <= 5 ? 5 : 10) * scale;
+  const niceMax = Math.max(step, Math.ceil(max / step) * step);
+  const ticks = Array.from({ length: Math.ceil(niceMax / step) + 1 }, (_, index) => index * step);
+  const grid = ticks.map((tick) => {
+    const y = top + plotHeight - tick / niceMax * plotHeight;
+    const label = tick >= 1000 ? `${(tick / 1000).toLocaleString("en-US", { maximumFractionDigits: 2 })}k` : tick.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return `<g><line x1="${left}" x2="${width - right}" y1="${y}" y2="${y}"/><text x="${left - 10}" y="${y + 4}" text-anchor="end">${escapeHtml(label)}</text></g>`;
+  }).join("");
+  const slot = plotWidth / values.length;
+  const coordinates = values.map((row, index) => ({ row, x: left + slot * (index + .5), y: top + plotHeight - row.value / niceMax * plotHeight }));
+  const bars = coordinates.map(({ row, x, y }) => `<rect x="${x - slot * .36}" y="${y}" width="${Math.max(2, slot * .72)}" height="${top + plotHeight - y}" rx="3" fill="#329dea"><title>${escapeHtml(row.customer)}: ${escapeHtml(format(row.value))}</title></rect>`).join("");
+  const line = coordinates.map(({ x, y }, index) => `${index ? "L" : "M"}${x.toFixed(2)},${y.toFixed(2)}`).join(" ");
+  const dots = coordinates.map(({ row, x, y }) => `<circle cx="${x}" cy="${y}" r="4"><title>${escapeHtml(row.customer)}: ${escapeHtml(format(row.value))}</title></circle>`).join("");
+  const labels = coordinates.map(({ row, x }) => `<text class="sales-customer-axis-label" transform="translate(${x.toFixed(2)},${height - 12}) rotate(-12)" text-anchor="end"><title>${escapeHtml(row.customer)}</title>${escapeHtml(row.customer.length > 34 ? `${row.customer.slice(0, 33)}…` : row.customer)}</text>`).join("");
+  return `<div class="salesperson-analysis-chart-scroll sales-customer-analysis-chart-scroll"><svg class="sales-customer-analysis-chart" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="${config.measure === "quantity" ? "Quantity ordered" : "Sales"} by customer">${grid}<g class="salesperson-analysis-series ${config.chartType}">${config.chartType === "bar" ? bars : `<path d="${line}" class="chart-line"/>${dots}`}</g>${labels}</svg></div>`;
+}
+
+function salesCustomerAnalysisPivot(rows) {
+  const totals = rows.reduce((sum, row) => ({ orders: sum.orders + row.orders, quantity: sum.quantity + row.quantity, untaxed: sum.untaxed + row.untaxed, total: sum.total + row.total }), { orders: 0, quantity: 0, untaxed: 0, total: 0 });
+  return `<div class="purchase-analysis-pivot-wrap"><table class="purchase-analysis-pivot"><thead><tr><th>Customer</th><th>Sales Orders</th><th>Qty Ordered</th><th class="number">Untaxed Total</th><th class="number">Total</th></tr></thead><tbody>${rows.map((row) => `<tr><td>${escapeHtml(row.customer)}</td><td>${row.orders}</td><td>${row.quantity.toLocaleString("en-US", { maximumFractionDigits: 2 })}</td><td class="number">${salesCurrency(row.untaxed)}</td><td class="number">${salesCurrency(row.total)}</td></tr>`).join("") || `<tr><td colspan="5" class="purchase-analysis-empty-row">No customers match the selected filters.</td></tr>`}</tbody><tfoot><tr><th>Total</th><th>${totals.orders}</th><th>${totals.quantity.toLocaleString("en-US", { maximumFractionDigits: 2 })}</th><th class="number">${salesCurrency(totals.untaxed)}</th><th class="number">${salesCurrency(totals.total)}</th></tr></tfoot></table></div>`;
+}
+
+function renderSalesCustomerAnalysis() {
+  const config = state.salesCustomerAnalysis;
+  const rows = salesCustomerAnalysisRows();
+  const dateRangeLabels = { last30: "Last 30 Days", last90: "Last 90 Days", last365: "Last 365 Days", thisYear: "This Year", all: "All Time" };
+  const groupChip = config.groupByCustomer
+    ? `<span class="sales-analysis-chip sales-analysis-group-chip"><i>▱</i><button type="button" aria-label="Grouped by customer">Customer</button><button type="button" data-sales-customer-analysis-remove-group aria-label="Remove customer grouping">×</button></span>`
+    : `<button type="button" class="sales-customer-analysis-add-group" data-sales-customer-analysis-add-group>+ Customer</button>`;
+  const filters = `<div class="purchase-analysis-filters sales-analysis-filters"><span class="purchase-analysis-search-icon">⌕</span><span class="sales-analysis-chip"><i>${icon("filter")}</i><button type="button" data-sales-customer-analysis-cycle-date>Order Date: ${escapeHtml(dateRangeLabels[config.dateRange] || "Last 365 Days")}</button><button type="button" data-sales-customer-analysis-clear-date aria-label="Clear date filter">×</button></span>${groupChip}<label class="purchase-analysis-query">${icon("search")}<input id="global-search" type="search" value="${escapeHtml(state.search)}" placeholder="Search..." autocomplete="off" aria-label="Search customers"></label></div>`;
+  const views = `<div class="purchase-analysis-views" role="group" aria-label="Analysis view"><button type="button" data-sales-customer-analysis-view="graph" class="${config.view === "graph" ? "is-active" : ""}" aria-label="Graph view" title="Graph view">▥</button><button type="button" data-sales-customer-analysis-view="pivot" class="${config.view === "pivot" ? "is-active" : ""}" aria-label="Pivot view" title="Pivot view">▦</button></div>`;
+  const measures = { quantity: "Qty Ordered", untaxed: "Untaxed Total", total: "Total", count: "# of Orders" };
+  const controls = `<div class="purchase-analysis-controls"><div class="purchase-analysis-measures"><label class="purchase-analysis-measure"><span>Measure</span><select aria-label="Measure" data-sales-customer-analysis-measure>${Object.entries(measures).map(([value, label]) => `<option value="${value}" ${config.measure === value ? "selected" : ""}>${label}</option>`).join("")}</select></label><button type="button" class="purchase-analysis-spreadsheet" data-sales-customer-analysis-export>Spreadsheet</button></div><div class="purchase-analysis-options"><label class="purchase-analysis-switch"><input type="checkbox" data-sales-customer-analysis-toggle="stacked" ${config.stacked ? "checked" : ""}><span></span>Stacked</label><span class="purchase-analysis-divider"></span><div class="sales-analysis-sort" role="group" aria-label="Sort order"><button type="button" data-sales-customer-analysis-sort="asc" class="${config.sortDirection === "asc" ? "is-active" : ""}" aria-label="Ascending" title="Ascending">↓</button><button type="button" data-sales-customer-analysis-sort="desc" class="${config.sortDirection === "desc" ? "is-active" : ""}" aria-label="Descending" title="Descending">↑</button></div><span class="purchase-analysis-divider"></span><div class="purchase-analysis-chart-types" role="group" aria-label="Chart type">${[["bar", "▮", "Bar"], ["line", "⌁", "Line"], ["pie", "◔", "Pie"]].map(([value, symbol, label]) => `<button type="button" data-sales-customer-analysis-chart="${value}" class="${config.chartType === value ? "is-active" : ""}" aria-label="${label} chart" title="${label} chart">${symbol}</button>`).join("")}</div></div></div>`;
+  const content = config.view === "pivot" ? salesCustomerAnalysisPivot(rows) : salesCustomerAnalysisChart(rows);
+  return `<section class="purchase-analysis-page sales-analysis-page salesperson-analysis-page sales-customer-analysis-page"><header class="purchase-analysis-header"><div class="purchase-analysis-title"><h1>Sales Analysis By Customers</h1><button type="button" class="more-button" data-action="toolbar-more" aria-label="More options">⋮</button></div>${filters}${views}</header>${controls}<section class="purchase-analysis-visual" aria-label="Sales analysis by customers">${content}</section></section>`;
+}
+
 function renderSalesReport() {
   const orders = state.salesOrders.filter((row) => ["Sales Order", "Delivered"].includes(row.status));
   const revenue = orders.reduce((sum, row) => sum + Number(row.total || 0), 0);
   if (state.page === "salespersons-report") {
-    const grouped = new Map();
-    orders.forEach((row) => { const person = row.salesperson || "Unassigned"; const item = grouped.get(person) || { count: 0, total: 0 }; item.count += 1; item.total += Number(row.total || 0); grouped.set(person, item); });
-    return `${salesToolbar("Salespersons", { newAction: false, views: false })}<section class="report-page"><div class="report-grid">${salesReportPanel("Sales by salesperson", "Confirmed wholesale orders grouped by assigned salesperson.", [...grouped].map(([name, value]) => [name, `${value.count} orders · ${salesCurrency(value.total)}`]))}${salesReportPanel("Sales team coverage", "Assign dealers and depot territories to your sales team.", [])}</div></section>`;
+    return renderSalespersonAnalysis();
   }
   if (state.page === "sales-products-report") {
-    const groupedProducts = new Map();
-    const groupedCategories = new Map();
-    orders.flatMap((row) => row.lines || []).forEach((line) => {
-      const product = salesProducts.find((item) => String(item.sku || "") === String(line.sku || "") || item.name === line.product);
-      const category = product?.category || "Uncategorized";
-      const productName = line.product || product?.name || "Unknown product";
-      const productItem = groupedProducts.get(productName) || { qty: 0, total: 0, uom: line.uom };
-      productItem.qty += Number(line.qty || 0);
-      productItem.total += Number(line.subtotal || 0);
-      groupedProducts.set(productName, productItem);
-      const categoryItem = groupedCategories.get(category) || { lines: 0, total: 0 };
-      categoryItem.lines += 1;
-      categoryItem.total += Number(line.subtotal || 0);
-      groupedCategories.set(category, categoryItem);
-    });
-    return `${salesToolbar("Sales by Product", { newAction: false, views: false })}<section class="report-page"><div class="report-grid">${salesReportPanel("Product movement", "Confirmed quantity and sales value. Quantities remain in the selected invoice unit.", [...groupedProducts].map(([name, value]) => [name, `${value.qty} ${value.uom} · ${salesCurrency(value.total)}`]))}${salesReportPanel("Category performance", "Confirmed sales lines grouped by the category assigned to each product.", [...groupedCategories].sort(([a], [b]) => a.localeCompare(b)).map(([name, value]) => [name, `${value.lines} product lines · ${salesCurrency(value.total)}`]))}</div></section>`;
+    return renderSalesProductAnalysis(salesProductAnalysisRows());
   }
   if (state.page === "sales-customers-report") {
-    const grouped = new Map();
-    orders.forEach((row) => { const item = grouped.get(row.customer) || { count: 0, total: 0 }; item.count += 1; item.total += Number(row.total || 0); grouped.set(row.customer, item); });
-    return `${salesToolbar("Sales by Customer", { newAction: false, views: false })}<section class="report-page">${salesReportPanel("Dealer & depot sales", "Compare confirmed order count and sales value by customer.", [...grouped].map(([name, value]) => [name, `${value.count} orders · ${salesCurrency(value.total)}`]))}</section>`;
+    return renderSalesCustomerAnalysis();
   }
-  return `${salesToolbar("Sales Analysis", { newAction: false, views: false })}<section class="report-page"><div class="report-kpis"><div class="report-kpi"><span>Confirmed Sales</span><strong>${orders.length}</strong></div><div class="report-kpi"><span>Sales Revenue</span><strong>${salesCurrency(revenue)}</strong></div><div class="report-kpi"><span>Average Order</span><strong>${salesCurrency(orders.length ? revenue / orders.length : 0)}</strong></div><div class="report-kpi"><span>To Invoice</span><strong>${orders.filter((row) => row.invoiceStatus === "To Invoice").length}</strong></div></div><div class="report-grid">${salesReportPanel("Order status", "Wholesale orders in this workspace.", [["Quotations", String(state.salesOrders.filter((row) => ["Quotation", "Quotation Sent"].includes(row.status)).length)], ["Confirmed", String(orders.length)], ["Delivered", String(orders.filter((row) => row.deliveryStatus === "Delivered").length)]])}${salesReportPanel("Sales by product", "Open Reporting → Products to review quantity and value by SKU.", [])}</div><p class="sales-disclaimer">This workspace records invoice quantities and BDT prices. VAT and tax are governed by the Accounting product/tax configuration.</p></section>`;
+  return renderSalesAnalysis();
 }
 
 function renderSalesSettingsContent() {
@@ -3758,7 +4669,7 @@ function restoreSalesForecastReturnView(snapshot) {
   state.salesEditor = snapshot.salesEditor;
   state.purchaseEditor = snapshot.purchaseEditor;
   state.salesOrderTab = snapshot.salesOrderTab || "order-lines";
-  state.purchaseTab = snapshot.purchaseTab || "products";
+  state.purchaseTab = normalizePurchaseTab(snapshot.purchaseTab);
   state.purchaseTaxMode = snapshot.purchaseTaxMode || "excluded";
   pageContent.innerHTML = snapshot.markup || "";
   pageContent.querySelectorAll(".sale-lines-scroll").forEach((element, index) => {
@@ -4137,9 +5048,11 @@ function invoicesForCurrentPage() {
 
 function invoiceToolbar(title, options = {}) {
   const showNew = options.newAction !== false;
-  const upload = options.upload ? `<button class="action-button secondary" type="button" data-action="invoice-upload">Upload</button>` : "";
+  const uploadAvailable = options.upload || ["invoice-customer-invoices", "accounting-invoices"].includes(state.page) || invoiceKindForPage() === "in_invoice";
+  const upload = uploadAvailable ? `<button class="action-button secondary" type="button" data-action="invoice-upload">Upload</button>` : "";
   const views = options.views === false ? "" : `<div class="view-controls" role="group" aria-label="View type">${["list", "kanban", "pivot", "chart", "calendar", "activity"].map((view) => `<button class="view-button ${state.view === view ? "is-active" : ""}" type="button" data-view="${view}" title="${view}" aria-label="${view} view">${icon(view === "activity" ? "clock" : view)}</button>`).join("")}</div>`;
-  return `<section class="page-toolbar invoice-toolbar"><div class="toolbar-title">${showNew ? `<button class="action-button" type="button" data-action="new-record">New</button>` : ""}${upload}<span class="page-title">${escapeHtml(title)}</span><button class="more-button" type="button" data-action="toolbar-more" aria-label="More options">⋮</button></div><label class="search-box invoice-search">${icon("search")}<input id="global-search" type="search" value="${escapeHtml(state.search)}" placeholder="Search..." autocomplete="off"></label><div class="sales-toolbar-end">${views}</div></section>`;
+  const pager = Number.isFinite(options.pagerCount) ? `<div class="invoice-list-pager" aria-label="Invoice pages"><span>${options.pagerCount ? `1-${options.pagerCount} / ${options.pagerCount}` : "0 / 0"}</span><button type="button" aria-label="Previous page" disabled>‹</button><button type="button" aria-label="Next page" disabled>›</button></div>` : "";
+  return `<section class="page-toolbar invoice-toolbar"><div class="toolbar-title">${showNew ? `<button class="action-button" type="button" data-action="new-record">New</button>` : ""}${upload}<span class="page-title">${escapeHtml(title)}</span><button class="more-button" type="button" data-action="toolbar-more" aria-label="More options">⋮</button></div><label class="search-box invoice-search">${icon("search")}<input id="global-search" type="search" value="${escapeHtml(state.search)}" placeholder="Search..." autocomplete="off"></label><div class="sales-toolbar-end">${pager}${views}</div></section>`;
 }
 
 function invoiceStatusClass(status) {
@@ -4176,11 +5089,14 @@ function renderInvoiceList() {
   const rows = invoicesForCurrentPage();
   const kind = invoiceKindForPage();
   const vendor = kind.startsWith("in_");
-  if (state.view !== "list") return `${invoiceToolbar(pageLabels[state.page], { upload: kind === "in_invoice" })}${renderInvoiceAlternateView(rows)}`;
-  const body = rows.length ? rows.map((invoice) => { const status = invoiceDisplayStatus(invoice); return `<tr><td><input type="checkbox" aria-label="Select ${escapeHtml(invoice.ref)}"></td><td><button class="reference-link" type="button" data-open-invoice="${invoice.id}">${escapeHtml(invoice.ref)}</button></td><td>${escapeHtml(invoice.partner || "—")}</td><td>${invoiceDateText(invoice.invoiceDate)}</td><td>${invoiceDateText(invoice.dueDate)}</td><td>${invoice.reminderDate ? invoiceDateText(invoice.reminderDate) : "—"}</td><td class="money-cell">${amountForInvoice(invoice, "taxExcluded")}</td><td class="money-cell">${amountForInvoice(invoice, "total")}</td><td class="money-cell">${amountForInvoice(invoice, "amountDue")}</td><td><span class="status-pill ${invoiceStatusClass(status)}">${escapeHtml(status)}</span></td></tr>`; }).join("") : `<tr><td colspan="10"><div class="empty-state invoice-empty"><div class="empty-illustration">${icon("doc")}</div><h2>${kind === "out_invoice" ? "Create a customer invoice" : kind === "out_refund" ? "Create a customer credit note" : kind === "in_refund" ? "Create a vendor refund" : "Create a vendor bill"}</h2><p>Documents created from confirmed Sales Orders appear here as drafts. You can also create this document manually and review its shared invoice header before printing.</p><button class="action-button" type="button" data-action="new-record">Create</button></div></td></tr>`;
+  const customerRegister = ["invoice-customer-invoices", "accounting-invoices"].includes(state.page);
+  const uploadAvailable = customerRegister || kind === "in_invoice";
+  const registerClass = customerRegister ? " customer-invoice-register" : "";
+  if (state.view !== "list") return `<section class="invoice-record-list${registerClass}">${invoiceToolbar(pageLabels[state.page], { upload: uploadAvailable, pagerCount: customerRegister ? rows.length : undefined })}${renderInvoiceAlternateView(rows)}</section>`;
+  const body = rows.length ? rows.map((invoice) => { const status = invoiceDisplayStatus(invoice); return `<tr><td><input type="checkbox" aria-label="Select ${escapeHtml(invoice.ref)}"></td><td><button class="reference-link" type="button" data-open-invoice="${invoice.id}">${escapeHtml(invoice.ref)}</button></td><td>${escapeHtml(invoice.partner || "—")}</td><td>${invoiceDateText(invoice.invoiceDate)}</td><td>${invoiceDateText(invoice.dueDate)}</td><td>${invoice.reminderDate ? invoiceDateText(invoice.reminderDate) : "—"}</td><td class="money-cell">${amountForInvoice(invoice, "total")}</td><td class="money-cell">${amountForInvoice(invoice, "amountDue")}</td><td><span class="status-pill ${invoiceStatusClass(status)}">${escapeHtml(status)}</span></td></tr>`; }).join("") : `<tr><td colspan="9"><div class="empty-state invoice-empty"><div class="empty-illustration">${icon("doc")}</div><h2>${kind === "out_invoice" ? "Create a customer invoice" : kind === "out_refund" ? "Create a customer credit note" : kind === "in_refund" ? "Create a vendor refund" : "Create a vendor bill"}</h2><p>Documents created from confirmed Sales Orders appear here as drafts. You can also create this document manually and review its shared invoice header before printing.</p><button class="action-button" type="button" data-action="new-record">Create</button></div></td></tr>`;
   const total = rows.reduce((sum, invoice) => sum + Number(invoice.total || 0), 0);
-  const headers = vendor ? ["", "Number", "Vendor", "Bill Date", "Due Date", "Last Reminder", "Tax Excluded", "Total", "Amount Due", "Status"] : ["", "Number", "Customer", "Invoice Date", "Due Date", "Last Reminder", "Tax Excluded", "Total", "Amount Due", "Status"];
-  return `${invoiceToolbar(pageLabels[state.page], { upload: kind === "in_invoice" })}<section class="list-toolbar"><div class="list-toolbar-left"><span class="results-count">${rows.length} document${rows.length === 1 ? "" : "s"}</span></div><div class="list-toolbar-right"><button class="soft-icon-button" type="button" data-action="filters" aria-label="Filters">${icon("filter")}</button><button class="soft-icon-button" type="button" data-action="configure-columns" aria-label="Configure columns">☷</button></div></section><div class="table-wrap"><table class="data-table invoice-table"><thead><tr>${headers.map((header) => `<th class="${["Total", "Amount Due", "Tax Excluded"].includes(header) ? "money-cell" : ""}">${escapeHtml(header)}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>${rows.length ? `<div class="table-total"><span>Total</span><strong>${salesCurrency(total)}</strong></div>` : ""}`;
+  const headers = vendor ? ["", "Number", "Vendor", "Bill Date", "Due Date", "Last Reminder", "Total", "Amount Due", "Status"] : ["", "Number", "Customer", "Invoice Date", "Due Date", "Last Reminder", "Total", "Amount Due", "Status"];
+  return `<section class="invoice-record-list${registerClass}">${invoiceToolbar(pageLabels[state.page], { upload: uploadAvailable, pagerCount: customerRegister ? rows.length : undefined })}<section class="list-toolbar"><div class="list-toolbar-left"><span class="results-count">${rows.length} document${rows.length === 1 ? "" : "s"}</span></div><div class="list-toolbar-right"><button class="soft-icon-button" type="button" data-action="filters" aria-label="Filters">${icon("filter")}</button><button class="soft-icon-button" type="button" data-action="configure-columns" aria-label="Configure columns">☷</button></div></section><div class="table-wrap"><table class="data-table invoice-table"><thead><tr>${headers.map((header) => `<th class="${["Total", "Amount Due"].includes(header) ? "money-cell" : ""}">${escapeHtml(header)}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>${rows.length ? `<div class="table-total"><span>Total</span><strong>${salesCurrency(total)}</strong></div>` : ""}</section>`;
 }
 
 function renderInvoiceAlternateView(rows) {
@@ -4291,7 +5207,7 @@ function renderInvoiceReports() {
   rows.forEach((invoice) => { const month = (invoice.invoiceDate || "").slice(0, 7) || "Unscheduled"; byMonth.set(month, (byMonth.get(month) || 0) + (invoice.kind.endsWith("refund") ? -1 : 1) * Number(invoice.total || 0)); });
   const reportRows = [...byMonth].sort(([a], [b]) => a.localeCompare(b)).map(([month, amount]) => `<tr><td>${escapeHtml(month)}</td><td class="money-cell">${salesCurrency(amount)}</td></tr>`);
   const heading = state.page === "invoice-cashflow" ? "Cashflow Analysis" : "Invoice Analysis";
-  return `${invoiceToolbar(heading, { newAction: false, views: false })}<section class="report-page"><div class="report-kpis"><div class="report-kpi"><span>Invoice Documents</span><strong>${rows.length}</strong></div><div class="report-kpi"><span>Invoices & Bills · BDT</span><strong>${salesCurrency(rows.reduce((sum, invoice) => sum + Number(invoice.total || 0), 0))}</strong></div><div class="report-kpi"><span>Payments Registered</span><strong>${state.invoicePayments.length}</strong></div><div class="report-kpi"><span>Expenses · BDT</span><strong>${salesCurrency(state.invoiceExpenses.reduce((sum, expense) => sum + Number(expense.amount || 0), 0))}</strong></div></div><div class="report-grid"><article class="report-panel"><h2>${escapeHtml(heading)}</h2><p>Amounts use recorded invoice dates and BDT totals.</p>${simpleTable(["Period", "Total · BDT"], reportRows, "No posted or draft documents in this period")}</article><article class="report-panel"><h2>Tax review</h2><p>Tax reports depend on verified product tax configuration.</p><div class="sales-tax-note"><strong>${state.invoiceConfig.taxes?.length ? "Tax rules configured locally" : "No tax rates prefilled"}</strong><p>Validate each product's current Bangladesh VAT / supplementary duty applicability before posting a statutory invoice.</p></div></article></div></section>`;
+  return `${invoiceToolbar(heading, { newAction: false, views: false })}<section class="report-page"><div class="report-kpis"><div class="report-kpi"><span>Invoice Documents</span><strong>${rows.length}</strong></div><div class="report-kpi"><span>Invoices & Bills · BDT</span><strong>${salesCurrency(rows.reduce((sum, invoice) => sum + Number(invoice.total || 0), 0))}</strong></div><div class="report-kpi"><span>Payments Registered</span><strong>${state.invoicePayments.length}</strong></div><div class="report-kpi"><span>Expenses · BDT</span><strong>${salesCurrency(state.invoiceExpenses.reduce((sum, expense) => sum + Number(expense.amount || 0), 0))}</strong></div></div><div class="report-grid"><article class="report-panel"><h2>${escapeHtml(heading)}</h2><p>Amounts use recorded invoice dates and BDT totals.</p>${simpleTable(["Period", "Total · BDT"], reportRows, "No posted or draft documents in this period")}</article></div></section>`;
 }
 
 function renderInvoiceLayoutForm(fromSales = false) {
@@ -4449,19 +5365,120 @@ function accountingFiscalStart(dateValue, fiscalYearStart = "07-01") {
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
+function accountingDashboardMonths(anchor = inputLocalDate()) {
+  const parsed = new Date(`${anchor || inputLocalDate()}T12:00:00`);
+  const date = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+  return Array.from({ length: 13 }, (_, index) => {
+    const monthDate = new Date(date.getFullYear(), date.getMonth() - 12 + index, 1, 12);
+    const year = monthDate.getFullYear();
+    const month = String(monthDate.getMonth() + 1).padStart(2, "0");
+    const lastDay = new Date(year, monthDate.getMonth() + 1, 0, 12).getDate();
+    return { key: `${year}-${month}`, start: `${year}-${month}-01`, end: `${year}-${month}-${String(lastDay).padStart(2, "0")}`, label: monthDate.toLocaleDateString("en-US", { month: "short" }) };
+  });
+}
+
+function accountingDashboardDocumentMonths(kind, months) {
+  const values = new Map(months.map((month) => [month.key, 0]));
+  state.invoices.filter((invoice) => invoice.kind === kind && !["Draft", "Cancelled", "Reversed"].includes(invoice.status)).forEach((invoice) => {
+    const key = String(invoice.invoiceDate || "").slice(0, 7);
+    if (values.has(key)) values.set(key, values.get(key) + Number(invoice.total || 0));
+  });
+  return months.map((month) => ({ ...month, value: values.get(month.key) || 0 }));
+}
+
+function accountingDashboardCashMonths(months) {
+  const codes = accountingCashCodes();
+  return months.map((month) => {
+    const items = accountingItems({ end: month.end });
+    return { ...month, value: codes.reduce((total, code) => total + accountingBalance(items, code), 0) };
+  });
+}
+
+function accountingDashboardExpenseMonths(months) {
+  const accounts = state.accountingAccounts.filter((account) => account.type === "expense");
+  return months.map((month) => {
+    const items = accountingItems({ start: month.start, end: month.end });
+    return { ...month, value: accounts.reduce((total, account) => total + accountingNaturalBalance(items, account), 0) };
+  });
+}
+
+function accountingDashboardChart(months, type, label) {
+  const width = 360;
+  const base = 78;
+  const top = 10;
+  const values = months.map((month) => Number(month.value || 0));
+  const minimum = Math.min(0, ...values);
+  const maximum = Math.max(1, ...values);
+  const yFor = (value) => base - ((value - minimum) / Math.max(1, maximum - minimum)) * (base - top);
+  const slot = width / Math.max(values.length, 1);
+  let shapes = "";
+  if (type === "area" && values.length) {
+    const points = values.map((value, index) => ({ x: 8 + index * (width - 16) / Math.max(values.length - 1, 1), y: yFor(value) }));
+    let curve = "M " + points[0].x + " " + points[0].y;
+    for (let index = 1; index < points.length; index += 1) {
+      const previous = points[index - 1];
+      const point = points[index];
+      const middle = (previous.x + point.x) / 2;
+      curve += " Q " + middle + " " + previous.y + " " + middle + " " + ((previous.y + point.y) / 2) + " T " + point.x + " " + point.y;
+    }
+    const area = curve + " L " + points.at(-1).x + " " + base + " L " + points[0].x + " " + base + " Z";
+    const last = points.at(-1);
+    shapes = '<path class="accounting-dashboard-area" d="' + area + '"></path><path class="accounting-dashboard-line" d="' + curve + '"></path><circle class="accounting-dashboard-dot" cx="' + last.x + '" cy="' + last.y + '" r="2.7"></circle>';
+  } else {
+    shapes = values.map((value, index) => {
+      if (!value) return "";
+      const valueY = yFor(value);
+      const barWidth = Math.min(18, slot * .58);
+      return '<rect class="accounting-dashboard-bar" x="' + (8 + index * slot + (slot - barWidth) / 2) + '" y="' + Math.min(base, valueY) + '" width="' + barWidth + '" height="' + Math.max(2, Math.abs(base - valueY)) + '" rx="1"></rect>';
+    }).join("");
+  }
+  const labels = months.map((month) => "<span>" + escapeHtml(month.label) + "</span>").join("");
+  return '<div class="accounting-dashboard-chart-wrap"><svg class="accounting-dashboard-chart" viewBox="0 0 ' + width + ' 88" preserveAspectRatio="none" role="img" aria-label="' + escapeHtml(label) + '"><line class="accounting-dashboard-gridline" x1="0" y1="12" x2="' + width + '" y2="12"></line><line class="accounting-dashboard-gridline" x1="0" y1="45" x2="' + width + '" y2="45"></line><line class="accounting-dashboard-gridline" x1="0" y1="' + base + '" x2="' + width + '" y2="' + base + '"></line>' + shapes + '</svg><div class="accounting-dashboard-months">' + labels + "</div></div>";
+}
+
+function accountingDashboardMetric(label, count, amount) {
+  const title = count === "" ? label : String(count) + " " + label;
+  return '<div class="accounting-dashboard-metric"><span>' + escapeHtml(title) + '</span><strong>' + escapeHtml(amount) + "</strong></div>";
+}
+
+function accountingDashboardCard(title, destination, body, cardClass = "") {
+  const heading = destination
+    ? '<button type="button" class="accounting-dashboard-title" data-module-page="' + escapeHtml(destination) + '">' + escapeHtml(title) + "</button>"
+    : '<h2 class="accounting-dashboard-title">' + escapeHtml(title) + "</h2>";
+  return '<article class="accounting-dashboard-panel ' + cardClass + '"><header>' + heading + '<button class="accounting-dashboard-more" type="button" data-action="toast" data-message="' + escapeHtml(title) + ' dashboard" aria-label="More ' + escapeHtml(title) + ' actions">⋮</button></header>' + body + "</article>";
+}
+
 function accountingDashboard() {
   const asOfItems = accountingItems({ end: state.accountingRange.end });
   const periodItems = accountingItems({ start: state.accountingRange.start, end: state.accountingRange.end });
-  const income = state.accountingAccounts.filter((account) => account.type === "income").reduce((sum, account) => sum + accountingNaturalBalance(periodItems, account), 0);
   const expenses = state.accountingAccounts.filter((account) => account.type === "expense").reduce((sum, account) => sum + accountingNaturalBalance(periodItems, account), 0);
   const receivable = Math.max(0, accountingBalance(asOfItems, "1100"));
   const payable = Math.max(0, -accountingBalance(asOfItems, "2000"));
   const cash = accountingCashCodes().reduce((sum, code) => sum + accountingBalance(asOfItems, code), 0);
-  const openPayments = state.invoicePayments.filter((payment) => !payment.reconciled).length;
   const customerInvoices = state.invoices.filter((invoice) => invoice.kind === "out_invoice");
   const vendorBills = state.invoices.filter((invoice) => invoice.kind === "in_invoice");
   const invoiceValue = customerInvoices.reduce((sum, invoice) => sum + Number(invoice.total || 0), 0);
-  const expenseValue = expenses + state.invoices.filter((invoice) => invoice.kind === "in_invoice" && ["Posted", "Partial", "Paid", "Overdue"].includes(invoice.status)).reduce((sum, invoice) => sum + Number(invoice.taxExcluded || invoice.total || 0), 0);
+  const expenseValue = expenses + vendorBills.filter((invoice) => ["Posted", "Partial", "Paid", "Overdue"].includes(invoice.status)).reduce((sum, invoice) => sum + Number(invoice.taxExcluded || invoice.total || 0), 0);
+  const today = inputLocalDate();
+  const openBalance = (invoice) => Math.max(0, Number(invoice.amountDue ?? invoice.total ?? 0));
+  const isOpen = (invoice) => !["Draft", "Cancelled", "Reversed", "Paid"].includes(invoice.status) && openBalance(invoice) > .005;
+  const isLate = (invoice) => isOpen(invoice) && (invoice.status === "Overdue" || String(invoice.dueDate || "") < today);
+  const salesDrafts = customerInvoices.filter((invoice) => invoice.status === "Draft");
+  const salesOpen = customerInvoices.filter(isOpen);
+  const salesLate = customerInvoices.filter(isLate);
+  const purchaseDrafts = vendorBills.filter((invoice) => invoice.status === "Draft");
+  const purchaseOpen = vendorBills.filter(isOpen);
+  const purchaseLate = vendorBills.filter(isLate);
+  const sumDue = (rows) => rows.reduce((total, invoice) => total + openBalance(invoice), 0);
+  const openPayments = state.invoicePayments.filter((payment) => !payment.reconciled);
+  const months = accountingDashboardMonths();
+  const salesMonths = accountingDashboardDocumentMonths("out_invoice", months);
+  const purchaseMonths = accountingDashboardDocumentMonths("in_invoice", months);
+  const cashMonths = accountingDashboardCashMonths(months);
+  const expenseMonths = accountingDashboardExpenseMonths(months);
+  const postedExpenses = state.invoiceExpenses.filter((expense) => expense.status === "Posted");
+  const miscAmount = postedExpenses.reduce((total, expense) => total + Number(expense.amount || 0), 0);
+  const layoutReady = Boolean(state.invoiceLayout.companyName && state.invoiceLayout.address);
   const cards = [
     ["Invoices", invoiceValue, "accounting-invoices"],
     ["Expenses", expenseValue, "accounting-profit-loss"],
@@ -4469,8 +5486,46 @@ function accountingDashboard() {
     ["Receivable", receivable, "accounting-aged-receivable"],
     ["Payable", payable, "accounting-aged-payable"],
   ];
-  const layoutReady = Boolean(state.invoiceLayout.companyName && state.invoiceLayout.address);
-  return `${accountingToolbar("Dashboard", { range: true })}<section class="invoice-dashboard accounting-native-dashboard"><div class="invoice-summary-grid">${cards.map(([label, amount, page]) => `<button type="button" class="invoice-summary-card" data-module-page="${page}"><span>${escapeHtml(label)}</span><strong>${accountingAmount(amount)}</strong></button>`).join("")}<button type="button" class="invoice-layout-promo ${layoutReady ? "is-ready" : ""}" data-module-page="invoice-document-layout"><span>${layoutReady ? "Invoice Layout Ready" : "Setup Your Invoice Layout"}</span><strong>▤</strong></button></div><div class="invoice-dashboard-grid"><article class="invoice-dashboard-panel invoice-action-panel"><header><div><h2>Sales</h2><p>Customer invoices, receipts and outstanding balances.</p></div></header><div class="invoice-panel-actions"><button class="action-button" type="button" data-module-page="accounting-invoices">Invoices</button><button class="text-link" type="button" data-module-page="accounting-credit-notes">Credit Notes</button><button class="text-link" type="button" data-module-page="accounting-customer-payments">Register / review receipts</button></div><div class="invoice-panel-foot">Confirmed Sales Orders create drafts here. Posting records receivables and sales in the shared ledger.</div></article><article class="invoice-dashboard-panel invoice-action-panel"><header><div><h2>Purchases</h2><p>Supplier bills, refunds and payments.</p></div></header><div class="invoice-panel-actions"><button class="action-button secondary" type="button" data-module-page="accounting-bills">Vendor Bills</button><button class="text-link" type="button" data-module-page="accounting-refunds">Refunds</button><button class="text-link" type="button" data-module-page="accounting-vendor-payments">Pay Supplier</button><button class="text-link" type="button" data-module-page="orders">Purchase Orders</button></div><div class="invoice-panel-foot">Post a bill to record Accounts Payable; register a payment to reduce the supplier balance.</div></article><article class="invoice-dashboard-panel invoice-bank-card"><header><div><h2>Bank & Reconciliation</h2><p>${openPayments} receipt or payment${openPayments === 1 ? "" : "s"} waiting to reconcile.</p></div></header><button class="action-button secondary" type="button" data-module-page="accounting-reconcile">Reconcile</button></article><article class="invoice-dashboard-panel invoice-tax-card"><header><div><h2>Accounting Review</h2><p>Review journals, statements and tax totals.</p></div></header><div class="invoice-panel-actions"><button class="text-link" type="button" data-module-page="accounting-journal-entries">Journal Entries</button><button class="text-link" type="button" data-module-page="accounting-trial-balance">Trial Balance</button><button class="text-link" type="button" data-module-page="accounting-tax-report">Tax Report</button><button class="text-link" type="button" data-module-page="accounting-settings">Bangladesh Settings</button></div></article></div><section class="invoice-dashboard-bottom"><div><strong>Draft documents</strong><span>${state.invoices.filter((invoice) => invoice.status === "Draft").length}</span><button class="text-link" type="button" data-module-page="accounting-invoices">Customer invoices</button></div><div><strong>Open vendor bills</strong><span>${vendorBills.filter((invoice) => Number(invoice.amountDue || 0) > 0 && invoice.status !== "Draft").length}</span><button class="text-link" type="button" data-module-page="accounting-aged-payable">View payable</button></div></section><section class="invoice-dashboard-bottom"><div><strong>Income this period</strong><span>${accountingAmount(income)}</span><button class="text-link" type="button" data-module-page="accounting-profit-loss">Profit and Loss</button></div><div><strong>Operating expenses</strong><span>${accountingAmount(expenses)}</span><button class="text-link" type="button" data-module-page="accounting-journal-items">Journal Items</button></div></section></section>`;
+
+  const salesBody = '<div class="accounting-dashboard-summary-row"><div class="accounting-dashboard-actions"><button class="action-button" type="button" data-action="accounting-dashboard-new-sales">New</button></div><div class="accounting-dashboard-metrics">'
+    + accountingDashboardMetric("To Validate", salesDrafts.length, accountingAmount(sumDue(salesDrafts)))
+    + accountingDashboardMetric("Unpaid", salesOpen.length, accountingAmount(sumDue(salesOpen)))
+    + accountingDashboardMetric("Late", salesLate.length, accountingAmount(sumDue(salesLate)))
+    + '</div></div>' + accountingDashboardChart(salesMonths, "bars", "Monthly customer invoice totals");
+  const purchaseBody = '<div class="accounting-dashboard-summary-row"><div class="accounting-dashboard-actions"><button class="action-button" type="button" data-action="accounting-dashboard-new-bill">New</button></div><div class="accounting-dashboard-metrics">'
+    + accountingDashboardMetric("To Validate", purchaseDrafts.length, accountingAmount(sumDue(purchaseDrafts)))
+    + accountingDashboardMetric("To Pay", purchaseOpen.length, accountingAmount(sumDue(purchaseOpen)))
+    + accountingDashboardMetric("Late", purchaseLate.length, accountingAmount(sumDue(purchaseLate)))
+    + accountingDashboardMetric("Expense", postedExpenses.length, accountingAmount(miscAmount))
+    + '</div></div>' + accountingDashboardChart(purchaseMonths, "bars", "Monthly vendor bill totals");
+  const outstanding = openPayments.filter((payment) => !payment.vendor).reduce((total, payment) => total + Number(payment.amount || 0), 0);
+  const bankBody = '<div class="accounting-dashboard-summary-row"><div class="accounting-dashboard-actions"><button class="action-button" type="button" data-module-page="accounting-reconcile">Transactions</button><button class="accounting-dashboard-link" type="button" data-module-page="accounting-reconcile">' + openPayments.length + ' to reconcile</button></div><div class="accounting-dashboard-metrics">'
+    + accountingDashboardMetric("Balance", "", accountingAmount(cash))
+    + accountingDashboardMetric("Outstanding payments", "", accountingAmount(outstanding))
+    + accountingDashboardMetric("Misc. Operations", "", accountingAmount(miscAmount))
+    + '</div></div>' + accountingDashboardChart(cashMonths, "area", "Monthly cash and bank ledger balance");
+  const posClosingBody = '<div class="accounting-dashboard-actions"><button class="action-button" type="button" data-module-page="inventory-pos-orders">New</button></div>' + accountingDashboardChart([], "bars", "Point of Sale closing activity");
+  const posBody = '<p class="accounting-dashboard-description">Get Paid online. Send electronic invoices.</p><div class="accounting-dashboard-actions"><button class="action-button" type="button" data-module-page="inventory-pos-orders">New</button></div>';
+  const cashBody = '<div class="accounting-dashboard-actions"><button class="action-button" type="button" data-module-page="accounting-general-ledger">Transactions</button></div>' + accountingDashboardChart(cashMonths, "area", "Monthly cash ledger balance");
+  const taxBody = '<p class="accounting-dashboard-description">Simplify tax filing. Automate return preparation.</p><div class="accounting-dashboard-actions"><button class="action-button secondary" type="button" data-module-page="accounting-tax-returns">Tax Returns</button><span class="accounting-dashboard-link">Tax&nbsp;&nbsp;' + escapeHtml(invoiceDateText(today)) + '</span></div><button class="accounting-dashboard-link" type="button" data-module-page="accounting-settings">Set Periods</button><button class="accounting-dashboard-link" type="button" data-module-page="accounting-chart-of-accounts">Review Chart of Accounts</button>';
+  const expenseBody = '<p class="accounting-dashboard-description">Review and record operating expenses.</p><div class="accounting-dashboard-actions"><button class="action-button" type="button" data-action="invoice-upload">Upload</button></div><div class="accounting-dashboard-upload"><div class="accounting-dashboard-upload-choices"><span class="accounting-dashboard-upload-icon">▧</span><button class="accounting-dashboard-link" type="button" data-action="invoice-upload">Drag &amp; drop</button><span>or</span><button class="accounting-dashboard-link" type="button" data-module-page="accounting-bills">Create a bill manually</button></div><div class="accounting-dashboard-expense-chart">' + accountingDashboardChart(expenseMonths, "bars", "Monthly operating expenses") + '</div></div>';
+  const salaryBody = '<div class="accounting-dashboard-actions"><button class="action-button" type="button" disabled title="Payroll is not configured">New</button><button class="action-button secondary" type="button" disabled title="Payroll is not configured">Upload</button></div><p class="accounting-dashboard-unavailable">Payroll is not configured.</p>';
+  const searchToolbar = '<section class="page-toolbar accounting-toolbar accounting-dashboard-toolbar"><div class="toolbar-title"><span class="page-title">Dashboard</span><button class="more-button" type="button" data-action="toolbar-more" aria-label="More options">⋮</button></div><label class="search-box accounting-dashboard-search"><span class="accounting-dashboard-search-icon">⌕</span><span class="accounting-dashboard-filter-chip"><span class="accounting-dashboard-filter-icon">▾</span>Favorites<button type="button" data-action="accounting-dashboard-clear-filter" aria-label="Remove Favorites filter">×</button></span><input id="accounting-dashboard-search" type="search" placeholder="Search..." autocomplete="off" aria-label="Search dashboard"></label><div class="accounting-dashboard-pagination"><span id="accounting-dashboard-count">1-9 / 9</span><button type="button" class="accounting-dashboard-page-button" aria-label="Previous dashboard page" disabled>‹</button><button type="button" class="accounting-dashboard-page-button" aria-label="Next dashboard page" disabled>›</button></div></section>';
+  const kpis = '<section class="invoice-dashboard accounting-native-dashboard"><div class="invoice-summary-grid">'
+    + cards.map(([label, amount, page]) => '<button type="button" class="invoice-summary-card" data-module-page="' + page + '"><span>' + escapeHtml(label) + '</span><strong>' + accountingAmount(amount) + '</strong></button>').join("")
+    + '<button type="button" class="invoice-layout-promo ' + (layoutReady ? "is-ready" : "") + '" data-module-page="invoice-document-layout"><span>' + (layoutReady ? "Invoice Layout Ready" : "Setup Your Invoice Layout") + '</span><strong>▤</strong></button>'
+    + '</div><div class="accounting-dashboard-grid">'
+    + accountingDashboardCard("Sales", "accounting-invoices", salesBody, "accounting-dashboard-sales")
+    + accountingDashboardCard("Purchases", "accounting-bills", purchaseBody, "accounting-dashboard-purchases")
+    + accountingDashboardCard("Bank", "accounting-reconcile", bankBody, "accounting-dashboard-bank")
+    + accountingDashboardCard("Point of Sale Closing", "inventory-pos-orders", posClosingBody, "accounting-dashboard-pos-closing")
+    + accountingDashboardCard("Point of Sale", "inventory-pos-orders", posBody, "accounting-dashboard-pos")
+    + accountingDashboardCard("Cash", "accounting-general-ledger", cashBody, "accounting-dashboard-cash")
+    + accountingDashboardCard("Tax Returns", "accounting-tax-returns", taxBody, "accounting-dashboard-tax")
+    + accountingDashboardCard("Expense", "accounting-bills", expenseBody, "accounting-dashboard-expense")
+    + accountingDashboardCard("Salaries", null, salaryBody, "accounting-dashboard-salaries")
+    + '</div></section>';
+  return searchToolbar + kpis;
 }
 
 function accountingSearch(rows, fields) {
@@ -4614,7 +5669,12 @@ function renderAccountingFormPage() {
     ? `<section class="sales-document-fields"><div class="sales-field-main"><div class="field"><label>Reference</label><input name="ref" maxlength="60" placeholder="Leave blank to create a reference"></div><div class="field"><label>Journal</label><select name="journal" required>${accountingUsableJournals().map((journal) => `<option value="${escapeHtml(journal.name)}" ${journal.type === "misc" ? "selected" : ""}>${escapeHtml(journal.name)}</option>`).join("")}</select></div></div><div class="sales-field-side"><div class="field"><label>Accounting Date</label><input name="date" type="date" value="${inputLocalDate()}" required></div><div class="field"><label>Company</label><input value="Bangladesh · BDT" disabled></div></div></section><nav class="sales-document-tabs"><button type="button" data-accounting-tab="journal-items" class="is-active">Journal Items</button><button type="button" data-accounting-tab="other-info">Other Info</button></nav><section class="sales-tab-panel is-active" data-accounting-panel="journal-items"><p class="erp-accounting-explainer">Enter balanced debit and credit lines. Posting updates the same ledger used by invoices, bills and payments.</p><div class="accounting-entry-lines-wrap"><table class="accounting-entry-lines"><thead><tr><th>Account</th><th>Partner</th><th>Label</th><th>Debit · BDT</th><th>Credit · BDT</th><th></th></tr></thead><tbody id="accounting-entry-lines">${accountingEntryLineMarkup()}${accountingEntryLineMarkup()}</tbody></table></div><div class="sales-line-actions"><button type="button" data-action="add-accounting-line">Add a line</button></div><div class="accounting-entry-balance"><span>Debits <strong id="accounting-entry-debit">৳0.00</strong></span><span>Credits <strong id="accounting-entry-credit">৳0.00</strong></span></div></section><section class="sales-tab-panel" data-accounting-panel="other-info"><p class="erp-accounting-explainer">Dates on or before the configured lock date are blocked. Add partner and reference details to journal lines for audit review.</p></section>`
     : `<section class="sales-document-fields"><div class="sales-field-main"><div class="field"><label>${isAccount ? "Account Name" : "Journal Name"}</label><input name="name" value="${isAccount ? "" : escapeHtml(journalDraft?.name || "")}" required placeholder="${isAccount ? "e.g. Inventory · COGS" : "e.g. Main Bank"}"></div><div class="field"><label>${isAccount ? "Account Code" : "Sequence Prefix"}</label><input name="code" value="${isAccount ? "" : escapeHtml(journalDraft?.code || "")}" ${isAccount ? 'inputmode="numeric" maxlength="12"' : 'maxlength="8" placeholder="e.g. BNK1"'} required></div><div class="field"><label>${isAccount ? "Account Type" : "Journal Type"}</label><select name="type" required>${typeOptions}</select></div></div><div class="sales-field-side">${isAccount ? `<div class="field"><label>Financial Statement Group</label><select name="group" required>${groups.map((group) => `<option>${escapeHtml(group)}</option>`).join("")}</select></div><label class="accounting-reconcile-check"><input type="checkbox" name="reconcile"> Allow reconciliation</label>` : `<div class="field"><label>Default Account</label><select name="accountCode"><option value="">Choose account</option>${accountingSelectOptions(journalDraft?.accountCode || "")}</select></div><div class="field"><label>Company</label><input value="Bangladesh · BDT" disabled></div>`}</div></section><nav class="sales-document-tabs"><button type="button" data-accounting-tab="general" class="is-active">General Information</button><button type="button" data-accounting-tab="other-info">Other Info</button></nav><section class="sales-tab-panel is-active" data-accounting-panel="general"><p class="erp-accounting-explainer">${isAccount ? "Chart of Accounts shared by customer invoices, supplier bills and the general ledger." : "Journal defaults are used by customer receipts, supplier payments and accounting entries."}</p></section><section class="sales-tab-panel" data-accounting-panel="other-info"><p class="erp-accounting-explainer">Company: Bangladesh · Currency: BDT · This record is shared across the local ERP ledger.</p></section>`;
   const submitLabel = isEntry ? "Post Entry" : isAccount ? "Save Account" : "Save Journal";
-  return `<section class="sales-document-page erp-finance-record-page"><div class="sales-document-toolbar"><div class="sales-document-title"><button type="button" class="action-button" data-accounting-editor-action="discard">${escapeHtml(pageLabels[returnPage] || "Accounting")}</button><div><button type="button" class="sales-breadcrumb" data-accounting-editor-action="discard">${escapeHtml(pageLabels[returnPage] || "Accounting")}</button><h1>${title}</h1><small>${isEntry ? "Miscellaneous Operations" : isAccount ? "Chart of Accounts" : "Accounting Configuration"}</small></div></div><button type="button" class="soft-icon-button" data-accounting-editor-action="discard" aria-label="Close">×</button></div><div class="sales-document-actionbar"><div class="sales-document-buttons"><button class="action-button secondary" type="button" data-accounting-editor-action="discard">Discard</button><button class="action-button" type="submit" form="${formId}">${submitLabel}</button></div><div class="sales-statusbar invoice-statusbar"><span class="is-current">${isEntry ? "Draft" : "Setup"}</span><span>${isEntry ? "Posted" : "Active"}</span></div></div><div class="erp-finance-form-layout"><main><form id="${formId}"><article class="sales-document-card"><header class="sales-document-heading"><div><span class="settings-eyebrow">${isEntry ? "GENERAL LEDGER" : isAccount ? "ACCOUNT CONFIGURATION" : "JOURNAL CONFIGURATION"}</span><h2>${title}</h2></div><span class="sales-currency-tag">Bangladesh · BDT ৳</span></header>${fields}<footer class="sales-document-footer"><span class="sales-document-note">${isEntry ? "A balanced journal entry posts into the shared accounting ledger." : isAccount ? "This account can be selected on invoices, bills and journal entries." : "This journal can be selected for purchases, sales and payments."}</span><div class="sales-document-buttons"><button class="action-button secondary" type="button" data-accounting-editor-action="discard">Discard</button><button class="action-button" type="submit">${submitLabel}</button></div></footer></article></form></main><aside class="erp-finance-chatter"><div class="erp-chatter-actions"><button type="button" class="action-button">Send message</button><button type="button" class="action-button secondary">Log note</button><button type="button" class="action-button secondary">Activity</button></div><div class="erp-chatter-entry"><span>${escapeHtml(initials(state.userProfile.name))}</span><div><strong>${escapeHtml(state.userProfile.name)}</strong><p>Creating a new ${isEntry ? "journal entry" : isAccount ? "account" : "journal"}...</p></div></div><p class="erp-chatter-note">Accounting configuration and journal history appear here.</p></aside></div></section>`;
+  const toolbarMarkup = `<div class="sales-document-toolbar"><div class="sales-document-title"><button type="button" class="action-button" data-accounting-editor-action="discard">${escapeHtml(pageLabels[returnPage] || "Accounting")}</button><div><button type="button" class="sales-breadcrumb" data-accounting-editor-action="discard">${escapeHtml(pageLabels[returnPage] || "Accounting")}</button><h1>${title}</h1><small>${isEntry ? "Miscellaneous Operations" : isAccount ? "Chart of Accounts" : "Accounting Configuration"}</small></div></div><button type="button" class="soft-icon-button" data-accounting-editor-action="discard" aria-label="Close">×</button></div>`;
+  const actionMarkup = `<button class="action-button secondary" type="button" data-accounting-editor-action="discard">Discard</button><button class="action-button" type="submit" form="${formId}">${submitLabel}</button>`;
+  const statusMarkup = `<div class="sales-statusbar invoice-statusbar"><span class="is-current">${isEntry ? "Draft" : "Setup"}</span><span>${isEntry ? "Posted" : "Active"}</span></div>`;
+  const formMarkup = `<main><form id="${formId}"><article class="sales-document-card"><header class="sales-document-heading"><div><span class="settings-eyebrow">${isEntry ? "GENERAL LEDGER" : isAccount ? "ACCOUNT CONFIGURATION" : "JOURNAL CONFIGURATION"}</span><h2>${title}</h2></div><span class="sales-currency-tag">Bangladesh · BDT ৳</span></header>${fields}<footer class="sales-document-footer"><span class="sales-document-note">${isEntry ? "A balanced journal entry posts into the shared accounting ledger." : isAccount ? "This account can be selected on invoices, bills and journal entries." : "This journal can be selected for purchases, sales and payments."}</span><div class="sales-document-buttons"><button class="action-button secondary" type="button" data-accounting-editor-action="discard">Discard</button><button class="action-button" type="submit">${submitLabel}</button></div></footer></article></form></main>`;
+  const chatterMarkup = `<aside class="erp-finance-chatter">${renderChatterActions()}<div class="erp-chatter-entry"><span>${escapeHtml(initials(state.userProfile.name))}</span><div><strong>${escapeHtml(state.userProfile.name)}</strong><p>Creating a new ${isEntry ? "journal entry" : isAccount ? "account" : "journal"}...</p></div></div><p class="erp-chatter-note">Accounting configuration and journal history appear here.</p></aside>`;
+  return renderSharedBusinessRecordTemplate({ shellClass: "erp-finance-record-page accounting-record-page", toolbarMarkup, actionMarkup, statusMarkup, formMarkup, chatterMarkup });
 }
 
 function accountingProfitLoss(items) {
@@ -4864,9 +5924,12 @@ function renderShellContext() {
     nav.setAttribute("aria-label", "Accounting navigation");
     nav.innerHTML = `<button type="button" data-module-page="accounting-dashboard" class="${state.page === "accounting-dashboard" ? "is-current" : ""}">Dashboard</button><button type="button" data-menu="accounting-customers" class="${customerPages.includes(state.page) ? "is-current" : ""}">Customers</button><button type="button" data-menu="accounting-vendors" class="${vendorPages.includes(state.page) ? "is-current" : ""}">Vendors</button><button type="button" data-menu="accounting-accounting" class="${accountingPages.includes(state.page) ? "is-current" : ""}">Accounting</button><button type="button" data-menu="accounting-review" class="${reviewPages.includes(state.page) ? "is-current" : ""}">Review</button><button type="button" data-menu="accounting-reporting" class="${reportPages.includes(state.page) ? "is-current" : ""}">Reporting</button><button type="button" data-menu="accounting-configuration" class="${configPages.includes(state.page) ? "is-current" : ""}">Configuration</button>`;
   } else {
-    brand.innerHTML = appBrandMarkup(`<span class="purchase-mark"><i></i><b></b></span>`, "Purchase");
+    brand.innerHTML = appBrandMarkup(`<span class="purchase-mark">${purchaseLogoMarkup()}</span>`, "Purchase");
     nav.setAttribute("aria-label", "Purchase navigation");
-    nav.innerHTML = `<button type="button" data-menu="orders">Orders</button><button type="button" data-menu="products">Products</button><button type="button" data-menu="reporting">Reporting</button><button type="button" data-menu="configuration">Configuration</button>`;
+    const orderPages = ["orders", "reporting"];
+    const productPages = ["products", "categories"];
+    const vendorPages = ["vendors", "vendor-pricelists", "settings"];
+    nav.innerHTML = `<button type="button" data-menu="orders" class="${orderPages.includes(state.page) ? "is-current" : ""}">Orders</button><button type="button" data-menu="products" class="${productPages.includes(state.page) ? "is-current" : ""}">Products</button><button type="button" data-menu="vendors" class="${vendorPages.includes(state.page) ? "is-current" : ""}">Vendors</button>`;
   }
 }
 
@@ -5211,6 +6274,28 @@ function closeSalesStockAvailability() {
   document.querySelector("#sales-stock-availability-popover")?.remove();
 }
 
+function positionSalesStockAvailabilityPopover(button, popover) {
+  if (!button?.isConnected || !popover?.isConnected) {
+    closeSalesStockAvailability();
+    return;
+  }
+  const rect = button.getBoundingClientRect();
+  if (rect.bottom < 0 || rect.top > window.innerHeight) {
+    closeSalesStockAvailability();
+    return;
+  }
+  const popoverRect = popover.getBoundingClientRect();
+  const left = Math.max(8, Math.min(window.innerWidth - popoverRect.width - 8, rect.left + rect.width / 2 - popoverRect.width / 2));
+  const below = rect.bottom + 8;
+  const top = below + popoverRect.height <= window.innerHeight - 8 ? below : Math.max(8, rect.top - popoverRect.height - 8);
+  const arrowLeft = Math.max(12, Math.min(popoverRect.width - 24, rect.left + rect.width / 2 - left - 7));
+  popover.classList.toggle("is-above-anchor", top < rect.top);
+  popover.classList.toggle("is-below-anchor", top >= rect.top);
+  popover.style.left = `${left}px`;
+  popover.style.top = `${top}px`;
+  popover.style.setProperty("--availability-arrow-left", `${arrowLeft}px`);
+}
+
 function openSalesStockAvailability(button) {
   const productId = Number(button.dataset.salesStockAvailability);
   const existing = document.querySelector("#sales-stock-availability-popover");
@@ -5232,15 +6317,14 @@ function openSalesStockAvailability(button) {
   popover.setAttribute("aria-label", "Product availability");
   popover.innerHTML = `<strong>Availability</strong><div class="sales-stock-availability-metric"><b>Forecasted Stock</b><strong class="${forecast.forecasted < 0 ? "is-negative" : ""}">${formatSalesAvailabilityQuantity(forecast.forecasted)}</strong><span>On ${escapeHtml(salesForecastDateText(plannedDate))}</span></div><div class="sales-stock-availability-metric"><b>Available</b><strong>${formatSalesAvailabilityQuantity(forecast.available)}</strong><span>All planned operations included</span></div><button type="button" class="sales-stock-view-forecast" data-sales-stock-view-forecast="${productId}" data-sales-stock-context="${escapeHtml(button.dataset.salesStockContext || "sales")}" data-sales-stock-order="${escapeHtml(button.dataset.salesStockOrder || "")}" data-sales-stock-purchase-order="${escapeHtml(button.dataset.salesStockContext === "purchase" ? button.dataset.salesStockOrder || "" : "")}">→ &nbsp;View Forecast</button>`;
   document.body.append(popover);
+  popover._anchorButton = button;
   button.setAttribute("aria-expanded", "true");
-  const rect = button.getBoundingClientRect();
-  const popoverRect = popover.getBoundingClientRect();
-  const left = Math.max(8, Math.min(window.innerWidth - popoverRect.width - 8, rect.left + rect.width / 2 - popoverRect.width / 2));
-  const below = rect.bottom + 8;
-  const top = below + popoverRect.height <= window.innerHeight - 8 ? below : Math.max(8, rect.top - popoverRect.height - 8);
-  popover.classList.add(top < rect.top ? "is-above-anchor" : "is-below-anchor");
-  popover.style.left = `${left}px`;
-  popover.style.top = `${top}px`;
+  positionSalesStockAvailabilityPopover(button, popover);
+}
+
+function repositionSalesStockAvailabilityPopover() {
+  const popover = document.querySelector("#sales-stock-availability-popover");
+  if (popover) positionSalesStockAvailabilityPopover(popover._anchorButton, popover);
 }
 
 function inventoryNeedsReorder(product) {
@@ -5433,7 +6517,7 @@ function renderStandaloneDeliveryForm() {
   const locations = internalLocations.map((item) => `<option value="${escapeHtml(item.name)}" ${item.name === sourceLocation ? "selected" : ""}>${escapeHtml(item.name)}</option>`).join("");
   const scheduledValue = record?.scheduledDate && /^\d{4}-\d\d-\d\dT/.test(record.scheduledDate) ? record.scheduledDate : inputLocalDateTime();
   const carriers = ["Standard delivery", "The Poste", "Local Delivery", "Express Delivery", ...inventoryConfigRecords("inventory-delivery-methods").map((item) => item.name)].filter((item, index, all) => all.indexOf(item) === index);
-  return `<section class="sales-document-page purchase-document-page inventory-form-page"><div class="sales-document-toolbar"><div class="sales-document-title"><button type="button" class="action-button" data-inventory-action="close-editor">Deliveries</button><div><button type="button" class="sales-breadcrumb" data-inventory-action="close-editor">Delivery Orders</button><h1>${escapeHtml(ref)}</h1></div></div><div class="sales-document-toolbar-right"><button type="button" class="action-button secondary" data-module-page="inventory-moves">Moves</button><button type="button" class="action-button secondary" data-inventory-action="operation-barcode" data-id="delivery">Barcode</button><button type="button" class="soft-icon-button" data-inventory-action="close-editor" aria-label="Close">×</button></div></div><div class="sales-document-actionbar"><div class="sales-document-buttons">${actions}</div>${statusbar}</div><div class="erp-finance-form-layout"><main><form id="inventory-delivery-form" data-manual="1" autocomplete="off"><article class="sales-document-card"><header class="purchase-document-heading"><div><h2>${escapeHtml(ref)}</h2></div></header><section class="sales-document-fields purchase-document-fields"><div class="sales-field-main"><div class="field"><label for="delivery-customer">Delivery Address</label><select id="delivery-customer" name="customer" required ${readonly ? "disabled" : ""}><option value="">Select a customer...</option>${customerNames.map((name) => `<option value="${escapeHtml(name)}" ${name === (record?.customer || "") ? "selected" : ""}>${escapeHtml(name)}</option>`).join("")}</select></div><div class="field"><label for="delivery-operation">Operation Type</label><select id="delivery-operation" name="operationType" ${readonly ? "disabled" : ""}><option ${!record?.operationType || /delivery/i.test(record.operationType) ? "selected" : ""}>YourCompany: Delivery Orders</option><option ${record?.operationType === "YourCompany: Receipts" ? "selected" : ""}>YourCompany: Receipts</option><option ${record?.operationType === "YourCompany: Resupply Subcontractor" ? "selected" : ""}>YourCompany: Resupply Subcontractor</option><option ${record?.operationType === "YourCompany: PoS Orders" ? "selected" : ""}>YourCompany: PoS Orders</option></select></div></div><div class="sales-field-side"><div class="field"><label for="delivery-date">Scheduled Date <sup>?</sup></label><input id="delivery-date" name="scheduledDate" type="datetime-local" value="${escapeHtml(scheduledValue)}" ${readonly ? "disabled" : ""}></div><div class="field"><label for="delivery-source">Source Document</label><input id="delivery-source" name="sourceDocument" value="${escapeHtml(record?.sourceDocument || "")}" placeholder="e.g. SO0032" ${readonly ? "readonly" : ""}></div><div class="field"><label for="delivery-location">Source Location</label><select id="delivery-location" name="sourceLocation" ${readonly ? "disabled" : ""}>${locations}</select></div></div></section><nav class="sales-document-tabs" aria-label="Delivery details"><button type="button" data-inventory-delivery-tab="operations" class="${state.inventoryDeliveryTab === "operations" ? "is-active" : ""}">Operations</button><button type="button" data-inventory-delivery-tab="additional-info" class="${state.inventoryDeliveryTab === "additional-info" ? "is-active" : ""}">Additional Info</button><button type="button" data-inventory-delivery-tab="note" class="${state.inventoryDeliveryTab === "note" ? "is-active" : ""}">Note</button></nav><section class="sales-tab-panel ${state.inventoryDeliveryTab === "operations" ? "is-active" : ""}" data-inventory-delivery-panel="operations"><div class="sale-lines-scroll"><table class="order-lines sales-native-lines purchase-native-lines"><thead><tr><th>Product</th><th>Demand</th><th>Unit</th><th></th></tr></thead><tbody id="manual-delivery-lines">${rows}</tbody></table></div>${readonly ? "" : `<div class="sales-line-actions"><button type="button" data-action="add-manual-delivery-line">Add a Product</button></div>`}</section><section class="sales-tab-panel ${state.inventoryDeliveryTab === "additional-info" ? "is-active" : ""}" data-inventory-delivery-panel="additional-info"><div class="sales-other-info-grid"><section><h3>Shipping Information</h3><div class="field"><label>Carrier</label><select name="carrier" ${readonly ? "disabled" : ""}><option value="">Select a carrier...</option>${carriers.map((name) => `<option value="${escapeHtml(name)}" ${name === record?.carrier ? "selected" : ""}>${escapeHtml(name)}</option>`).join("")}</select></div><div class="field"><label>Tracking Reference</label><input name="trackingReference" value="${escapeHtml(record?.trackingReference || "")}" ${readonly ? "readonly" : ""}></div><div class="field"><label>Weight · kg</label><input type="number" min="0" step="0.01" name="weight" value="${escapeHtml(record?.weight || 0)}" ${readonly ? "readonly" : ""}></div><div class="field"><label>Weight for shipping · kg</label><input type="number" min="0" step="0.01" name="shippingWeight" value="${escapeHtml(record?.shippingWeight || 0)}" ${readonly ? "readonly" : ""}></div></section><section><h3>Other Information</h3><div class="field"><label>Sales Order</label><input value="${escapeHtml(record?.sourceDocument || "—")}" readonly></div><div class="field"><label>Shipping Policy</label><select name="shippingPolicy" ${readonly ? "disabled" : ""}><option value="asap" ${record?.shippingPolicy !== "all" ? "selected" : ""}>As soon as possible, with back orders</option><option value="all" ${record?.shippingPolicy === "all" ? "selected" : ""}>When all products are ready</option></select></div><div class="field"><label>Responsible</label><input name="responsible" value="${escapeHtml(record?.responsible || state.userProfile.name)}" ${readonly ? "readonly" : ""}></div><div class="field"><label>Company</label><input name="company" value="${escapeHtml(record?.company || "Arafat Chemica")}" ${readonly ? "readonly" : ""}></div><div class="field"><label>Batch Transfer</label><input name="batchTransfer" value="${escapeHtml(record?.batchTransfer || "")}" ${readonly ? "readonly" : ""}></div><div class="field"><label>Project</label><input name="project" value="${escapeHtml(record?.project || "")}" ${readonly ? "readonly" : ""}></div></section></div></section><section class="sales-tab-panel ${state.inventoryDeliveryTab === "note" ? "is-active" : ""}" data-inventory-delivery-panel="note"><div class="purchase-receipt-note"><label for="delivery-note">Internal Note</label><textarea id="delivery-note" name="note" ${readonly ? "readonly" : ""} placeholder="Add an internal note">${escapeHtml(record?.note || "")}</textarea></div></section></article></form></main><aside class="erp-finance-chatter"><div class="erp-chatter-actions"><button type="button" class="action-button">Send message</button><button type="button" class="action-button secondary">Log note</button><button type="button" class="action-button secondary">Activity</button></div><div class="erp-chatter-entry"><span>${escapeHtml(initials(state.userProfile.name))}</span><div><strong>${escapeHtml(state.userProfile.name)}</strong><p>${escapeHtml(status)} · ${escapeHtml(ref)}</p></div></div><p class="erp-chatter-note">Validating this delivery decreases the shared stock balance once per shipped product line.</p></aside></div></section>`;
+  return `<section class="sales-document-page purchase-document-page inventory-form-page"><div class="sales-document-toolbar"><div class="sales-document-title"><button type="button" class="action-button" data-inventory-action="close-editor">Deliveries</button><div><button type="button" class="sales-breadcrumb" data-inventory-action="close-editor">Delivery Orders</button><h1>${escapeHtml(ref)}</h1></div></div><div class="sales-document-toolbar-right"><button type="button" class="action-button secondary" data-module-page="inventory-moves">Moves</button><button type="button" class="action-button secondary" data-inventory-action="operation-barcode" data-id="delivery">Barcode</button><button type="button" class="soft-icon-button" data-inventory-action="close-editor" aria-label="Close">×</button></div></div><div class="sales-document-actionbar"><div class="sales-document-buttons">${actions}</div>${statusbar}</div><div class="erp-finance-form-layout"><main><form id="inventory-delivery-form" data-manual="1" autocomplete="off"><article class="sales-document-card"><header class="purchase-document-heading"><div><h2>${escapeHtml(ref)}</h2></div></header><section class="sales-document-fields purchase-document-fields"><div class="sales-field-main"><div class="field"><label for="delivery-customer">Delivery Address</label><select id="delivery-customer" name="customer" required ${readonly ? "disabled" : ""}><option value="">Select a customer...</option>${customerNames.map((name) => `<option value="${escapeHtml(name)}" ${name === (record?.customer || "") ? "selected" : ""}>${escapeHtml(name)}</option>`).join("")}</select></div><div class="field"><label for="delivery-operation">Operation Type</label><select id="delivery-operation" name="operationType" ${readonly ? "disabled" : ""}><option ${!record?.operationType || /delivery/i.test(record.operationType) ? "selected" : ""}>YourCompany: Delivery Orders</option><option ${record?.operationType === "YourCompany: Receipts" ? "selected" : ""}>YourCompany: Receipts</option><option ${record?.operationType === "YourCompany: Resupply Subcontractor" ? "selected" : ""}>YourCompany: Resupply Subcontractor</option><option ${record?.operationType === "YourCompany: PoS Orders" ? "selected" : ""}>YourCompany: PoS Orders</option></select></div></div><div class="sales-field-side"><div class="field"><label for="delivery-date">Scheduled Date <sup>?</sup></label><input id="delivery-date" name="scheduledDate" type="datetime-local" value="${escapeHtml(scheduledValue)}" ${readonly ? "disabled" : ""}></div><div class="field"><label for="delivery-source">Source Document</label><input id="delivery-source" name="sourceDocument" value="${escapeHtml(record?.sourceDocument || "")}" placeholder="e.g. SO0032" ${readonly ? "readonly" : ""}></div><div class="field"><label for="delivery-location">Source Location</label><select id="delivery-location" name="sourceLocation" ${readonly ? "disabled" : ""}>${locations}</select></div></div></section><nav class="sales-document-tabs" aria-label="Delivery details"><button type="button" data-inventory-delivery-tab="operations" class="${state.inventoryDeliveryTab === "operations" ? "is-active" : ""}">Operations</button><button type="button" data-inventory-delivery-tab="additional-info" class="${state.inventoryDeliveryTab === "additional-info" ? "is-active" : ""}">Additional Info</button><button type="button" data-inventory-delivery-tab="note" class="${state.inventoryDeliveryTab === "note" ? "is-active" : ""}">Note</button></nav><section class="sales-tab-panel ${state.inventoryDeliveryTab === "operations" ? "is-active" : ""}" data-inventory-delivery-panel="operations"><div class="sale-lines-scroll"><table class="order-lines sales-native-lines purchase-native-lines"><thead><tr><th>Product</th><th>Demand</th><th>Unit</th><th></th></tr></thead><tbody id="manual-delivery-lines">${rows}</tbody></table></div>${readonly ? "" : `<div class="sales-line-actions"><button type="button" data-action="add-manual-delivery-line">Add a Product</button></div>`}</section><section class="sales-tab-panel ${state.inventoryDeliveryTab === "additional-info" ? "is-active" : ""}" data-inventory-delivery-panel="additional-info"><div class="sales-other-info-grid"><section><h3>Shipping Information</h3><div class="field"><label>Carrier</label><select name="carrier" ${readonly ? "disabled" : ""}><option value="">Select a carrier...</option>${carriers.map((name) => `<option value="${escapeHtml(name)}" ${name === record?.carrier ? "selected" : ""}>${escapeHtml(name)}</option>`).join("")}</select></div><div class="field"><label>Tracking Reference</label><input name="trackingReference" value="${escapeHtml(record?.trackingReference || "")}" ${readonly ? "readonly" : ""}></div><div class="field"><label>Weight · kg</label><input type="number" min="0" step="0.01" name="weight" value="${escapeHtml(record?.weight || 0)}" ${readonly ? "readonly" : ""}></div><div class="field"><label>Weight for shipping · kg</label><input type="number" min="0" step="0.01" name="shippingWeight" value="${escapeHtml(record?.shippingWeight || 0)}" ${readonly ? "readonly" : ""}></div></section><section><h3>Other Information</h3><div class="field"><label>Sales Order</label><input value="${escapeHtml(record?.sourceDocument || "—")}" readonly></div><div class="field"><label>Shipping Policy</label><select name="shippingPolicy" ${readonly ? "disabled" : ""}><option value="asap" ${record?.shippingPolicy !== "all" ? "selected" : ""}>As soon as possible, with back orders</option><option value="all" ${record?.shippingPolicy === "all" ? "selected" : ""}>When all products are ready</option></select></div><div class="field"><label>Responsible</label><input name="responsible" value="${escapeHtml(record?.responsible || state.userProfile.name)}" ${readonly ? "readonly" : ""}></div><div class="field"><label>Company</label><input name="company" value="${escapeHtml(record?.company || "Arafat Chemica")}" ${readonly ? "readonly" : ""}></div><div class="field"><label>Batch Transfer</label><input name="batchTransfer" value="${escapeHtml(record?.batchTransfer || "")}" ${readonly ? "readonly" : ""}></div><div class="field"><label>Project</label><input name="project" value="${escapeHtml(record?.project || "")}" ${readonly ? "readonly" : ""}></div></section></div></section><section class="sales-tab-panel ${state.inventoryDeliveryTab === "note" ? "is-active" : ""}" data-inventory-delivery-panel="note"><div class="purchase-receipt-note"><label for="delivery-note">Internal Note</label><textarea id="delivery-note" name="note" ${readonly ? "readonly" : ""} placeholder="Add an internal note">${escapeHtml(record?.note || "")}</textarea></div></section></article></form></main><aside class="erp-finance-chatter">${renderChatterActions()}<div class="erp-chatter-entry"><span>${escapeHtml(initials(state.userProfile.name))}</span><div><strong>${escapeHtml(state.userProfile.name)}</strong><p>${escapeHtml(status)} · ${escapeHtml(ref)}</p></div></div><p class="erp-chatter-note">Validating this delivery decreases the shared stock balance once per shipped product line.</p></aside></div></section>`;
 }
 
 function renderInventoryDeliveryForm() {
@@ -5456,7 +6540,7 @@ function renderInventoryDeliveryForm() {
   const locationOptions = sourceLocations.map((location) => `<option value="${escapeHtml(location.name)}" ${location.name === sourceLocation ? "selected" : ""}>${escapeHtml(location.name)}</option>`).join("");
   const pickingPolicy = String(state.inventoryConfig?.pickingPolicy || "asap");
   const pickingPolicyNote = pickingPolicy === "all" ? "Shipping Policy: all products ship together. The full remaining demand must be available and delivered before validation." : "Shipping Policy: ship available products as soon as possible. Partial deliveries leave the remaining demand open.";
-  return `<section class="sales-document-page purchase-document-page inventory-form-page"><div class="sales-document-toolbar"><div class="sales-document-title"><button type="button" class="action-button" data-inventory-action="close-editor">Deliveries</button><div><button type="button" class="sales-breadcrumb" data-inventory-action="close-editor">Delivery Orders</button><h1>${escapeHtml(order.ref)}</h1><small>Customer · ${escapeHtml(order.customer || "—")}</small></div></div><button type="button" class="soft-icon-button" data-inventory-action="close-editor" aria-label="Close">×</button></div><div class="sales-document-actionbar"><div class="sales-document-buttons">${deliverable ? `<button class="action-button secondary" type="button" data-inventory-action="close-editor">Cancel</button><button class="action-button" type="submit" form="inventory-delivery-form">Validate</button>` : `<button class="action-button secondary" type="button" data-inventory-action="close-editor">Back</button>`}</div><div class="sales-statusbar invoice-statusbar"><span class="is-current">${escapeHtml(order.deliveryStatus || "To Deliver")}</span><span>${deliverable ? "Ready" : "Done"}</span></div></div><div class="erp-finance-form-layout"><main><form id="inventory-delivery-form" data-order-id="${order.id}"><article class="sales-document-card"><header class="purchase-document-heading"><div><span class="settings-eyebrow">DELIVERY ORDER</span><h2>${escapeHtml(order.ref)}</h2></div><span class="sales-currency-tag">Stock validation · ${escapeHtml(inputLocalDate())}</span></header><section class="sales-document-fields purchase-document-fields"><div class="sales-field-main"><div class="field"><label>Deliver To</label><input value="${escapeHtml(order.customer || "Customer")}" readonly></div><div class="field"><label>Source Document</label><input value="${escapeHtml(order.ref)}" readonly></div></div><div class="sales-field-side"><div class="field"><label>Operation Type</label><input value="Arafat Chemica: Delivery Orders" readonly></div><div class="field"><label>Source Location</label><select name="sourceLocation" data-delivery-source>${locationOptions}</select></div></div></section><nav class="sales-document-tabs"><button type="button" class="is-active" disabled>Operations</button><button type="button" disabled>Additional Info</button><button type="button" disabled>Note</button></nav><div class="sale-lines-scroll"><table class="order-lines sales-native-lines purchase-native-lines"><thead><tr><th>Product</th><th>Demand</th><th>Already Delivered</th><th>Available</th><th>Quantity to Deliver</th></tr></thead><tbody>${lines || `<tr><td colspan="5">No product lines on this order.</td></tr>`}</tbody></table></div><div class="inventory-workspace-note compact"><span>${escapeHtml(pickingPolicyNote)} Availability and validation use the selected depot location. Unit conversions without a verified SKU pack rule cannot be dispatched.</span></div><footer class="sales-document-footer"><span class="sales-document-note">Validating this delivery subtracts the shipped quantity from the same location stock used by Purchase and transfers.</span><button type="submit" class="action-button" ${deliverable ? "" : "disabled"}>Validate Delivery</button></footer></article></form></main><aside class="erp-finance-chatter"><div class="erp-chatter-actions"><button type="button" class="action-button">Send message</button><button type="button" class="action-button secondary">Log note</button><button type="button" class="action-button secondary">Activity</button></div><div class="erp-chatter-entry"><span>${escapeHtml(initials(state.userProfile.name))}</span><div><strong>${escapeHtml(state.userProfile.name)}</strong><p>${escapeHtml(order.deliveryStatus || "To Deliver")} · ${escapeHtml(order.ref)}</p></div></div><p class="erp-chatter-note">Delivery and customer invoice remain linked to this Sales Order.</p></aside></div></section>`;
+  return `<section class="sales-document-page purchase-document-page inventory-form-page"><div class="sales-document-toolbar"><div class="sales-document-title"><button type="button" class="action-button" data-inventory-action="close-editor">Deliveries</button><div><button type="button" class="sales-breadcrumb" data-inventory-action="close-editor">Delivery Orders</button><h1>${escapeHtml(order.ref)}</h1><small>Customer · ${escapeHtml(order.customer || "—")}</small></div></div><button type="button" class="soft-icon-button" data-inventory-action="close-editor" aria-label="Close">×</button></div><div class="sales-document-actionbar"><div class="sales-document-buttons">${deliverable ? `<button class="action-button secondary" type="button" data-inventory-action="close-editor">Cancel</button><button class="action-button" type="submit" form="inventory-delivery-form">Validate</button>` : `<button class="action-button secondary" type="button" data-inventory-action="close-editor">Back</button>`}</div><div class="sales-statusbar invoice-statusbar"><span class="is-current">${escapeHtml(order.deliveryStatus || "To Deliver")}</span><span>${deliverable ? "Ready" : "Done"}</span></div></div><div class="erp-finance-form-layout"><main><form id="inventory-delivery-form" data-order-id="${order.id}"><article class="sales-document-card"><header class="purchase-document-heading"><div><span class="settings-eyebrow">DELIVERY ORDER</span><h2>${escapeHtml(order.ref)}</h2></div><span class="sales-currency-tag">Stock validation · ${escapeHtml(inputLocalDate())}</span></header><section class="sales-document-fields purchase-document-fields"><div class="sales-field-main"><div class="field"><label>Deliver To</label><input value="${escapeHtml(order.customer || "Customer")}" readonly></div><div class="field"><label>Source Document</label><input value="${escapeHtml(order.ref)}" readonly></div></div><div class="sales-field-side"><div class="field"><label>Operation Type</label><input value="Arafat Chemica: Delivery Orders" readonly></div><div class="field"><label>Source Location</label><select name="sourceLocation" data-delivery-source>${locationOptions}</select></div></div></section><nav class="sales-document-tabs"><button type="button" class="is-active" disabled>Operations</button><button type="button" disabled>Additional Info</button><button type="button" disabled>Note</button></nav><div class="sale-lines-scroll"><table class="order-lines sales-native-lines purchase-native-lines"><thead><tr><th>Product</th><th>Demand</th><th>Already Delivered</th><th>Available</th><th>Quantity to Deliver</th></tr></thead><tbody>${lines || `<tr><td colspan="5">No product lines on this order.</td></tr>`}</tbody></table></div><div class="inventory-workspace-note compact"><span>${escapeHtml(pickingPolicyNote)} Availability and validation use the selected depot location. Unit conversions without a verified SKU pack rule cannot be dispatched.</span></div><footer class="sales-document-footer"><span class="sales-document-note">Validating this delivery subtracts the shipped quantity from the same location stock used by Purchase and transfers.</span><button type="submit" class="action-button" ${deliverable ? "" : "disabled"}>Validate Delivery</button></footer></article></form></main><aside class="erp-finance-chatter">${renderChatterActions()}<div class="erp-chatter-entry"><span>${escapeHtml(initials(state.userProfile.name))}</span><div><strong>${escapeHtml(state.userProfile.name)}</strong><p>${escapeHtml(order.deliveryStatus || "To Deliver")} · ${escapeHtml(order.ref)}</p></div></div><p class="erp-chatter-note">Delivery and customer invoice remain linked to this Sales Order.</p></aside></div></section>`;
 }
 
 function openInventoryDelivery(orderId) {
@@ -5529,7 +6613,7 @@ function renderInventoryTransferForm() {
   const sourceOptions = state.inventoryLocations.map((location) => `<option value="${escapeHtml(location.name)}" ${location.name === sourceDefault?.name ? "selected" : ""}>${escapeHtml(location.name)}</option>`).join("");
   const destinationOptions = state.inventoryLocations.map((location) => `<option value="${escapeHtml(location.name)}" ${location.name === destinationDefault?.name ? "selected" : ""}>${escapeHtml(location.name)}</option>`).join("");
   const stockUnit = salesProducts[0]?.stockUom || "Units", quantityStep = inventoryWholeQuantity(stockUnit) ? "1" : "0.001";
-  return `<section class="sales-document-page purchase-document-page inventory-form-page"><div class="sales-document-toolbar"><div class="sales-document-title"><button type="button" class="action-button" data-inventory-action="close-editor">Internal Transfers</button><div><button type="button" class="sales-breadcrumb" data-inventory-action="close-editor">Operations</button><h1>New Transfer</h1><small>Internal warehouse movement</small></div></div><button type="button" class="soft-icon-button" data-inventory-action="close-editor" aria-label="Close">×</button></div><div class="sales-document-actionbar"><div class="sales-document-buttons"><button type="button" class="action-button secondary" data-inventory-action="close-editor">Discard</button><button type="submit" class="action-button" form="inventory-transfer-form">Validate</button></div><div class="sales-statusbar invoice-statusbar"><span class="is-current">Draft</span><span>Done</span></div></div><div class="erp-finance-form-layout"><main><form id="inventory-transfer-form"><article class="sales-document-card"><header class="purchase-document-heading"><div><span class="settings-eyebrow">INTERNAL TRANSFER</span><h2>New Transfer</h2></div></header><section class="sales-document-fields purchase-document-fields"><div class="sales-field-main"><div class="field inventory-catalog-picker-field"><label for="inventory-transfer-product">Product</label><div><select id="inventory-transfer-product" name="productId" required>${productOptions}</select>${sharedProductCatalogPickerButton("inventory-transfer-product")}</div></div><div class="field"><label>Quantity · ${escapeHtml(stockUnit)}</label><input name="qty" type="number" min="${quantityStep}" step="${quantityStep}" required></div></div><div class="sales-field-side"><div class="field"><label>Source Location</label><select name="from" required>${sourceOptions}</select></div><div class="field"><label>Destination Location</label><select name="to" required>${destinationOptions}</select></div><div class="field"><label>Source Document</label><input name="reference" placeholder="Optional reference"></div></div></section><div class="inventory-workspace-note"><strong>Location tracking</strong><span>Validation moves stock from the selected source location to the destination. Total warehouse stock stays unchanged.</span></div><footer class="sales-document-footer"><span class="sales-document-note">The source location must contain enough available quantity to validate this transfer.</span><button type="submit" class="action-button">Validate</button></footer></article></form></main><aside class="erp-finance-chatter"><div class="erp-chatter-actions"><button type="button" class="action-button">Send message</button><button type="button" class="action-button secondary">Log note</button><button type="button" class="action-button secondary">Activity</button></div></aside></div></section>`;
+  return `<section class="sales-document-page purchase-document-page inventory-form-page"><div class="sales-document-toolbar"><div class="sales-document-title"><button type="button" class="action-button" data-inventory-action="close-editor">Internal Transfers</button><div><button type="button" class="sales-breadcrumb" data-inventory-action="close-editor">Operations</button><h1>New Transfer</h1><small>Internal warehouse movement</small></div></div><button type="button" class="soft-icon-button" data-inventory-action="close-editor" aria-label="Close">×</button></div><div class="sales-document-actionbar"><div class="sales-document-buttons"><button type="button" class="action-button secondary" data-inventory-action="close-editor">Discard</button><button type="submit" class="action-button" form="inventory-transfer-form">Validate</button></div><div class="sales-statusbar invoice-statusbar"><span class="is-current">Draft</span><span>Done</span></div></div><div class="erp-finance-form-layout"><main><form id="inventory-transfer-form"><article class="sales-document-card"><header class="purchase-document-heading"><div><span class="settings-eyebrow">INTERNAL TRANSFER</span><h2>New Transfer</h2></div></header><section class="sales-document-fields purchase-document-fields"><div class="sales-field-main"><div class="field inventory-catalog-picker-field"><label for="inventory-transfer-product">Product</label><div><select id="inventory-transfer-product" name="productId" required>${productOptions}</select>${sharedProductCatalogPickerButton("inventory-transfer-product")}</div></div><div class="field"><label>Quantity · ${escapeHtml(stockUnit)}</label><input name="qty" type="number" min="${quantityStep}" step="${quantityStep}" required></div></div><div class="sales-field-side"><div class="field"><label>Source Location</label><select name="from" required>${sourceOptions}</select></div><div class="field"><label>Destination Location</label><select name="to" required>${destinationOptions}</select></div><div class="field"><label>Source Document</label><input name="reference" placeholder="Optional reference"></div></div></section><div class="inventory-workspace-note"><strong>Location tracking</strong><span>Validation moves stock from the selected source location to the destination. Total warehouse stock stays unchanged.</span></div><footer class="sales-document-footer"><span class="sales-document-note">The source location must contain enough available quantity to validate this transfer.</span><button type="submit" class="action-button">Validate</button></footer></article></form></main><aside class="erp-finance-chatter">${renderChatterActions()}</aside></div></section>`;
 }
 
 function openInventoryTransfer() { state.inventoryTransferEditor = { returnPage: state.page.startsWith("inventory-") ? state.page : "inventory-internal" }; render(); }
@@ -5684,13 +6768,17 @@ function inventoryGiftConfigurationForProduct(product) {
 
 function inventoryProductConsumerOffers(product, fallbackPrice = null) {
   if (!product) return [{ id: "standard", name: "Standard offer", unitPrice: Number(fallbackPrice || 0), giftItemIds: [], giftSelectionMode: "fixed" }];
+  const stockUnit = product.stockUom || "Piece";
+  const configuredBasePrice = productUnitPrice(product, stockUnit, "sale");
   if (Array.isArray(product.consumerOffers) && product.consumerOffers.length) {
     return product.consumerOffers.map((offer, index) => ({
       ...offer,
       id: String(offer.id || `offer-${product.id}-${index + 1}`),
       name: String(offer.name || `Offer ${index + 1}`),
-      unitPrice: Number(offer.unitPrice ?? product.price ?? 0),
       giftItemIds: [...new Set((offer.giftItemIds || []).map(String))],
+      unitPrice: String(offer.name || "").trim().toLowerCase() === "standard offer" && !(offer.giftItemIds || []).length
+        ? configuredBasePrice
+        : Number(offer.unitPrice ?? configuredBasePrice),
       giftSelectionMode: offer.giftSelectionMode === "choose-one" ? "choose-one" : "fixed",
     }));
   }
@@ -5701,10 +6789,35 @@ function inventoryProductConsumerOffers(product, fallbackPrice = null) {
   return [{
     id: `legacy-${product.id}`,
     name: "Standard offer",
-    unitPrice: Number(product.price ?? fallbackPrice ?? 0),
+    unitPrice: configuredBasePrice || Number(fallbackPrice || 0),
     giftItemIds: [...new Set(legacyGiftIds.map(String))],
     giftSelectionMode: (legacyRule?.giftSelectionMode || product.giftSelectionMode) === "choose-one" ? "choose-one" : "fixed",
   }];
+}
+
+function salesProductHasVisibleOffer(product) {
+  if (!product) return false;
+  const offers = Array.isArray(product.consumerOffers) ? product.consumerOffers : [];
+  if (offers.length > 1) return true;
+  const basePrice = productUnitPrice(product, product.stockUom || "Piece", "sale");
+  if (offers.some((offer) => {
+    const name = String(offer.name || "").trim().toLowerCase();
+    const gifts = offer.giftItemIds || [];
+    if (name === "standard offer" && !gifts.length) return false;
+    const price = Number(offer.unitPrice ?? basePrice);
+    return (name && name !== "standard offer")
+      || gifts.length > 0
+      || Math.abs(price - basePrice) > 0.000001;
+  })) return true;
+  const giftRule = inventoryGiftConfigurationForProduct(product);
+  return (giftRule?.active !== false && giftRule?.promotionType === "cp" && (giftRule.giftItemIds || []).length > 0)
+    || (product.promotionType === "cp" && (product.giftOffers || []).length > 0);
+}
+
+function salesPromotionApplicable(product, line = {}) {
+  if (!salesProductHasVisibleOffer(product)) return false;
+  const value = typeof line.promotionApplicable === "string" ? line.promotionApplicable.toLowerCase() : line.promotionApplicable;
+  return ![false, "false", "not_applicable", "not applicable"].includes(value);
 }
 
 function inventoryConsumerOfferGiftIds(row) {
@@ -5735,6 +6848,9 @@ function salesProductOffer(product, offerId = "") {
 
 function salesProductOfferPrice(product, offer, unit = product?.stockUom) {
   if (!product || !offer) return 0;
+  if (String(offer.name || "").trim().toLowerCase() === "standard offer" && !(offer.giftItemIds || []).length) {
+    return productUnitPrice(product, unit, "sale");
+  }
   return Number(offer.unitPrice || 0) * Number(productUnitFactor(product, unit) || 1);
 }
 
@@ -7066,11 +8182,12 @@ function inventoryHandleAction(action, id, location = "WH/Stock", page = "", eve
   }
   if (action === "rule") { inventoryOpenRule(id); return; }
   if (action === "history") { const product = salesProducts.find((item) => item.id === Number(id)); state.search = product?.sku || ""; setPage("inventory-moves"); return; }
-  if (action === "create-rfq") {
+  if (action === "create-order") {
     const product = salesProducts.find((item) => item.id === Number(id));
     if (!product) return;
+    setPage("orders");
     openOrderModal(null, product.id); updateOrderTotal();
-    showToast(`New RFQ opened with ${product.name}. Select a supplier before sending.`); return;
+    showToast(`New Purchase Order opened with ${product.name}. Select a supplier, then confirm the order.`); return;
   }
   if (action === "config-new") { if (event?.target?.closest(".inventory-category-form-page")) inventoryCaptureCategoryFormDraft(); inventoryConfigForm(page || state.page); return; }
   if (action === "config-open") { const record = inventoryConfigRecords(page).find((item) => String(item.id) === String(id)); if (record) inventoryConfigForm(page, record); return; }
@@ -7361,12 +8478,15 @@ function inventoryCategoryAccountRows() {
   const pageSize = 16;
   const query = String(state.inventoryCategoryAccountSearch || "").trim().toLowerCase();
   const allowedTypes = inventoryCategoryAccountTypes(state.inventoryCategoryAccountPicker?.field);
+  const productPicker = state.inventoryCategoryAccountPicker?.target === "product";
   const accounts = state.accountingAccounts.filter((account) => (!allowedTypes || allowedTypes.includes(String(account.type || "").toLowerCase())) && (!query || [account.code, account.name, account.type, account.group].some((value) => String(value || "").toLowerCase().includes(query))));
   const pageCount = Math.max(1, Math.ceil(accounts.length / pageSize));
   state.inventoryCategoryAccountPage = Math.min(Math.max(0, state.inventoryCategoryAccountPage), pageCount - 1);
   const start = state.inventoryCategoryAccountPage * pageSize;
-  const rows = accounts.slice(start, start + pageSize).map((account) => `<tr data-inventory-category-account-choice="${escapeHtml(account.code)}"><td>${escapeHtml(account.code)}</td><td>${escapeHtml(account.name)}</td><td>${escapeHtml(account.group || account.type)}</td><td><button type="button" class="inventory-account-toggle ${account.reconcile ? "is-on" : ""}" data-inventory-category-account-reconcile="${escapeHtml(account.code)}" aria-label="Toggle reconciliation for ${escapeHtml(account.name)}" aria-pressed="${Boolean(account.reconcile)}"><i></i></button></td><td>${escapeHtml(account.currency || "BDT")}</td><td><span class="inventory-account-company">${escapeHtml(account.company || "Arafat Chemica")}</span></td></tr>`).join("");
-  return { accounts, rows: rows || `<tr><td colspan="6" class="inventory-account-no-results">No matching accounts.</td></tr>`, count: accounts.length ? `${start + 1}-${Math.min(start + pageSize, accounts.length)} / ${accounts.length}` : `0 / ${accounts.length}`, pageCount };
+  const rows = accounts.slice(start, start + pageSize).map((account) => productPicker
+    ? `<tr><td>${escapeHtml(account.code)}</td><td>${escapeHtml(account.name)}</td><td>${escapeHtml(account.type || "")}</td><td><button type="button" class="action-button secondary inventory-account-select" data-inventory-category-account-choice="${escapeHtml(account.code)}">Select</button></td></tr>`
+    : `<tr data-inventory-category-account-choice="${escapeHtml(account.code)}"><td>${escapeHtml(account.code)}</td><td>${escapeHtml(account.name)}</td><td>${escapeHtml(account.type || "")}</td><td><button type="button" class="inventory-account-toggle ${account.reconcile ? "is-on" : ""}" data-inventory-category-account-reconcile="${escapeHtml(account.code)}" aria-label="Toggle reconciliation for ${escapeHtml(account.name)}" aria-pressed="${Boolean(account.reconcile)}"><i></i></button></td><td>${escapeHtml(account.currency || "BDT")}</td><td><span class="inventory-account-company">${escapeHtml(account.company || "Arafat Chemica")}</span></td><td><button type="button" class="action-button secondary inventory-account-select" data-inventory-category-account-choice="${escapeHtml(account.code)}">Select</button></td></tr>`).join("");
+  return { accounts, rows: rows || `<tr><td colspan="${productPicker ? 4 : 7}" class="inventory-account-no-results">No matching accounts.</td></tr>`, count: accounts.length ? `${start + 1}-${Math.min(start + pageSize, accounts.length)} / ${accounts.length}` : `0 / ${accounts.length}`, pageCount };
 }
 
 function updateInventoryCategoryAccountPicker() {
@@ -7379,15 +8499,21 @@ function updateInventoryCategoryAccountPicker() {
   modal.querySelector("[data-inventory-category-account-page='next']").disabled = state.inventoryCategoryAccountPage >= result.pageCount - 1;
 }
 
-function openInventoryCategoryAccountPicker(field) {
-  const record = inventoryCategoryEditorRecord();
-  if (!record) return;
-  state.inventoryCategoryAccountPicker = { field, categoryId: state.inventoryCategoryEditor?.id || null };
+function openInventoryCategoryAccountPicker(field, target = "category") {
+  const record = target === "category" ? inventoryCategoryEditorRecord() : null;
+  if (target === "category" && !record) return;
+  if (target === "product" && !document.querySelector("#sales-product-form")) return;
+  state.inventoryCategoryAccountPicker = { field, target, categoryId: target === "category" ? state.inventoryCategoryEditor?.id || null : null, productId: target === "product" ? state.salesProductEditor?.id || null : null };
   state.inventoryCategoryAccountPage = 0;
   state.inventoryCategoryAccountSearch = "";
   const fieldTitle = ({ incomeAccount: "Income Account", expenseAccount: "Expense Account", invoicesToIssueAccount: "Invoices to be Issued Account", invoicedNotDeliveredAccount: "Invoiced Not Delivered Account", billsToReceiveAccount: "Bills to Receive Account", billedNotReceivedAccount: "Billed Not Received Account", stockAccount: "Stock Account", stockVariationAccount: "Stock Variation" })[field] || "Account";
+  const productPicker = target === "product";
+  const accountTableHead = productPicker ? "<th>Code</th><th>Account Name</th><th>Type</th><th>Action</th>" : "<th>Code</th><th>Account Name</th><th>Type</th><th>Allow Reconciliation</th><th>Account Currency</th><th>Companies</th><th>Action</th>";
   const result = inventoryCategoryAccountRows();
-  openModal(`<section class="inventory-category-account-modal"><header class="inventory-category-account-header"><h2>Search: ${fieldTitle}</h2><button type="button" class="modal-close" data-action="close-inventory-category-account-picker" aria-label="Close">×</button></header><div class="inventory-category-account-toolbar"><button type="button" class="action-button secondary" data-inventory-category-account-import>Import</button><label class="search-box">⌕ <input id="inventory-category-account-search" type="search" placeholder="Search..." autocomplete="off"></label><span data-inventory-category-account-count>${result.count}</span><button type="button" class="pager-button" data-inventory-category-account-page="prev" aria-label="Previous page" ${state.inventoryCategoryAccountPage <= 0 ? "disabled" : ""}>‹</button><button type="button" class="pager-button" data-inventory-category-account-page="next" aria-label="Next page" ${state.inventoryCategoryAccountPage >= result.pageCount - 1 ? "disabled" : ""}>›</button></div><div class="inventory-category-account-table-wrap"><table class="data-table inventory-category-account-table"><thead><tr><th>Code</th><th>Account Name</th><th>Type</th><th>Allow Reconciliation</th><th>Account Currency</th><th>Companies</th></tr></thead><tbody>${result.rows}</tbody></table></div><input type="file" accept=".csv,text/csv" data-inventory-category-account-file hidden><footer class="modal-footer"><button type="button" class="action-button" data-inventory-category-account-new>New</button><button type="button" class="action-button secondary" data-action="close-inventory-category-account-picker">Close</button></footer></section>`);
+  const categoryActions = target === "category" ? `<button type="button" class="action-button secondary" data-inventory-category-account-import>Import</button>` : "";
+  const categoryFile = target === "category" ? `<input type="file" accept=".csv,text/csv" data-inventory-category-account-file hidden>` : "";
+  const categoryNew = target === "category" ? `<button type="button" class="action-button" data-inventory-category-account-new>New</button>` : "";
+  openModal(`<section class="inventory-category-account-modal ${productPicker ? "is-product-account-picker" : ""}"><header class="inventory-category-account-header"><h2>Search: ${fieldTitle}</h2><button type="button" class="modal-close" data-action="close-inventory-category-account-picker" aria-label="Close">×</button></header><div class="inventory-category-account-toolbar">${categoryActions}<label class="search-box">⌕ <input id="inventory-category-account-search" type="search" placeholder="Search..." autocomplete="off"></label><span data-inventory-category-account-count>${result.count}</span><button type="button" class="pager-button" data-inventory-category-account-page="prev" aria-label="Previous page" ${state.inventoryCategoryAccountPage <= 0 ? "disabled" : ""}>‹</button><button type="button" class="pager-button" data-inventory-category-account-page="next" aria-label="Next page" ${state.inventoryCategoryAccountPage >= result.pageCount - 1 ? "disabled" : ""}>›</button></div><div class="inventory-category-account-table-wrap"><table class="data-table inventory-category-account-table"><thead><tr>${accountTableHead}</tr></thead><tbody>${result.rows}</tbody></table></div>${categoryFile}<footer class="modal-footer">${categoryNew}<button type="button" class="action-button secondary" data-action="close-inventory-category-account-picker">Close</button></footer></section>`);
   modalRoot.querySelector(".modal-card")?.classList.add("inventory-category-account-modal-card");
   modalRoot.querySelector("#inventory-category-account-search")?.focus({ preventScroll: true });
 }
@@ -7566,8 +8692,8 @@ function inventoryStockHistoricalQty(product, date) {
     else if (/return/.test(kind)) changesAfterDate += Math.abs(Number(move.qty || 0));
   }
   for (const receipt of state.purchaseReceipts) {
-    const receiptDate = receipt.dateDone || "";
-    if (receipt.status !== "Done" || !receiptDate || receiptDate <= date) continue;
+    const receiptDate = receipt.stockReleasedDate || receipt.dateDone || "";
+    if (receipt.status !== "Done" || receipt.stockPosted === false || !receiptDate || receiptDate <= date) continue;
     for (const line of receipt.lines || []) {
       if (line.sku !== product.sku) continue;
       changesAfterDate += Number(line.qty || 0) * (purchaseUnitFactor(product, line.uom) || 0);
@@ -7882,12 +9008,12 @@ function renderInventoryPage() {
     }), "No stock items")}`;
   }
   if (state.page === "inventory-moves") {
-    const movements = [...state.inventoryMoves, ...state.purchaseReceipts.filter((item) => item.status === "Done").flatMap((receipt) => (receipt.lines || []).map((line, index) => ({ id: `receipt-${receipt.id}-${line.sku}-${index}`, date: receipt.dateDone || receipt.scheduledDate, kind: "Receipt", product: line.product, sku: line.sku, qty: Number(line.qty || 0) * (salesProducts.find((product) => product.sku === line.sku) ? purchaseUnitFactor(salesProducts.find((product) => product.sku === line.sku), line.uom) || 0 : 0), unit: salesProducts.find((product) => product.sku === line.sku)?.stockUom || line.uom, salesUnit: line.uom, location: receipt.destination || "WH/Stock", reference: receipt.ref, status: "Done" })))]
+    const movements = [...state.inventoryMoves, ...state.purchaseReceipts.filter((item) => item.status === "Done" && item.stockPosted !== false).flatMap((receipt) => (receipt.lines || []).map((line, index) => ({ id: `receipt-${receipt.id}-${line.sku}-${index}`, date: receipt.stockReleasedDate || receipt.dateDone || receipt.scheduledDate, kind: "Receipt", product: line.product, sku: line.sku, qty: Number(line.qty || 0) * (salesProducts.find((product) => product.sku === line.sku) ? purchaseUnitFactor(salesProducts.find((product) => product.sku === line.sku), line.uom) || 0 : 0), unit: salesProducts.find((product) => product.sku === line.sku)?.stockUom || line.uom, salesUnit: line.uom, location: receipt.destination || "WH/Stock", reference: receipt.ref, status: "Done" })))]
       .filter((move) => !state.search || [move.product, move.sku, move.reference, move.kind].some((value) => String(value || "").toLowerCase().includes(state.search.toLowerCase())))
       .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
     return `${inventoryPageHeader("Moves History", { newAction: false })}${inventoryTable(["Date", "Operation", "Product", "SKU", "Location", "Quantity", "Reference", "Status"], movements.map((move) => `<tr><td>${escapeHtml(move.date || "—")}</td><td>${escapeHtml(move.kind)}</td><td>${escapeHtml(move.product)}</td><td>${escapeHtml(move.sku || "—")}</td><td>${escapeHtml(move.location || move.to || move.destination || "WH/Stock")}</td><td>${money(move.qty)} ${escapeHtml(move.unit)}</td><td>${escapeHtml(move.reference || "—")}</td><td><span class="status-pill ${salesStatusClass(move.status || "Done")}">${escapeHtml(move.status || "Done")}</span></td></tr>`), "No stock movements yet", { help: "Validated receipts, sales deliveries, counts, scrap, returns and transfers appear here with their stock location." })}`;
   }
-  if (state.page === "inventory-analysis") return `${inventoryPageHeader("Moves Analysis", { newAction: false })}<section class="accounting-report-summary"><span>SKU count</span><strong>${salesProducts.length}</strong><span>On-hand value · BDT at product cost</span><strong>${salesCurrency(salesProducts.reduce((sum, product) => sum + Number(product.onHand || 0) * Number(product.cost || 0), 0))}</strong></section>${inventoryTable(["Product", "Category", "On Hand", "Unit", "Estimated Value · BDT", "Movements"], products.map((product) => `<tr><td>${escapeHtml(product.name)}</td><td>${escapeHtml(product.category || "—")}</td><td>${money(product.onHand || 0)}</td><td>${escapeHtml(product.stockUom)}</td><td>${salesCurrency(Number(product.onHand || 0) * Number(product.cost || 0))}</td><td>${state.inventoryMoves.filter((move) => move.sku === product.sku).length + state.purchaseReceipts.filter((receipt) => receipt.status === "Done" && (receipt.lines || []).some((line) => line.sku === product.sku)).length}</td></tr>`), "No products to analyze")}`;
+  if (state.page === "inventory-analysis") return `${inventoryPageHeader("Moves Analysis", { newAction: false })}<section class="accounting-report-summary"><span>SKU count</span><strong>${salesProducts.length}</strong><span>On-hand value · BDT at product cost</span><strong>${salesCurrency(salesProducts.reduce((sum, product) => sum + Number(product.onHand || 0) * Number(product.cost || 0), 0))}</strong></section>${inventoryTable(["Product", "Category", "On Hand", "Unit", "Estimated Value · BDT", "Movements"], products.map((product) => `<tr><td>${escapeHtml(product.name)}</td><td>${escapeHtml(product.category || "—")}</td><td>${money(product.onHand || 0)}</td><td>${escapeHtml(product.stockUom)}</td><td>${salesCurrency(Number(product.onHand || 0) * Number(product.cost || 0))}</td><td>${state.inventoryMoves.filter((move) => move.sku === product.sku).length + state.purchaseReceipts.filter((receipt) => receipt.status === "Done" && receipt.stockPosted !== false && (receipt.lines || []).some((line) => line.sku === product.sku)).length}</td></tr>`), "No products to analyze")}`;
   if (state.page === "inventory-returns") {
     const linkedRows = state.salesOrders.filter((order) => (order.lines || []).some((line, index) => !line.type && Number(line.deliveredQty || 0) - Number(line.returnedQty || 0) - inventoryPendingReturnQty(order, index) > 0)).map((order) => `<tr><td>${escapeHtml(order.ref)}</td><td>${escapeHtml(order.customer || "—")}</td><td>${escapeHtml(order.deliveryStatus || "—")}</td><td>${(order.lines || []).filter((line, index) => !line.type && Number(line.deliveredQty || 0) - Number(line.returnedQty || 0) - inventoryPendingReturnQty(order, index) > 0).length} unrequested line(s)</td><td><button type="button" class="action-button secondary" data-inventory-action="return" data-id="${order.id}">Receive Return</button></td></tr>`);
     const requestRows = state.inventoryReturnRequests.map((request) => `<tr><td>${escapeHtml(request.orderRef || "—")}</td><td>${escapeHtml(request.customer || "—")}</td><td><span class="status-pill ${request.status === "Received" ? "purchase" : "draft"}">${escapeHtml(request.status || "Requested")}</span></td><td>${escapeHtml(request.product || "—")} · ${money(request.qty || 0)} ${escapeHtml(request.unit || "")}<small>${escapeHtml(request.reason || "")}</small></td><td>${request.status === "Requested" ? `<button type="button" class="action-button secondary" data-inventory-action="receive-return-request" data-id="${escapeHtml(request.id)}">Receive Return</button>` : "—"}</td></tr>`);
@@ -7896,8 +9022,8 @@ function renderInventoryPage() {
     return `${inventoryPageHeader("Returns", { newAction: false, toolbarActions: newReturn })}<div class="inventory-workspace-note compact"><strong>Customer returns</strong><span>${inventorySettingsEnabled("spontaneousReturns") ? "Portal return requests are checked against the delivery date and configured return window. Register a request, then receive accepted goods to update shared stock." : "Enable Allow Spontaneous Returns in Inventory Settings to configure portal return requests and return reasons."}</span></div>${inventoryTable(["Sales Order / Reference", "Customer", "Status", "Product / Requested Quantity", ""], rows, "No return requests or delivered quantities available")}`;
   }
   if (state.page === "inventory-replenishment") {
-    const rows = products.map((product) => { const rule = state.inventoryRules.find((item) => item.sku === product.sku); const incoming = inventoryIncoming(product); const forecast = Math.max(0, Number(product.onHand || 0) + incoming - inventoryOutgoing(product)); const target = Number(rule?.max ?? rule?.min ?? 0); const toOrder = Math.max(0, target - forecast); return `<tr><td>${escapeHtml(product.name)}</td><td>${escapeHtml(rule?.location || "WH/Stock")}</td><td>${money(product.onHand || 0)}</td><td>${money(forecast)}</td><td>${escapeHtml(product.stockUom || "Units")}</td><td>${money(rule?.min || 0)}</td><td>${money(rule?.max || 0)}</td><td>${money(toOrder)}</td><td>${toOrder > 0 ? `<button type="button" class="reference-link" data-inventory-action="create-rfq" data-id="${product.id}">Create RFQ</button> · ` : ""}<button type="button" class="reference-link" data-inventory-action="rule" data-id="${product.id}">Set Min / Max</button></td></tr>`; });
-    return `${inventoryPageHeader("Replenishment", { newAction: false })}<div class="inventory-workspace-note compact"><strong>Reorder suggestions</strong><span>Forecast = on-hand + confirmed incoming − open Sales commitments. Create RFQ opens the standard Purchase form with the SKU prefilled.</span></div>${inventoryTable(["Product", "Location", "On Hand", "Forecast", "Stock Unit", "Min", "Max", "To Order", ""], rows, "No products configured")}`;
+    const rows = products.map((product) => { const rule = state.inventoryRules.find((item) => item.sku === product.sku); const incoming = inventoryIncoming(product); const forecast = Math.max(0, Number(product.onHand || 0) + incoming - inventoryOutgoing(product)); const target = Number(rule?.max ?? rule?.min ?? 0); const toOrder = Math.max(0, target - forecast); return `<tr><td>${escapeHtml(product.name)}</td><td>${escapeHtml(rule?.location || "WH/Stock")}</td><td>${money(product.onHand || 0)}</td><td>${money(forecast)}</td><td>${escapeHtml(product.stockUom || "Units")}</td><td>${money(rule?.min || 0)}</td><td>${money(rule?.max || 0)}</td><td>${money(toOrder)}</td><td>${toOrder > 0 ? `<button type="button" class="reference-link" data-inventory-action="create-order" data-id="${product.id}">Create Purchase Order</button> · ` : ""}<button type="button" class="reference-link" data-inventory-action="rule" data-id="${product.id}">Set Min / Max</button></td></tr>`; });
+    return `${inventoryPageHeader("Replenishment", { newAction: false })}<div class="inventory-workspace-note compact"><strong>Reorder suggestions</strong><span>Forecast = on-hand + confirmed incoming − open Sales commitments. Create Purchase Order opens the standard form with the SKU prefilled.</span></div>${inventoryTable(["Product", "Location", "On Hand", "Forecast", "Stock Unit", "Min", "Max", "To Order", ""], rows, "No products configured")}`;
   }
   if (state.page === "inventory-batches") return `${inventoryPageHeader("Batch Transfers", { newAction: false })}<div class="inventory-workspace-note compact"><strong>Batch operations</strong><span>Batch transfers can be enabled after location-level stock tracking is configured. Current inventory movements remain available in Moves History.</span><button type="button" class="action-button secondary" data-module-page="inventory-moves">View Moves History</button></div>${inventoryTable(["Reference", "Operation", "Date", "Lines", "Status"], [], "No batch transfers")}`;
   if (state.page === "inventory-landed-costs") return `${inventoryPageHeader("Landed Costs", { newAction: false })}<div class="inventory-workspace-note"><strong>Accounting connection</strong><span>Record inbound freight and handling in Accounting using the landed-cost expense account, then review inventory valuation. This local prototype does not capitalize landed cost into product cost automatically.</span><button type="button" class="action-button secondary" data-module-page="accounting-inventory-valuation">Open Inventory Valuation</button></div>${inventoryTable(["Receipt", "Vendor", "Freight / Duty · BDT", "Allocation Method", "Status"], [], "No landed costs to allocate")}`;
@@ -8008,6 +9134,7 @@ function render() {
   else if (state.module === "accounting") pageContent.innerHTML = renderAccountingPage();
   else if (state.module === "inventory") pageContent.innerHTML = renderInventoryPage();
   else if (state.module === "contacts") pageContent.innerHTML = renderContactsPage();
+  else if (state.page === "purchase-history") pageContent.innerHTML = renderPurchaseHistoryPage();
   else if (state.page === "rfq" || state.page === "orders") pageContent.innerHTML = renderOrdersPage();
   else if (state.page === "vendors") pageContent.innerHTML = renderVendors();
   else if (state.page === "products") pageContent.innerHTML = renderProducts();
@@ -8028,7 +9155,7 @@ function render() {
   }
   inventorySyncCategorySaveState();
   if (state.salesProductEditor) {
-    const allowedProductTabs = ["configuration", "promotional-offer", "purchase", "inventory", "unit-pricing"];
+    const allowedProductTabs = ["configuration", "promotional-offer", "purchase", "subscriptions", "point-of-sale", "expenses", "accounting", "inventory", "unit-pricing"];
     const activeProductTab = allowedProductTabs.includes(state.salesProductEditor.tab) ? state.salesProductEditor.tab : "configuration";
     pageContent.querySelectorAll("[data-product-tab]").forEach((button) => {
       const active = button.dataset.productTab === activeProductTab;
@@ -8037,24 +9164,45 @@ function render() {
     });
     pageContent.querySelectorAll("[data-product-panel]").forEach((panel) => panel.classList.toggle("is-active", panel.dataset.productPanel === activeProductTab));
     const salesProductForm = pageContent.querySelector("#sales-product-form");
+    syncSalesProductCapabilities(salesProductForm);
     updateSalesProductConfigurationOverview(salesProductForm);
     syncSalesProductSaveState(salesProductForm);
   }
+  if (state.purchaseEditor) updateOrderTotal();
   const selectAllCheckbox = pageContent.querySelector("input[data-action='select-all']");
   if (selectAllCheckbox) selectAllCheckbox.indeterminate = selectAllCheckbox.dataset.indeterminate === "true";
   applySavedColumnVisibility();
+  persistLastRoute({ historyMode: "replace" });
 }
 
 function currentListTable() {
   if (state.salesEditor) return pageContent.querySelector(".sales-order-lines-panel .sales-native-lines");
-  if (state.purchaseEditor) return pageContent.querySelector(".purchase-native-lines");
+  if (state.purchaseEditor) return pageContent.querySelector("#order-form .sale-order-lines");
   const toolbar = pageContent.querySelector(".list-toolbar");
   return toolbar?.nextElementSibling?.querySelector("table") || null;
 }
 
+function purchaseDiscountRateForEditor() {
+  const order = purchaseOrders.find((item) => Number(item.id) === Number(state.purchaseEditor?.id));
+  const configured = order?.purchaseDiscountRate ?? state.settings.purchaseDiscountRate ?? 5;
+  const rate = Number(configured);
+  return Math.max(0, Math.min(100, Number.isFinite(rate) ? rate : 5));
+}
+
+function purchaseDiscountVisible() {
+  try { return localStorage.getItem("odooPurchaseDiscountVisible") !== "false"; }
+  catch { return true; }
+}
+
+function applyPurchaseDiscountVisibility() {
+  const visible = purchaseDiscountVisible();
+  document.querySelectorAll("[data-purchase-discount-row]").forEach((row) => { row.hidden = !visible; });
+  document.querySelectorAll("[data-purchase-discount-visibility]").forEach((toggle) => { toggle.checked = visible; });
+}
+
 function columnVisibilityKey() {
-  if (state.salesEditor) return "sales-order-lines";
-  return state.purchaseEditor ? "purchase-order-lines" : state.page;
+  if (state.salesEditor || state.purchaseEditor) return "sales-order-lines";
+  return state.page;
 }
 
 function columnVisibilityToken(page, index, label) {
@@ -8063,13 +9211,29 @@ function columnVisibilityToken(page, index, label) {
 
 function listColumnItems(table = currentListTable()) {
   if (!table) return [];
-  return [...(table.tHead?.rows?.[0]?.cells || [])].map((cell, index) => ({ index, label: cell.textContent.trim(), cell })).filter((column) => column.label && !column.cell.classList.contains("sale-col-line-number"));
+  const sharedOrderLines = table.matches(".sale-order-lines");
+  if (sharedOrderLines) {
+    const descriptors = [
+      ["Product Description", ".sale-col-description"], ["Variant", ".sale-col-variant"],
+      ["Promotion Offer", ".sale-col-promotion-offer"], ["Packaging", ".sale-col-packaging-type"], ["Quantity", ".sale-col-quantity"],
+      ["Unit Price", ".sale-col-unit-price"], ["Unit Cost", ".sale-col-unit-cost"],
+      ["Margin", ".sale-col-margin"], ["Margin (%)", ".sale-col-margin-percent"],
+      ["Taxes", ".sale-col-taxes"], ["Disc.%", ".sale-col-discount"],
+      ["Tax Excl.", ".sale-col-tax-excluded"], ["Tax Incl.", ".sale-col-tax-included"],
+      ["Total Amount TK", ".sale-col-amount"],
+    ];
+    return descriptors.flatMap(([label, selector], index) => {
+      const cell = table.querySelector(`thead ${selector}`);
+      return cell ? [{ index, label, cell, selector }] : [];
+    });
+  }
+  return [...(table.tHead?.rows?.[0]?.cells || [])].map((cell, index) => ({ index, label: cell.dataset.columnLabel || cell.textContent.trim(), cell })).filter((column) => column.label && !column.cell.classList.contains("sale-col-line-number"));
 }
 
 function defaultColumnVisibility(page) {
-  if (["sales-order-lines", "purchase-order-lines"].includes(page)) return ["Description", "Quantity", "Unit", "Unit Price", "Taxes", "Disc.%", "Amount"];
+  if (page === "sales-order-lines" || page === "purchase-order-lines") return ["Product Description", "Variant", "Promotion Offer", "Packaging", "Quantity", "Unit Price", "Total Amount TK"];
   if (page === "rfq" || page === "orders") return [
-    "2::Reference", "3::Vendor", "4::Company", "5::Buyer", "6::Order Deadline", "7::Activities", "8::Total", "9::Status",
+    "2::Reference", "3::Vendor", "4::Company", "5::Buyer", "6::Order Deadline", "7::Activities", "8::Source Document", "9::Total", "10::Status",
   ];
   if (page === "activities") return ["2::Assigned to", "3::Role", "6::Due Date"];
   if (page === "inventory-stock") {
@@ -8079,10 +9243,183 @@ function defaultColumnVisibility(page) {
   return null;
 }
 
+function reorderLineRow(row, orderedSelectors) {
+  const cells = [...row.cells];
+  const ordered = orderedSelectors.map((selector) => cells.find((cell) => cell.matches(selector))).filter(Boolean);
+  const included = new Set(ordered);
+  row.append(...ordered, ...cells.filter((cell) => !included.has(cell)));
+}
+
+function applySharedOrderLineLayout(root = pageContent) {
+  const tables = [...(root?.querySelectorAll(".sales-order-lines-panel .sales-native-lines, #order-form .sale-order-lines, .invoice-entry-lines") || [])];
+  tables.forEach((table) => {
+    const header = table.tHead?.rows?.[0];
+    if (!header) return;
+    const invoice = table.classList.contains("invoice-entry-lines");
+    const purchase = Boolean(table.closest("#order-form"));
+    const rows = [...(table.tBodies[0]?.rows || [])];
+    const insertHeader = (classNames, label, anchor, before = false) => {
+      let cell = header.querySelector(`th.${classNames.split(" ")[0]}`);
+      if (!cell) {
+        cell = document.createElement("th");
+        cell.className = classNames;
+        cell.textContent = label;
+        const reference = header.querySelector(anchor);
+        if (reference) reference[before ? "before" : "after"](cell);
+        else header.append(cell);
+      }
+      return cell;
+    };
+    const addNumber = (row, index, isInvoice = false, isPurchase = false) => {
+      let cell = row.querySelector(isInvoice ? ".invoice-line-number" : ".sale-line-number");
+      if (!cell) {
+        cell = document.createElement("td");
+        cell.className = isInvoice ? "invoice-line-number sale-line-number" : "sale-line-number";
+        if (isInvoice) row.insertBefore(cell, row.firstElementChild);
+        else {
+          const grip = row.querySelector(".sale-line-grip-cell");
+          if (grip) grip.after(cell);
+          else row.insertBefore(cell, row.firstElementChild);
+        }
+      }
+      cell.textContent = String(index + 1);
+      if (isInvoice) cell.dataset.invoiceLineNumber = "";
+      else if (isPurchase) cell.dataset.purchaseLineNumber = "";
+      else cell.dataset.saleLineNumber = "";
+      return cell;
+    };
+    const mark = (row, fieldSelector, className) => {
+      const cell = [...row.cells].find((candidate) => candidate.querySelector(fieldSelector));
+      cell?.classList.add(className);
+      return cell;
+    };
+
+    if (invoice) {
+      if (!table.dataset.sharedLineLayoutV2) {
+        const oldHeads = [...header.cells];
+        ["invoice-col-description", "invoice-col-account", "invoice-col-analytic", "invoice-col-quantity", "invoice-col-packing", "invoice-col-price", "invoice-col-tax", "invoice-col-total", "sale-col-actions"].forEach((className, index) => oldHeads[index]?.classList.add(className));
+        table.dataset.sharedLineLayoutV2 = "true";
+      }
+      insertHeader("invoice-col-number sale-col-line-number", "SL.#", ".invoice-col-description", true);
+      insertHeader("invoice-col-variant", "Variant", ".invoice-col-description");
+      insertHeader("invoice-col-promotion", "Promotion Offer", ".invoice-col-variant");
+      const invoiceLabels = new Map([["invoice-col-number", "SL.#"], ["invoice-col-description", "Product Description"], ["invoice-col-variant", "Variant"], ["invoice-col-promotion", "Promotion Offer"], ["invoice-col-packing", "Packing"], ["invoice-col-quantity", "Quantity"], ["invoice-col-price", "Unit Price"], ["invoice-col-total", "Total Amount"], ["invoice-col-account", "Account"], ["invoice-col-analytic", "Analytic Distribution"], ["invoice-col-tax", "Taxes"]]);
+      invoiceLabels.forEach((label, className) => { const cell = header.querySelector(`.${className}`); if (cell) { cell.textContent = label; cell.dataset.columnLabel = label; } });
+      reorderLineRow(header, [".invoice-col-number", ".invoice-col-description", ".invoice-col-variant", ".invoice-col-promotion", ".invoice-col-packing", ".invoice-col-quantity", ".invoice-col-price", ".invoice-col-total", ".invoice-col-account", ".invoice-col-analytic", ".invoice-col-tax", ".sale-col-actions"]);
+      rows.forEach((row, index) => {
+        addNumber(row, index, true);
+        if (row.classList.contains("invoice-special-line")) {
+          if (!row.dataset.sharedLineLayoutV2) {
+            const merged = [...row.cells].find((cell) => cell.hasAttribute("colspan"));
+            if (merged) merged.colSpan += 2;
+            row.dataset.sharedLineLayoutV2 = "true";
+          }
+          return;
+        }
+        const description = mark(row, "[data-invoice-product]", "invoice-col-description");
+        mark(row, ".invoice-account-reference, [data-credit-account-code]", "invoice-col-account");
+        mark(row, "[data-invoice-analytic], [data-credit-analytic]", "invoice-col-analytic");
+        mark(row, "[data-invoice-qty]", "invoice-col-quantity");
+        mark(row, "[data-invoice-uom]", "invoice-col-packing");
+        mark(row, "[data-invoice-price]", "invoice-col-price");
+        mark(row, "[data-invoice-tax]", "invoice-col-tax");
+        mark(row, ".invoice-line-subtotal", "invoice-col-total");
+        mark(row, ".sale-action-cell", "sale-col-actions");
+        if (!row.querySelector(".invoice-col-variant")) {
+          const variant = document.createElement("td");
+          variant.className = "invoice-col-variant";
+          description?.after(variant);
+        }
+        const selectedProduct = salesProducts.find((item) => Number(item.id) === Number(row.querySelector("[data-invoice-product]")?.value));
+        const variantCell = row.querySelector(".invoice-col-variant");
+        if (variantCell) variantCell.textContent = selectedProduct?.variantLabel || selectedProduct?.variant || selectedProduct?.model || selectedProduct?.productClass || "—";
+        if (!row.querySelector(".invoice-col-promotion")) {
+          const promotion = document.createElement("td");
+          promotion.className = "invoice-col-promotion";
+          row.querySelector(".invoice-col-variant")?.after(promotion);
+        }
+        const promotionCell = row.querySelector(".invoice-col-promotion");
+        if (promotionCell) promotionCell.textContent = String(row.dataset.consumerOfferName || "").trim() || (row.dataset.promotionApplicable === "true" ? "Applicable" : "Not Applicable");
+        reorderLineRow(row, [".invoice-line-number", ".invoice-col-description", ".invoice-col-variant", ".invoice-col-promotion", ".invoice-col-packing", ".invoice-col-quantity", ".invoice-col-price", ".invoice-col-total", ".invoice-col-account", ".invoice-col-analytic", ".invoice-col-tax", ".sale-col-actions"]);
+      });
+      syncLinePackingHeader(table, ".invoice-col-packing");
+      return;
+    }
+
+    if (purchase && !header.querySelector(".sale-col-promotion-offer")) insertHeader("sale-col-promotion-offer", "Promotion Offer", ".sale-col-variant");
+    if (!header.querySelector(".sale-col-line-number")) insertHeader("sale-col-line-number", "SL.#", ".sale-col-grip", false);
+    let packagingTypeHeader = header.querySelector(".sale-col-packaging-type");
+    if (!packagingTypeHeader) {
+      packagingTypeHeader = header.querySelector(".sale-col-unit");
+      if (packagingTypeHeader) packagingTypeHeader.classList.remove("sale-col-unit");
+      else { packagingTypeHeader = document.createElement("th"); header.append(packagingTypeHeader); }
+      packagingTypeHeader.classList.add("sale-col-packaging-type");
+    }
+    packagingTypeHeader.textContent = "Packaging";
+    packagingTypeHeader.dataset.columnLabel = "Packaging";
+    table.querySelectorAll("thead .sale-col-carton, thead .sale-col-sack, thead .sale-col-packing-group, thead .sale-packing-subheader-row").forEach((cell) => cell.remove());
+    [...header.cells].forEach((cell) => { cell.rowSpan = 1; cell.removeAttribute("rowspan"); cell.removeAttribute("colspan"); });
+    const sharedLabels = new Map([["sale-col-line-number", "SL.#"], ["sale-col-description", "Product Description"], ["sale-col-variant", "Variant"], ["sale-col-promotion-offer", "Promotion Offer"], ["sale-col-packaging-type", "Packaging"], ["sale-col-quantity", "Quantity"], ["sale-col-unit-price", "Unit Price"], ["sale-col-amount", "Total Amount TK"]]);
+    sharedLabels.forEach((label, className) => { const cell = header.querySelector(`.${className}`); if (cell) { cell.textContent = label; cell.dataset.columnLabel = label; } });
+    reorderLineRow(header, [".sale-col-grip", ".sale-col-line-number", ".sale-col-description", ".sale-col-variant", ".sale-col-promotion-offer", ".sale-col-packaging-type", ".sale-col-quantity", ".sale-col-unit-price", ".sale-col-amount", ".sale-col-unit-cost", ".sale-col-margin", ".sale-col-margin-percent", ".sale-col-taxes", ".sale-col-discount", ".sale-col-tax-excluded", ".sale-col-tax-included", ".sale-col-actions"]);
+    rows.forEach((row, index) => {
+      addNumber(row, index, false, purchase);
+      if (row.classList.contains("sale-special-line") || row.classList.contains("purchase-special-line")) {
+        row.dataset.sharedLineLayoutV4 = "true";
+        return;
+      }
+      if (purchase && !row.querySelector(".sale-promotion-status-cell")) {
+        const promotion = document.createElement("td");
+        promotion.className = "sale-promotion-status-cell sale-promotion-not-applicable";
+        promotion.textContent = "N/A";
+        row.querySelector(".sale-product-variant-cell")?.after(promotion);
+      }
+      row.querySelectorAll(".sale-col-carton, .sale-col-sack").forEach((cell) => cell.remove());
+      let packagingCell = row.querySelector(".sale-col-packaging-type");
+      if (!packagingCell) {
+        packagingCell = document.createElement("td");
+        packagingCell.className = "sale-packaging-type-cell sale-col-packaging-type";
+        const unitSelect = row.querySelector("[data-sale-uom], [data-line-uom]");
+        const conversionPreview = unitSelect?.parentElement?.querySelector(".sales-line-conversion, .sale-unit-conversion");
+        if (unitSelect) packagingCell.append(unitSelect);
+        if (conversionPreview) packagingCell.append(conversionPreview);
+        row.querySelector(".sale-promotion-status-cell, .sale-product-variant-cell")?.after(packagingCell);
+      }
+      reorderLineRow(row, [".sale-line-grip-cell", ".sale-line-number", ".sale-product-cell", ".sale-product-variant-cell", ".sale-promotion-status-cell", ".sale-col-packaging-type", ".sale-quantity-cell", ".sale-price-cell", ".sale-line-subtotal", ".sale-unit-cost-cell", ".sale-margin-cell", ".sale-margin-percent-cell", ".sale-tax-cell", ".sale-discount-cell", ".sale-tax-excluded-cell", ".sale-tax-included-cell", ".sale-action-cell"]);
+      [
+        [".sale-product-cell", "sale-col-description"], [".sale-product-variant-cell", "sale-col-variant"],
+        [".sale-promotion-status-cell", "sale-col-promotion-offer"], [".sale-quantity-cell", "sale-col-quantity"],
+        [".sale-price-cell", "sale-col-unit-price"], [".sale-unit-cost-cell", "sale-col-unit-cost"],
+        [".sale-margin-cell", "sale-col-margin"], [".sale-margin-percent-cell", "sale-col-margin-percent"],
+        [".sale-tax-cell", "sale-col-taxes"], [".sale-discount-cell", "sale-col-discount"],
+        [".sale-tax-excluded-cell", "sale-col-tax-excluded"], [".sale-tax-included-cell", "sale-col-tax-included"],
+        [".sale-line-subtotal", "sale-col-amount"], [".sale-action-cell", "sale-col-actions"],
+      ].forEach(([selector, columnClass]) => row.querySelector(selector)?.classList.add(columnClass));
+    });
+    const physicalColumnCount = [...header.cells].reduce((count, cell) => count + (cell.hidden ? 0 : cell.colSpan || 1), 0);
+    table.querySelectorAll(".purchase-action-row > td").forEach((cell) => { cell.colSpan = physicalColumnCount; });
+  });
+}
+
+function syncLinePackingHeader(table, selector) {
+  const heading = table?.querySelector(`thead ${selector}`);
+  if (!heading) return;
+  const units = [...table.querySelectorAll("tbody select[data-sale-uom], tbody select[data-line-uom], tbody select[data-invoice-uom]")].map((select) => select.value).filter(Boolean);
+  const activeUnit = table.dataset.activePackingUnit;
+  const displayedUnit = activeUnit && units.includes(activeUnit) ? activeUnit : units[0];
+  heading.textContent = displayedUnit ? `Packing · ${productUnitDisplayLabel(displayedUnit)}` : "Packing";
+  heading.dataset.columnLabel = "Packing";
+}
+
+function rememberLinePackingSelection(select) {
+  const table = select?.closest("table");
+  if (table && select.value) table.dataset.activePackingUnit = select.value;
+}
+
 function migratePurchaseDashboardColumns() {
   const versionKey = "odooPurchaseDashboardColumnsVersion";
   try {
-    if (localStorage.getItem(versionKey) === "2") return;
+    if (localStorage.getItem(versionKey) === "3") return;
     const saved = JSON.parse(localStorage.getItem("odooColumnVisibility") || "{}");
     for (const page of ["rfq", "orders"]) {
       const defaults = defaultColumnVisibility(page);
@@ -8090,49 +9427,120 @@ function migratePurchaseDashboardColumns() {
     }
     state.columnVisibility = { ...state.columnVisibility, ...saved };
     localStorage.setItem("odooColumnVisibility", JSON.stringify(state.columnVisibility));
-    localStorage.setItem(versionKey, "2");
+    localStorage.setItem(versionKey, "3");
   } catch { /* Keep the current visible columns if browser storage is unavailable. */ }
 }
 
 function migratePurchaseOrderLineColumns() {
   const versionKey = "odooPurchaseOrderLineColumnsVersion";
   try {
-    if (localStorage.getItem(versionKey) === "1") return;
+    if (localStorage.getItem(versionKey) === "3") return;
     const saved = JSON.parse(localStorage.getItem("odooColumnVisibility") || "{}");
-    const existing = saved["purchase-order-lines"];
-    if (Array.isArray(existing)) {
-      const labelMap = { Product: "Description", Description: "Description", Quantity: "Quantity", Unit: "Unit", "Unit Price": "Unit Price", Taxes: "Taxes", "Disc.%": "Disc.%", Amount: "Amount" };
-      const labels = existing.map((entry) => {
-        const match = String(entry).match(/^(?:\d+::)?(.*)$/);
-        return labelMap[match?.[1] || ""] || null;
-      }).filter(Boolean);
-      saved["purchase-order-lines"] = [...new Set([...labels, "Disc.%"])];
-    }
+    saved["purchase-order-lines"] = migratePackagingColumnPreference(saved["purchase-order-lines"]);
     state.columnVisibility = { ...state.columnVisibility, ...saved };
     localStorage.setItem("odooColumnVisibility", JSON.stringify(state.columnVisibility));
-    localStorage.setItem(versionKey, "1");
+    localStorage.setItem(versionKey, "3");
   } catch { /* Preserve the current line view if browser storage is unavailable. */ }
 }
 
+function migrateSalesOrderLineColumns() {
+  const versionKey = "odooSalesOrderLinePromotionColumnVersion";
+  try {
+    if (localStorage.getItem(versionKey) === "3") return;
+    const saved = JSON.parse(localStorage.getItem("odooColumnVisibility") || "{}");
+    saved["sales-order-lines"] = migratePackagingColumnPreference(saved["sales-order-lines"]);
+    state.columnVisibility = { ...state.columnVisibility, ...saved };
+    localStorage.setItem("odooColumnVisibility", JSON.stringify(state.columnVisibility));
+    localStorage.setItem(versionKey, "3");
+  } catch { /* Keep the current visible columns if browser storage is unavailable. */ }
+}
+
+function migratePackagingColumnPreference(columns) {
+  if (!Array.isArray(columns)) return defaultColumnVisibility("sales-order-lines");
+  const hadPackagingColumn = columns.some((column) => ["Packaging", "Packaging Type", "Carton", "Sack"].includes(column));
+  const migrated = [...new Set(columns.filter((column) => !["Packaging Type", "Carton", "Sack"].includes(column)))];
+  if (hadPackagingColumn && !migrated.includes("Packaging")) migrated.push("Packaging");
+  return migrated;
+}
+
+function fitSalesOrderLineColumns(table) {
+  if (!table?.classList.contains("sales-native-lines") || table.classList.contains("purchase-receipt-lines")) return;
+  const headerCells = [...(table.tHead?.rows?.[0]?.cells || [])];
+  const weights = new Map([
+    ["sale-col-grip", 2], ["sale-col-line-number", 4], ["sale-col-description", 24],
+    ["sale-col-variant", 10], ["sale-col-promotion-offer", 12],
+    ["sale-col-packaging-type", 20], ["sale-col-quantity", 12], ["sale-col-unit-price", 11], ["sale-col-unit-cost", 9],
+    ["sale-col-margin", 8], ["sale-col-margin-percent", 8], ["sale-col-taxes", 10],
+    ["sale-col-discount", 8], ["sale-col-tax-excluded", 9], ["sale-col-tax-included", 9],
+    ["sale-col-amount", 13], ["sale-col-actions", 3],
+  ]);
+  const visibleCells = headerCells.filter((cell) => !cell.hidden);
+  const totalWeight = visibleCells.reduce((total, cell) => {
+    const className = [...cell.classList].find((name) => weights.has(name));
+    return total + (weights.get(className) || 1);
+  }, 0);
+  if (!totalWeight) return;
+  visibleCells.forEach((cell) => {
+    const className = [...cell.classList].find((name) => weights.has(name));
+    const weight = weights.get(className) || 1;
+    cell.style.setProperty("width", `${(weight / totalWeight * 100).toFixed(4)}%`, "important");
+  });
+}
+
 function applySavedColumnVisibility(table = currentListTable()) {
+  applySharedOrderLineLayout(pageContent);
+  applyPurchaseDiscountVisibility();
   if (!table) return;
   const key = columnVisibilityKey();
   if (key === "rfq" || key === "orders") migratePurchaseDashboardColumns();
+  if (key === "sales-order-lines" || key === "purchase-order-lines") migrateSharedOrderLineColumns();
   if (key === "purchase-order-lines") migratePurchaseOrderLineColumns();
+  if (key === "sales-order-lines") migrateSalesOrderLineColumns();
   if (key === "inventory-stock") migrateInventoryStockSplitColumns();
   const visible = state.columnVisibility[key] || defaultColumnVisibility(key);
   const columns = listColumnItems(table);
-  columns.forEach(({ index, label }) => {
+  columns.forEach(({ index, label, selector }) => {
     const token = columnVisibilityToken(key, index, label);
-    const shown = !Array.isArray(visible) || visible.includes(token);
-    const head = table.tHead?.rows?.[0]?.cells[index];
-    if (head) head.hidden = !shown;
-    [...table.tBodies].forEach((body) => [...body.rows].forEach((row) => {
-      if (row.classList.contains("sale-special-line") || row.classList.contains("purchase-special-line")) return;
-      const cell = row.cells[index];
-      if (cell && !cell.hasAttribute("colspan")) cell.hidden = !shown;
-    }));
+    const oldLabel = ({ "Product Description": "Description", Variant: "Product Variant", Packaging: "Packaging Type", Packing: "Unit", Carton: "Packing", Sack: "Packing", "Total Amount TK": "Total Amount", "Total Amount": "Amount" })[label];
+    const legacyToken = oldLabel ? columnVisibilityToken(key, index, oldLabel) : "";
+    const shown = !Array.isArray(visible) || visible.includes(token) || Boolean(legacyToken && visible.includes(legacyToken));
+    if (selector && ["sales-order-lines", "purchase-order-lines"].includes(key)) {
+      table.querySelectorAll(`thead ${selector}, tbody ${selector}`).forEach((cell) => { cell.hidden = !shown; });
+    } else {
+      const head = table.tHead?.rows?.[0]?.cells[index];
+      if (head) head.hidden = !shown;
+      [...table.tBodies].forEach((body) => [...body.rows].forEach((row) => {
+        if (row.classList.contains("sale-special-line") || row.classList.contains("purchase-special-line")) return;
+        const cell = row.cells[index];
+        if (cell && !cell.hasAttribute("colspan")) cell.hidden = !shown;
+      }));
+    }
   });
+  syncDiscountCommissionSummary();
+  if (["sales-order-lines", "purchase-order-lines"].includes(key)) {
+    const physicalColumnCount = [...(table.tHead?.rows?.[0]?.cells || [])].reduce((count, cell) => count + (cell.hidden ? 0 : cell.colSpan || 1), 0);
+    table.querySelectorAll(".purchase-action-row > td").forEach((cell) => { cell.colSpan = physicalColumnCount; });
+    table.querySelectorAll("tbody .sale-special-line, tbody .purchase-special-line").forEach((row) => {
+      const merged = [...row.cells].find((cell) => cell.hasAttribute("colspan"));
+      const fixedCells = row.querySelectorAll(".sale-line-grip-cell, .sale-line-number, .sale-action-cell").length;
+      if (merged) merged.colSpan = Math.max(1, physicalColumnCount - fixedCells);
+    });
+    fitSalesOrderLineColumns(table);
+  }
+}
+
+function migrateSharedOrderLineColumns() {
+  const versionKey = "odooSharedOrderLineColumnsVersion";
+  try {
+    if (localStorage.getItem(versionKey) === "3") return;
+    const saved = JSON.parse(localStorage.getItem("odooColumnVisibility") || "{}");
+    ["sales-order-lines", "purchase-order-lines"].forEach((page) => {
+      saved[page] = defaultColumnVisibility(page);
+    });
+    state.columnVisibility = { ...state.columnVisibility, ...saved };
+    localStorage.setItem("odooColumnVisibility", JSON.stringify(state.columnVisibility));
+    localStorage.setItem(versionKey, "3");
+  } catch { /* Preserve current columns if browser storage is unavailable. */ }
 }
 
 function migrateInventoryStockSplitColumns() {
@@ -8195,11 +9603,12 @@ function toggleColumnChooser(button) {
   const menu = document.createElement("div");
   const orderLineColumns = ["sales-order-lines", "purchase-order-lines"].includes(key);
   menu.className = `column-popover${orderLineColumns ? " sales-line-column-popover" : ""}`;
+  const discountVisibility = state.purchaseEditor ? `<div class="column-popover-extra"><span>SUMMARY</span><label><input type="checkbox" data-purchase-discount-visibility ${purchaseDiscountVisible() ? "checked" : ""}><span>Discount (${purchaseDiscountRateForEditor().toLocaleString("en-US", { maximumFractionDigits: 2 })}%)</span></label></div>` : "";
   menu.innerHTML = `<strong>${orderLineColumns ? "Customize View" : "Optional Columns"}</strong>${columns.map(({ index, label }) => {
     const token = columnVisibilityToken(key, index, label);
     const checked = !Array.isArray(saved) || saved.includes(token);
     return `<label><input type="checkbox" data-column-index="${index}" data-column-label="${escapeHtml(label)}" ${checked ? "checked" : ""}><span>${escapeHtml(label)}</span></label>`;
-  }).join("")}${["activities", "inventory-stock"].includes(state.page) ? `<button class="column-reset" type="button" data-action="add-custom-column">＋ Add Custom Field</button>` : `<button class="column-reset" type="button" data-action="reset-columns">Reset to default</button>`}`;
+  }).join("")}${discountVisibility}${["activities", "inventory-stock"].includes(state.page) ? `<button class="column-reset" type="button" data-action="add-custom-column">＋ Add Custom Field</button>` : `<button class="column-reset" type="button" data-action="reset-columns">Reset to default</button>`}`;
   const host = orderLineColumns
     ? document.body
     : button.closest(".list-toolbar-right, .purchase-tabs-toolbar");
@@ -8293,6 +9702,9 @@ function saveSettings() {
     else if (field.type === "number") nextSettings[field.dataset.setting] = Number(field.value || 0);
     else nextSettings[field.dataset.setting] = field.value;
   });
+  nextSettings.purchaseDiscountRate = Math.max(0, Math.min(100, Number(nextSettings.purchaseDiscountRate) || 0));
+  delete nextSettings.purchaseCommissionRate;
+  delete nextSettings.purchaseCommissionDefaultMode;
   state.settings = nextSettings;
   try {
     localStorage.setItem("odooFmcgSettings", JSON.stringify(nextSettings));
@@ -8363,7 +9775,7 @@ function toggleMenu(button, menuName) {
       return group.some((candidate) => Boolean(candidate.page));
     });
   }
-  menuPopover.innerHTML = items.map((item) => item.divider ? '<div class="menu-separator"></div>' : item.header ? `<div class="menu-heading">${escapeHtml(item.label)}</div>` : `<button type="button" data-navigate="${item.page}" class="${state.page === item.page ? "is-current" : ""}"><span class="menu-dot"></span>${escapeHtml(item.label)}</button>`).join("");
+  menuPopover.innerHTML = items.map((item) => item.divider ? '<div class="menu-separator"></div>' : item.header ? `<div class="menu-heading">${escapeHtml(item.label)}</div>` : `<button type="button" data-navigate="${item.page}" ${item.settingsSection ? `data-settings-section="${escapeHtml(item.settingsSection)}"` : ""} class="${state.page === item.page && (!item.settingsSection || state.settingsSection === item.settingsSection) ? "is-current" : ""}"><span class="menu-dot"></span>${escapeHtml(item.label)}</button>`).join("");
   menuPopover.dataset.menu = menuName;
   menuPopover.style.left = `${Math.min(rect.left, window.innerWidth - 225)}px`;
   menuPopover.hidden = false;
@@ -8372,7 +9784,10 @@ function toggleMenu(button, menuName) {
 
 menuPopover.addEventListener("click", (event) => {
   const navigate = event.target.closest("button[data-navigate]");
-  if (navigate) setPage(navigate.dataset.navigate);
+  if (navigate) {
+    setPage(navigate.dataset.navigate);
+    if (navigate.dataset.settingsSection) { state.settingsSection = navigate.dataset.settingsSection; render(); }
+  }
 });
 
 function openModal(content, narrow = false) {
@@ -8387,6 +9802,7 @@ function openModal(content, narrow = false) {
 function closeModal() {
   modalRoot.innerHTML = "";
   modalRoot.classList.remove("purchase-catalog-open");
+  modalRoot.classList.remove("purchase-receipt-error-open");
   state.purchaseCatalog = null;
 }
 
@@ -8444,16 +9860,21 @@ function openUserPreferences() {
 function openOrderModal(orderId = null, prefillProductId = null, prefill = {}) {
   const order = purchaseOrders.find((item) => item.id === Number(orderId));
   const prefillProduct = prefillProductId ? salesProducts.find((item) => item.id === Number(prefillProductId)) : null;
+  clearPurchaseOrderEditorAutosave();
   state.purchaseEditor = { id: order?.id || null, vendor: order?.vendor || prefill.vendor || "", vendorContactId: order?.vendorContactId || prefill.contactId || null, returnPage: state.page, prefillLines: Array.isArray(prefill.lines) ? prefill.lines : null, cartPrefill: Boolean(prefill.cartPrefill), prefillLine: prefillProduct ? { sku: prefillProduct.sku, qty: 1, uom: prefillProduct.stockUom, price: prefillProduct.purchasePrice ?? prefillProduct.cost ?? 0 } : null };
   state.receiptEditor = null;
   state.purchaseTab = "products";
   state.purchaseTaxMode = "excluded";
   state.purchaseFavorite = Boolean(order?.favorite);
+  persistLastRoute({ historyMode: "replace" });
   closeModal();
   render();
+  persistPurchaseOrderEditorAutosave();
 }
 
 function productUnitConversions(product) {
+  const configuration = productInventoryConfiguration(product);
+  if (Array.isArray(configuration?.unitConversions) && configuration.unitConversions.length) return configuration.unitConversions;
   if (Array.isArray(product?.unitConversions)) return product.unitConversions;
   const stockUom = product?.stockUom || "Piece";
   const legacy = [...new Set([...(product?.saleUnits || []), ...state.packRules.filter((rule) => rule.product === product?.name || rule.sku === product?.sku).map((rule) => rule.purchasePack)])]
@@ -8462,6 +9883,24 @@ function productUnitConversions(product) {
     const rule = state.packRules.find((item) => (item.product === product?.name || item.sku === product?.sku) && item.purchasePack === unit);
     return { unit, quantity: product?.unitFactors?.[unit] ?? rule?.quantity ?? "", purchaseEnabled: true, saleEnabled: (product?.saleUnits || []).includes(unit), allowFraction: false };
   });
+}
+
+function productInventoryConfiguration(product) {
+  const configurationId = String(product?.productConfigurationId || "");
+  const configurations = state.inventoryConfig?.productConfigurations;
+  if (!Array.isArray(configurations)) return null;
+  return (configurationId && configurations.find((configuration) => String(configuration.id) === configurationId))
+    || configurations.find((configuration) => String(configuration.migratedFromProduct || "") === String(product?.sku || product?.id || ""))
+    || null;
+}
+
+function productConfiguredBasePrice(product, flow = "sale") {
+  const configuration = productInventoryConfiguration(product);
+  const candidates = flow === "purchase"
+    ? [configuration?.cost, product?.purchasePrice, product?.cost]
+    : [configuration?.price, product?.price];
+  const prices = candidates.map((value) => value === undefined || value === null || String(value).trim() === "" ? NaN : Number(value)).filter(Number.isFinite);
+  return prices.find((price) => price > 0) ?? prices[0] ?? 0;
 }
 
 function suggestedProductCategory(name = "") {
@@ -8531,11 +9970,73 @@ function productUnitFactor(product, unit) {
   return Number.isFinite(factor) && factor > 0 ? factor : null;
 }
 
+function orderLinePackingLabel(product, kind) {
+  if (!product) return "N/A";
+  const carton = kind === "carton";
+  const unitPattern = carton ? /carton|\bctn\b/i : /sack|seck|\bbag\b|বস্তা/i;
+  const configuredUnits = [
+    ...productUnitConversions(product).map((row) => row?.unit), product.purchaseUom, product.packUom,
+    ...(product.saleUnits || []), ...Object.keys(product.unitFactors || {}),
+  ].filter(Boolean);
+  const packUnit = configuredUnits.find((unit) => unitPattern.test(String(unit)));
+  let factor = packUnit ? productUnitFactor(product, packUnit) : null;
+  let baseUnit = product.stockUom || "Piece";
+  if (!factor) {
+    const configuration = productInventoryConfiguration(product);
+    const notes = String(product.packNote || product.unitDescription || configuration?.packNote || "");
+    const matches = [...notes.matchAll(/(?:1\s*)?(carton|ctn|sack|bag)\s*=\s*([\d,.]+)\s*([\p{L}]+)/giu)];
+    const match = matches.find((entry) => unitPattern.test(entry[1]));
+    if (match) {
+      factor = Number(match[2].replace(/,/g, ""));
+      baseUnit = match[3];
+    }
+  }
+  if (!Number.isFinite(Number(factor)) || Number(factor) <= 0) return "N/A";
+  const factorText = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 }).format(Number(factor));
+  const baseLabel = /^(?:packets?)$/i.test(String(baseUnit)) ? "Pack" : productUnitDisplayLabel(baseUnit);
+  return `1 ${carton ? "CTN" : "Sack"} = ${factorText} ${baseLabel}`;
+}
+
 function productSalesUnitPrice(product, unit) {
-  const conversion = productUnitConversions(product).find((item) => String(item.unit || "").trim().toLowerCase() === String(unit || "").trim().toLowerCase());
-  const override = conversion?.salePrice;
-  if (override !== undefined && override !== null && String(override).trim() !== "") return Number(override);
-  return Number(product?.price || 0) * Number(productUnitFactor(product, unit) || 1);
+  return productUnitPrice(product, unit, "sale");
+}
+
+function productUnitDisplayLabel(unit) {
+  const value = String(unit || "").trim();
+  if (/^cartons?$/i.test(value)) return "CTN";
+  if (/^(pieces?|pcs?|units?)$/i.test(value)) return "Pcs";
+  if (/^(sacks?|bags?)$/i.test(value)) return "Sack";
+  if (/^(kilograms?|kgs?)$/i.test(value)) return "KG";
+  if (/^(grams?|gms?|g)$/i.test(value)) return "GM";
+  return value;
+}
+
+function orderLinePackagingCategory(unit) {
+  const value = String(unit || "").trim();
+  if (/carton|\bctn\b/i.test(value)) return "carton";
+  if (/sacks?|seck|\bbags?\b|বস্তা/i.test(value)) return "sack";
+  if (/packs?|packets?|pouches?|\bpkt\b/i.test(value)) return "pack";
+  return "";
+}
+
+function orderLinePackagingLabel(unit) {
+  const type = orderLinePackagingCategory(unit);
+  if (type === "carton") return "Carton";
+  if (type === "sack") return "Sack";
+  if (type === "pack") return "Pack";
+  return productUnitDisplayLabel(unit);
+}
+
+function productDefaultOrderUnit(product, flow = "sale") {
+  const preferred = productDefaultUnit(product, flow);
+  if (!product) return preferred;
+  if (orderLinePackagingCategory(preferred) && Number(productUnitFactor(product, preferred)) > 0) return preferred;
+  const configuredPackage = productUnits(product, flow).find((unit) => orderLinePackagingCategory(unit) && Number(productUnitFactor(product, unit)) > 0);
+  return configuredPackage || preferred;
+}
+
+function formatProductUnitText(text) {
+  return String(text || "").replace(/\bcartons?\b/gi, "CTN").replace(/\bpieces?\b/gi, "Pcs");
 }
 
 function productUnitConversionPreview(product, quantity, unit) {
@@ -8548,9 +10049,10 @@ function productUnitConversionPreview(product, quantity, unit) {
     .find((candidate) => candidate && String(candidate).toLowerCase() !== String(stockUnit).toLowerCase() && productUnitFactor(product, candidate));
   const packageFactor = packageUnit ? productUnitFactor(product, packageUnit) : null;
   const formatQuantity = (value) => new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 }).format(value);
+  const stockUnitLabel = productUnitDisplayLabel(stockUnit);
   return packageFactor
-    ? `${formatQuantity(stockQuantity)} ${stockUnit} · ${formatQuantity(stockQuantity / packageFactor)} ${packageUnit}`
-    : `${formatQuantity(stockQuantity)} ${stockUnit}`;
+    ? `${formatQuantity(stockQuantity)} ${stockUnitLabel} · ${formatQuantity(stockQuantity / packageFactor)} ${productUnitDisplayLabel(packageUnit)}`
+    : `${formatQuantity(stockQuantity)} ${stockUnitLabel}`;
 }
 
 function productUnits(product, flow = "sale") {
@@ -8562,6 +10064,20 @@ function productUnits(product, flow = "sale") {
   return [...new Set([base, ...legacy.filter((unit) => unit !== base), ...configured, ...oldPurchase].filter(Boolean))];
 }
 
+function productDefaultUnit(product, flow = "sale") {
+  if (!product) return "Piece";
+  const units = productUnits(product, flow);
+  const configuration = productInventoryConfiguration(product);
+  const configuredUnit = String(flow === "purchase"
+    ? configuration?.purchaseUom || product.purchaseUom || ""
+    : product.saleUom || configuration?.purchaseUom || product.purchaseUom || "").trim();
+  return units.find((unit) => String(unit).trim().toLowerCase() === configuredUnit.toLowerCase())
+    || units.find((unit) => String(unit).trim().toLowerCase() === String(product.stockUom || "Piece").trim().toLowerCase())
+    || units[0]
+    || product.stockUom
+    || "Piece";
+}
+
 function productUnitAllowsFraction(product, unit) {
   const conversion = productUnitConversions(product).find((item) => String(item.unit || "").trim().toLowerCase() === String(unit || "").trim().toLowerCase());
   if (conversion?.allowFraction !== undefined) return Boolean(conversion.allowFraction);
@@ -8569,22 +10085,34 @@ function productUnitAllowsFraction(product, unit) {
 }
 
 function productUnitPrice(product, unit, flow = "sale") {
+  if (!product) return 0;
+  const configuration = productInventoryConfiguration(product);
   const conversion = productUnitConversions(product).find((item) => String(item.unit || "").trim().toLowerCase() === String(unit || "").trim().toLowerCase());
   const raw = flow === "purchase" ? conversion?.purchasePrice : conversion?.salePrice;
   const specific = Number(raw);
+  const purchaseUnit = String(configuration?.purchaseUom || product?.purchaseUom || "").trim().toLowerCase();
+  const selectedUnit = String(unit || "").trim().toLowerCase();
+  const stockUnit = String(configuration?.stockUom || product?.stockUom || "Piece").trim().toLowerCase();
+  const isMainPurchaseUnit = purchaseUnit && selectedUnit === purchaseUnit;
+  const packagePrices = [configuration?.purchaseUnitPrice, product?.purchaseUnitPrice]
+    .map((value) => value === undefined || value === null || String(value).trim() === "" ? NaN : Number(value))
+    .filter(Number.isFinite);
+  const configuredPurchasePackagePrice = packagePrices.find((price) => price > 0) ?? packagePrices[0] ?? 0;
+  const basePrice = productConfiguredBasePrice(product, flow);
+  const unitFactor = Number(productUnitFactor(product, unit) || 1);
   if (raw !== undefined && raw !== null && String(raw).trim() !== "" && Number.isFinite(specific) && specific >= 0) {
-    const purchaseUnit = String(product?.purchaseUom || "").trim().toLowerCase();
-    const selectedUnit = String(unit || "").trim().toLowerCase();
-    const configuredPackagePrice = Number(product?.purchaseUnitPrice);
-    // Product Configuration keeps the canonical purchase package price. Prefer it
-    // when an old conversion row still contains zero for that same purchase unit.
-    if (flow === "purchase" && specific === 0 && configuredPackagePrice > 0 && purchaseUnit && selectedUnit === purchaseUnit) {
-      return configuredPackagePrice;
+    if (specific === 0 && basePrice > 0) {
+      if (flow === "purchase" && isMainPurchaseUnit && Number.isFinite(configuredPurchasePackagePrice) && configuredPurchasePackagePrice > 0) {
+        return configuredPurchasePackagePrice;
+      }
+      return basePrice * unitFactor;
     }
     return specific;
   }
-  const basePrice = Number(flow === "purchase" ? (product?.purchasePrice ?? product?.cost ?? 0) : (product?.price ?? 0));
-  return basePrice * (productUnitFactor(product, unit) || 1);
+  if (flow === "purchase" && isMainPurchaseUnit && Number.isFinite(configuredPurchasePackagePrice) && configuredPurchasePackagePrice > 0) {
+    return configuredPurchasePackagePrice;
+  }
+  return basePrice * unitFactor;
 }
 
 function purchaseUnits(product) { return productUnits(product, "purchase"); }
@@ -8599,11 +10127,66 @@ function vendorBillForPurchaseOrder(orderId) {
   return state.invoices.find((invoice) => Number(invoice.purchaseOrderId) === Number(orderId) && invoice.kind === "in_invoice" && !["Cancelled", "Reversed"].includes(invoice.status)) || null;
 }
 
+function purchaseOrderQualityLines(order) {
+  const goods = new Map();
+  (order?.lines || []).forEach((line) => {
+    if (line.type || !line.sku) return;
+    const product = salesProducts.find((item) => item.sku === line.sku || item.name === line.product);
+    if (!product || inventoryStockProductType(product) !== "Goods") return;
+    const unit = product.stockUom || "Piece";
+    const factor = purchaseUnitFactor(product, line.uom || unit);
+    const existing = goods.get(String(line.sku)) || { sku: line.sku, product: product.name || line.product || line.sku, unit, orderedQty: 0, conversionMissing: false };
+    if (!factor) existing.conversionMissing = true;
+    else existing.orderedQty += Number(line.qty || 0) * factor;
+    goods.set(String(line.sku), existing);
+  });
+  return [...goods.values()].map((line) => {
+    const product = salesProducts.find((item) => item.sku === line.sku);
+    const receivedQty = line.conversionMissing ? 0 : (state.purchaseReceipts || [])
+      .filter((receipt) => Number(receipt.orderId) === Number(order.id) && receipt.status === "Done")
+      .flatMap((receipt) => receipt.lines || [])
+      .filter((receivedLine) => receivedLine.sku === line.sku)
+      .reduce((sum, receivedLine) => sum + Number(receivedLine.qty || 0) * Number(purchaseUnitFactor(product, receivedLine.uom || product.stockUom) || 0), 0);
+    return { ...line, receivedQty };
+  });
+}
+
+function purchaseOrderNeedsQualityCheck(order) {
+  return purchaseOrderQualityLines(order).length > 0;
+}
+
+function purchaseOrderFullyReceived(order) {
+  const lines = purchaseOrderQualityLines(order);
+  return lines.length > 0 && lines.every((line) => !line.conversionMissing && line.orderedQty > 0 && line.receivedQty + 0.000001 >= line.orderedQty);
+}
+
+function purchaseOrderQualitySignature(order) {
+  return purchaseOrderQualityLines(order)
+    .map((line) => `${line.sku}:${line.unit}:${Number(line.receivedQty || 0).toFixed(4)}`)
+    .sort()
+    .join("|");
+}
+
+function purchaseOrderQualityPassed(order) {
+  if (!purchaseOrderNeedsQualityCheck(order)) return true;
+  if (!purchaseOrderFullyReceived(order)) return false;
+  const check = order?.qualityCheck;
+  return check?.status === "Passed" && check.signature === purchaseOrderQualitySignature(order);
+}
+
+function purchaseOrderQualityRate(order) {
+  if (!purchaseOrderNeedsQualityCheck(order)) return 100;
+  if (!purchaseOrderFullyReceived(order)) return 0;
+  const check = order?.qualityCheck;
+  if (!check || check.signature !== purchaseOrderQualitySignature(order) || !check.lines?.length) return 0;
+  return Math.round(check.lines.filter((line) => line.result === "Pass").length / check.lines.length * 100);
+}
+
 function purchaseEmptyLineMarkup() {
   return "";
 }
 
-function sharedOrderLineCells({ context, product, productInput, detailMarkup = "", quantity = 1, quantityMin = "1", quantityStep = "1", selectedUnit = "Piece", unitMarkup = "", price = 0, taxMarkup = "", discount = 0, amount = 0, disabled = false, orderId = "", removeAction }) {
+function sharedOrderLineCells({ context, product, productInput, detailMarkup = "", quantity = 1, quantityMin = "1", quantityStep = "1", selectedUnit = "Piece", unitMarkup = "", price = 0, priceManuallySet = false, taxMarkup = "", discount = 0, amount = 0, disabled = false, orderId = "", removeAction }) {
   const isSales = context === "sales";
   const forecast = product ? salesStockForecastData(product) : { forecasted: 0 };
   const disabledAttribute = disabled ? "disabled" : "";
@@ -8612,18 +10195,39 @@ function sharedOrderLineCells({ context, product, productInput, detailMarkup = "
   const discountAttribute = isSales ? "data-sale-discount" : "data-line-discount";
   const discountDisabled = isSales && state.salesSettings.lineDiscountsEnabled === false;
   const currencyAmount = Number(amount || 0);
-  const stockButton = `<button type="button" class="sale-stock-availability-button ${product ? forecast.forecasted < 0 ? "is-negative" : "is-positive" : "is-positive"}" data-sales-stock-availability="${escapeHtml(product?.id || "")}" data-sales-stock-context="${context}" data-sales-stock-order="${escapeHtml(orderId)}" aria-label="${product ? `Availability for ${escapeHtml(product.name)}` : "Select a product to view availability"}" aria-expanded="false" title="Availability" ${product ? "" : "disabled"}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 12.5h12M3 10.5l3-3 2 1.7 4-5"/><path d="M9.5 4.2H12v2.5"/></svg></button>`;
+  const stockButton = `<button type="button" class="sale-stock-availability-button ${product ? forecast.forecasted < 0 ? "is-negative" : "is-positive" : "is-positive"}" data-sales-stock-availability="${escapeHtml(product?.id || "")}" data-sales-stock-context="${context}" data-sales-stock-order="${escapeHtml(orderId)}" aria-label="${product ? `Availability for ${escapeHtml(product.name)}` : "Select a product to view availability"}" aria-expanded="false" title="Availability" ${product ? "" : "disabled"}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3.25h14v13.5H3z"/><path d="m5 13 3-3.5 2.5 2 4.5-5.25M12.5 6.25H15v2.5"/></svg></button>`;
+  const purchaseHistoryButton = !isSales ? `<button type="button" class="purchase-history-trigger" data-purchase-history="${escapeHtml(product?.sku || "")}" data-purchase-history-order="${escapeHtml(orderId)}" aria-label="Purchase History${product ? ` for ${escapeHtml(product.name)}` : ""}" title="Purchase History" ${product?.sku ? "" : "disabled"}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.1 5.2A5.5 5.5 0 1 1 2.5 8"/><path d="M1.9 2.9v3.2h3.2M8 4.2v4l2.4 1.4"/></svg></button>` : "";
   const deleteIcon = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 5h9M6 5V3.5h4V5m-5.5 0 .6 8h5.8l.6-8M6.7 7.2v3.9m2.6-3.9v3.9"/></svg>`;
   return {
-    product: `<td class="sale-product-cell shared-order-line-product">${productInput}<div class="shared-order-line-detail">${detailMarkup}</div></td>`,
-    quantity: `<td class="sale-quantity-cell"><div class="sale-quantity-control"><input ${quantityAttribute} type="number" min="${escapeHtml(quantityMin)}" step="${escapeHtml(quantityStep)}" value="${escapeHtml(quantity)}" aria-label="Quantity" ${disabledAttribute}>${stockButton}</div></td>`,
-    unit: `<td class="sale-unit-cell">${unitMarkup}</td>`,
-    price: `<td class="sale-price-cell"><input ${priceAttribute} type="number" min="0" step="any" value="${escapeHtml(price)}" aria-label="Unit price in BDT" ${disabledAttribute}></td>`,
-    tax: `<td class="sale-tax-cell">${taxMarkup}</td>`,
-    discount: `<td class="sale-discount-cell"><input class="sales-line-discount" ${discountAttribute} type="number" min="0" max="100" step="0.01" value="${escapeHtml(discount)}" aria-label="Discount percentage" ${disabledAttribute || discountDisabled ? "disabled" : ""}></td>`,
-    amount: `<td class="sale-line-subtotal sale-amount-cell purchase-line-subtotal">${salesCurrency(currencyAmount)}</td>`,
-    action: `<td class="sale-action-cell"><button type="button" class="soft-icon-button shared-order-line-delete" data-action="${escapeHtml(removeAction)}" aria-label="Delete product line" title="Delete line" ${disabledAttribute}>${deleteIcon}</button></td>`,
+    product: `<td class="sale-product-cell sale-col-description shared-order-line-product">${productInput}<div class="shared-order-line-detail">${detailMarkup}</div></td>`,
+    packaging: `<td class="sale-packaging-type-cell sale-col-packaging-type">${unitMarkup}</td>`,
+    quantity: `<td class="sale-quantity-cell sale-col-quantity"><div class="sale-quantity-control">${stockButton}<input ${quantityAttribute} type="number" min="${escapeHtml(quantityMin)}" step="${escapeHtml(quantityStep)}" value="${escapeHtml(quantity)}" aria-label="Quantity" ${disabledAttribute}></div></td>`,
+    price: `<td class="sale-price-cell sale-col-unit-price">${isSales ? `<input ${priceAttribute} data-price-manually-set="${priceManuallySet ? "true" : "false"}" type="number" min="0" step="any" value="${escapeHtml(price)}" aria-label="Unit price in BDT" ${disabledAttribute}>` : `<div class="purchase-price-history-control"><input ${priceAttribute} data-price-manually-set="${priceManuallySet ? "true" : "false"}" type="number" min="0" step="any" value="${escapeHtml(price)}" aria-label="Unit price in BDT" ${disabledAttribute}>${purchaseHistoryButton}</div>`}</td>`,
+    tax: `<td class="sale-tax-cell sale-col-taxes">${taxMarkup}</td>`,
+    discount: `<td class="sale-discount-cell sale-col-discount"><input class="sales-line-discount" ${discountAttribute} type="number" min="0" max="100" step="0.01" value="${escapeHtml(discount)}" aria-label="Discount percentage" ${disabledAttribute || discountDisabled ? "disabled" : ""}></td>`,
+    amount: `<td class="sale-line-subtotal sale-amount-cell sale-col-amount purchase-line-subtotal">${isSales ? salesLineAmountMarkup(currencyAmount) : salesCurrency(currencyAmount)}</td>`,
+    action: `<td class="sale-action-cell sale-col-actions"><button type="button" class="soft-icon-button shared-order-line-delete" data-action="${escapeHtml(removeAction)}" aria-label="Delete product line" title="Delete line" ${disabledAttribute}>${deleteIcon}</button></td>`,
   };
+}
+
+function sharedOrderLineSpecialMarkup({ context, type, description = "", readonly = false, lineNumber = "" }) {
+  const purchase = context === "purchase";
+  const disabled = readonly ? "disabled" : "";
+  const lineAttribute = purchase ? "data-purchase-line-number" : "data-sale-line-number";
+  const descriptionAttribute = purchase ? "data-purchase-description" : "data-sale-description";
+  const contextClass = purchase ? "purchase-special-line" : "";
+  const deleteAction = purchase ? "remove-order-line" : "remove-sale-line";
+  const placeholder = type === "section" ? "Section title" : "Enter a description...";
+  return `<tr class="sale-special-line sale-${type} ${contextClass}" data-line-type="${type}"><td class="sale-line-grip-cell"><span class="sales-line-grip is-static" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span></td><td class="sale-line-number" ${lineAttribute}>${escapeHtml(lineNumber)}</td><td colspan="12" class="sale-special-line-description-cell"><input ${descriptionAttribute} type="text" value="${escapeHtml(description)}" placeholder="${placeholder}" aria-label="${type === "section" ? "Section title" : "Order note"}" ${disabled}></td><td class="sale-action-cell sale-col-actions"><button type="button" class="soft-icon-button shared-order-line-delete" data-action="${deleteAction}" aria-label="Delete line" title="Delete line" ${disabled}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 5h9M6 5V3.5h4V5m-5.5 0 .6 8h5.8l.6-8M6.7 7.2v3.9m2.6-3.9v3.9"/></svg></button></td></tr>`;
+}
+
+function renderSharedOrderLineHeader(_context, { lineNumbers = true } = {}) {
+  return `<thead><tr><th class="sale-col-grip" aria-label="Reorder lines"></th>${lineNumbers ? `<th class="sale-col-line-number">SL.#</th>` : ""}<th class="sale-col-description">Product Description</th><th class="sale-col-variant">Variant</th><th class="sale-col-promotion-offer">Promotion Offer</th><th class="sale-col-packaging-type">Packaging</th><th class="sale-col-quantity">Quantity</th><th class="sale-col-unit-price">Unit Price</th><th class="sale-col-unit-cost">Unit Cost</th><th class="sale-col-taxes">Taxes</th><th class="sale-col-discount">Disc.%</th><th class="sale-col-tax-excluded">Tax Excl.</th><th class="sale-col-tax-included">Tax Incl.</th><th class="sale-col-amount money-cell">Total Amount TK</th><th class="sale-col-actions"><div class="sales-line-columns-anchor"><button class="sales-line-column-button" type="button" data-action="configure-columns" aria-label="Customize order line columns" title="Customize view"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/><circle cx="7" cy="5" r="2"/><circle cx="13" cy="10" r="2"/><circle cx="8" cy="15" r="2"/></svg></button></div></th></tr></thead>`;
+}
+
+function renderSharedOrderLinePanel({ active = false, panelAttribute = "", tbodyId, rows = "", editable = true, actions = [], summaryMarkup = "" }) {
+  const footer = editable ? `<tfoot class="purchase-line-footer"><tr class="purchase-action-row"><td colspan="15"><div class="sales-line-actions">${actions.map(({ label, action }) => `<button type="button" data-action="${escapeHtml(action)}">${escapeHtml(label)}</button>`).join("")}</div></td></tr></tfoot>` : "";
+  return `<section class="sales-tab-panel sales-order-lines-panel shared-order-lines-panel ${active ? "is-active" : ""}" ${panelAttribute}><div class="sale-lines-scroll"><table class="order-lines shared-line-item-table sale-order-lines sales-native-lines" data-line-numbers="true">${renderSharedOrderLineHeader("shared", { lineNumbers: true })}<tbody id="${tbodyId}">${rows}</tbody>${footer}</table></div>${summaryMarkup}</section>`;
 }
 
 function syncPurchaseEmptyLine() {
@@ -8636,28 +10240,31 @@ function syncPurchaseEmptyLine() {
 function purchaseLineMarkup(line = {}, readonly = false) {
   const disabled = readonly ? "disabled" : "";
   if (line.type === "section" || line.type === "note") {
-    return `<tr class="purchase-special-line ${line.type === "note" ? "purchase-note" : ""}" data-line-type="${line.type}"><td class="sale-line-grip-cell"><span class="sales-line-grip is-static" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span></td><td colspan="13"><input data-purchase-description type="text" value="${escapeHtml(line.description || "")}" placeholder="${line.type === "section" ? "Section title" : "Add a note..."}" aria-label="${line.type === "section" ? "Section title" : "Purchase note"}" ${disabled}></td><td class="sale-action-cell"><button type="button" class="soft-icon-button shared-order-line-delete" data-action="remove-order-line" aria-label="Delete line" title="Delete line" ${disabled}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 5h9M6 5V3.5h4V5m-5.5 0 .6 8h5.8l.6-8M6.7 7.2v3.9m2.6-3.9v3.9"/></svg></button></td></tr>`;
+    return sharedOrderLineSpecialMarkup({ context: "purchase", type: line.type, description: line.description || "", readonly });
   }
   const selected = salesProducts.find((item) => item.name === line.product || item.sku === line.sku) || (line.blank ? null : selectableProductRecords(null, "purchase")[0] || null);
   const selectableProducts = selectableProductRecords(selected, "purchase");
-  const selectedUnit = line.uom || selected?.stockUom || "Piece";
-  const units = selected ? purchaseUnits(selected) : [selectedUnit];
+  const selectedUnit = line.uom || (selected ? productDefaultOrderUnit(selected, "purchase") : "Piece");
+  const units = selected ? [...new Set([...purchaseUnits(selected), selectedUnit])] : [selectedUnit];
   const decimal = purchaseUnitAllowsFraction(selectedUnit, selected);
-  const cost = line.price ?? selected?.purchasePrice ?? selected?.cost ?? 0;
+  const configuredCost = selected ? productUnitPrice(selected, selectedUnit, "purchase") : 0;
+  const savedCost = line.price == null ? null : Number(line.price);
+  const cost = savedCost === null || (!readonly && !line.priceManuallySet && savedCost === 0 && configuredCost > 0) ? configuredCost : savedCost;
   const taxId = line.taxId || selected?.purchaseTaxId || null;
   const tax = (state.invoiceConfig.taxes || []).find((item) => item.id === Number(taxId) && item.active);
   const discount = Number(line.discount || 0);
   const amounts = calculateInvoiceLineAmounts(Number(line.qty ?? 1), Number(cost) * (1 - discount / 100), tax);
-  const amount = line.amount ?? amounts.subtotal + amounts.taxAmount;
+  const amount = state.purchaseTaxMode === "included" ? amounts.subtotal + amounts.taxAmount : amounts.subtotal;
   const costPrice = Number(selected?.cost || cost);
   const margin = (Number(cost) * (1 - discount / 100)) - costPrice;
   const grip = `<td class="sale-line-grip-cell"><button type="button" class="sales-line-grip" data-sales-line-grip aria-label="Move purchase line" title="Drag to reorder${readonly ? " (read only)" : ""}" draggable="${!readonly}" ${disabled}><i></i><i></i><i></i><i></i><i></i><i></i></button></td>`;
-  const productInput = `<select class="sale-product-select" data-purchase-product aria-label="Product" ${disabled}><option value="" ${selected ? "" : "selected"}>Select a product...</option>${selectableProducts.map((item) => `<option value="${item.id}" ${item.id === selected?.id ? "selected" : ""}>${escapeHtml(item.name)}</option>`).join("")}</select>`;
-  const skuAlreadyInName = Boolean(selected?.sku && String(selected.name || "").toLowerCase().startsWith(`[${String(selected.sku).toLowerCase()}]`));
-  const detailMarkup = `<small class="purchase-product-note" ${skuAlreadyInName || !selected?.sku ? "hidden" : ""}>${escapeHtml(selected?.sku || "")}</small><small class="purchase-product-note purchase-product-pack-note" ${selected?.packNote ? "" : "hidden"}>${escapeHtml(selected?.packNote || "")}</small>`;
-  const unitMarkup = `<select class="purchase-unit-select" data-line-uom data-current-unit="${escapeHtml(selectedUnit)}" aria-label="Purchase unit" ${disabled}>${units.map((unit) => { const factor = selected && purchaseUnitFactor(selected, unit); return `<option value="${escapeHtml(unit)}" ${unit === selectedUnit ? "selected" : ""} ${factor || !selected ? "" : "disabled"}>${escapeHtml(unit)}${factor || !selected ? "" : " · configure pack"}</option>`; }).join("")}</select><small class="sales-line-conversion" data-purchase-conversion-preview>${escapeHtml(selected ? productUnitConversionPreview(selected, Number(line.qty ?? 1), selectedUnit) : "")}</small>`;
-  const cells = sharedOrderLineCells({ context: "purchase", product: selected, productInput, detailMarkup, quantity: line.qty ?? 1, quantityMin: decimal ? "0.001" : "1", quantityStep: decimal ? "0.001" : "1", selectedUnit, unitMarkup, price: cost, taxMarkup: `<select data-line-tax aria-label="Purchase tax" ${disabled}>${invoiceTaxOptions("in_invoice", taxId)}</select>`, discount, amount, disabled: readonly, orderId: state.purchaseEditor?.id || "", removeAction: "remove-order-line" });
-  return `<tr class="order-line purchase-line shared-order-line">${grip}${cells.product}<td class="sale-product-variant-cell">${escapeHtml(selected?.variantLabel || selected?.variant || selected?.model || selected?.productClass || "—")}</td>${cells.quantity}${cells.unit}${cells.price}<td class="sale-unit-cost-cell">${salesCurrency(costPrice)}</td><td class="sale-margin-cell">${salesCurrency(margin)}</td><td class="sale-margin-percent-cell">${amounts.subtotal > 0 ? `${(margin / amounts.subtotal * 100).toFixed(2)}%` : "0.00%"}</td>${cells.tax}${cells.discount}<td class="sale-tax-excluded-cell">${salesCurrency(amounts.subtotal)}</td><td class="sale-tax-included-cell">${salesCurrency(amounts.subtotal + amounts.taxAmount)}</td>${cells.amount}${cells.action}</tr>`;
+  const productLineName = salesProductLineName(selected);
+  const productDescription = salesProductLineDescription(selected, line);
+  const productInput = `<select class="sale-product-select" data-purchase-product aria-label="Product" title="${escapeHtml(productLineName)}" ${disabled}><option value="" ${selected ? "" : "selected"}>Select a product...</option>${selectableProducts.map((item) => `<option value="${item.id}" ${item.id === selected?.id ? "selected" : ""}>${escapeHtml(salesProductLineName(item))}</option>`).join("")}</select>`;
+  const detailMarkup = `<small class="sale-product-description">${escapeHtml(productDescription)}</small>`;
+  const unitMarkup = `<div class="sale-packaging-inline"><select class="purchase-unit-select sale-packaging-type-select" data-line-uom data-current-unit="${escapeHtml(selectedUnit)}" aria-label="Packaging type" ${disabled}>${units.map((unit) => { const factor = selected && purchaseUnitFactor(selected, unit); return `<option value="${escapeHtml(unit)}" ${unit === selectedUnit ? "selected" : ""} ${factor || !selected ? "" : "disabled"}>${escapeHtml(orderLinePackagingLabel(unit))}${factor || !selected ? "" : " · configure pack"}</option>`; }).join("")}</select><small class="sales-line-conversion" data-purchase-conversion-preview>${escapeHtml(selected ? productUnitConversionPreview(selected, Number(line.qty ?? 1), selectedUnit) : "")}</small></div>`;
+  const cells = sharedOrderLineCells({ context: "purchase", product: selected, productInput, detailMarkup, quantity: line.qty ?? 1, quantityMin: decimal ? "0.001" : "1", quantityStep: decimal ? "0.001" : "1", selectedUnit, unitMarkup, price: cost, priceManuallySet: Boolean(line.priceManuallySet), taxMarkup: `<select data-line-tax aria-label="Purchase tax" ${disabled}>${invoiceTaxOptions("in_invoice", taxId)}</select>`, discount, amount, disabled: readonly, orderId: state.purchaseEditor?.id || "", removeAction: "remove-order-line" });
+  return `<tr class="order-line sale-line purchase-line shared-order-line">${grip}<td class="sale-line-number" data-purchase-line-number></td>${cells.product}<td class="sale-product-variant-cell">${escapeHtml(selected?.variantLabel || selected?.variant || selected?.model || selected?.productClass || "—")}</td><td class="sale-promotion-status-cell sale-promotion-not-applicable">N/A</td>${cells.packaging}${cells.quantity}${cells.price}<td class="sale-unit-cost-cell">${salesCurrency(costPrice)}</td>${cells.tax}${cells.discount}<td class="sale-tax-excluded-cell">${salesCurrency(amounts.subtotal)}</td><td class="sale-tax-included-cell">${salesCurrency(amounts.subtotal + amounts.taxAmount)}</td>${cells.amount}${cells.action}</tr>`;
 }
 
 function purchasePaymentTermOptions(extra = []) {
@@ -8667,6 +10274,10 @@ function purchasePaymentTermOptions(extra = []) {
 
 function purchaseCatalogQuantity(value) {
   return new Intl.NumberFormat("en-US", { maximumFractionDigits: 3, useGrouping: false }).format(Number(value || 0));
+}
+
+function sharedCatalogCartLineDetails(quantity, unit) {
+  return `<small class="shared-catalog-cart-line-details">${escapeHtml(purchaseCatalogQuantity(quantity))} ${escapeHtml(unit || "Units")}</small>`;
 }
 
 function purchaseCatalogContext() {
@@ -8697,11 +10308,44 @@ function setPurchaseProductCartQuantity(productId, unit, quantity) {
   const qty = allowsFraction ? rawQuantity : Math.trunc(rawQuantity);
   state.purchaseProductCart = (state.purchaseProductCart || []).filter((row) => Number(row.productId) !== Number(product.id));
   if (qty > 0 && purchaseUnitFactor(product, unit)) state.purchaseProductCart.push({ productId: Number(product.id), qty, unit });
-  return persistPurchaseProductCart();
+  const saved = persistPurchaseProductCart();
+  refreshPurchaseProductCartSidebar();
+  return saved;
 }
 
 function purchaseProductCartCount() {
   return (state.purchaseProductCart || []).reduce((total, row) => total + (purchaseProductCartEntry(row.productId) ? 1 : 0), 0);
+}
+
+function purchaseProductCartSidebarMarkup() {
+  const rows = (state.purchaseProductCart || []).map((row) => {
+    const product = salesProducts.find((item) => Number(item.id) === Number(row.productId));
+    return product && Number(row.qty) > 0 && purchaseUnitFactor(product, row.unit) ? { row, product } : null;
+  }).filter(Boolean);
+  const vendorName = state.purchaseProductCartVendor || defaultPurchaseSupplier()?.name || purchaseCatalogVendorName();
+  const total = rows.reduce((sum, { row, product }) => sum + purchaseCatalogVendorPrice(product, row.unit, vendorName) * Number(row.qty), 0);
+  const lines = rows.length
+    ? rows.map(({ row, product }) => {
+      const price = purchaseCatalogVendorPrice(product, row.unit, vendorName);
+      return `<div><span>${escapeHtml(product.name)}</span><strong>${salesCurrency(price * Number(row.qty))}</strong></div>`;
+    }).join("")
+    : `<p>No products added yet.</p>`;
+  return purchaseCatalogOrderSummaryFrame({
+    title: "Purchase Cart",
+    actionMarkup: `<button type="button" data-open-purchase-product-cart>Review Cart</button>`,
+    linesMarkup: lines,
+    emptyMessage: "No products added yet.",
+    lineCount: rows.length,
+    total: salesCurrency(total),
+    extraClass: "purchase-products-cart-summary",
+  });
+}
+
+function refreshPurchaseProductCartSidebar() {
+  const summary = pageContent.querySelector(".purchase-products-cart-summary");
+  if (summary) summary.outerHTML = purchaseProductCartSidebarMarkup();
+  const count = pageContent.querySelector(".purchase-products-cart-button span");
+  if (count) count.textContent = String(purchaseProductCartCount());
 }
 
 function purchaseProductCartModalMarkup() {
@@ -8712,10 +10356,10 @@ function purchaseProductCartModalMarkup() {
   const vendorOptions = suppliers.map((supplier) => `<option value="${escapeHtml(supplier.name)}" ${supplier.name === currentSupplier?.name ? "selected" : ""}>${escapeHtml(supplier.name)}</option>`).join("");
   const lines = cart.map(({ row, product }) => {
     const price = purchaseCatalogVendorPrice(product, row.unit, currentSupplier?.name || "");
-    return `<div class="purchase-product-cart-line"><span><strong>${escapeHtml(product.name)}</strong><small>${purchaseCatalogQuantity(row.qty)} ${escapeHtml(row.unit)}${product.packNote ? ` · ${escapeHtml(product.packNote)}` : ""}</small></span><strong>${salesCurrency(price * Number(row.qty))}</strong><button type="button" data-purchase-product-cart-remove="${escapeHtml(product.id)}" aria-label="Remove ${escapeHtml(product.name)} from cart">×</button></div>`;
+    return `<div class="purchase-product-cart-line"><span><strong>${escapeHtml(product.name)}</strong>${sharedCatalogCartLineDetails(row.qty, row.unit)}</span><strong>${salesCurrency(price * Number(row.qty))}</strong><button type="button" data-purchase-product-cart-remove="${escapeHtml(product.id)}" aria-label="Remove ${escapeHtml(product.name)} from cart">×</button></div>`;
   }).join("");
   const total = cart.reduce((sum, { row, product }) => sum + purchaseCatalogVendorPrice(product, row.unit, currentSupplier?.name || "") * Number(row.qty), 0);
-  return `<header class="modal-header purchase-product-cart-header"><div><h2>Purchase Cart</h2><p>${cart.length} product line${cart.length === 1 ? "" : "s"} · Create an RFQ for these items</p></div><button type="button" class="modal-close" data-action="close-modal" aria-label="Close">×</button></header><div class="modal-body purchase-product-cart-body"><label class="purchase-product-cart-vendor"><span>Vendor</span><select data-purchase-product-cart-vendor ${suppliers.length ? "" : "disabled"}>${vendorOptions || '<option value="">No approved vendor available</option>'}</select></label>${cart.length ? `<div class="purchase-product-cart-lines">${lines}</div><div class="purchase-product-cart-total"><span>Estimated total</span><strong>${salesCurrency(total)}</strong></div>` : `<p class="purchase-product-cart-empty">Your cart is empty. Add products from the catalog to prepare a purchase RFQ.</p>`}${suppliers.length ? "" : `<p class="purchase-product-cart-note">Approve a supplier in Contacts before creating an RFQ.</p>`}</div><footer class="modal-footer purchase-product-cart-footer"><button type="button" class="action-button secondary" data-action="close-modal">Continue shopping</button><button type="button" class="action-button" data-purchase-product-cart-create ${cart.length && currentSupplier ? "" : "disabled aria-disabled=\"true\""}>Create RFQ</button></footer>`;
+  return `<header class="modal-header purchase-product-cart-header"><div><h2>Purchase Cart</h2><p>${cart.length} product line${cart.length === 1 ? "" : "s"} · Create a Purchase Order for these items</p></div><button type="button" class="modal-close" data-action="close-modal" aria-label="Close">×</button></header><div class="modal-body purchase-product-cart-body"><label class="purchase-product-cart-vendor"><span>Vendor</span><select data-purchase-product-cart-vendor ${suppliers.length ? "" : "disabled"}>${vendorOptions || '<option value="">No approved vendor available</option>'}</select></label>${cart.length ? `<div class="purchase-product-cart-lines">${lines}</div><div class="purchase-product-cart-total"><span>Estimated total</span><strong>${salesCurrency(total)}</strong></div>` : `<p class="purchase-product-cart-empty">Your cart is empty. Add products from the catalog to prepare a Purchase Order.</p>`}${suppliers.length ? "" : `<p class="purchase-product-cart-note">Approve a supplier in Contacts before creating a Purchase Order.</p>`}</div><footer class="modal-footer purchase-product-cart-footer"><button type="button" class="action-button secondary" data-action="close-modal">Continue shopping</button><button type="button" class="action-button" data-purchase-product-cart-create ${cart.length && currentSupplier ? "" : "disabled aria-disabled=\"true\""}>Create Purchase Order</button></footer>`;
 }
 
 function openPurchaseProductCartModal() {
@@ -8723,9 +10367,9 @@ function openPurchaseProductCartModal() {
   modalRoot.querySelector(".modal-card")?.classList.add("purchase-product-cart-modal");
 }
 
-function createPurchaseRfqFromProductCart() {
+function createPurchaseOrderFromProductCart() {
   const supplier = findPurchaseSupplier(state.purchaseProductCartVendor, purchaseSupplierOptions());
-  if (!supplier) { showToast("Choose an approved vendor before creating the RFQ."); return; }
+  if (!supplier) { showToast("Choose an approved vendor before creating the Purchase Order."); return; }
   const lines = (state.purchaseProductCart || []).map((row) => {
     const product = salesProducts.find((item) => Number(item.id) === Number(row.productId));
     return product && purchaseUnitFactor(product, row.unit) ? {
@@ -8738,8 +10382,9 @@ function createPurchaseRfqFromProductCart() {
   }).filter((line) => line && line.qty > 0);
   if (!lines.length) { showToast("Add at least one configured product to the Purchase cart."); return; }
   state.purchaseProductCartVendor = supplier.name;
+  setPage("orders");
   openOrderModal(null, null, { vendor: supplier.name, contactId: supplier.contactId, lines, cartPrefill: true });
-  showToast("Cart items added to a new RFQ. Review the vendor and quantities before saving.");
+  showToast("Cart items added to a new Purchase Order. Review the vendor and quantities, then confirm the order.");
 }
 
 function purchaseCatalogUsesSalesLines() {
@@ -8835,7 +10480,7 @@ function purchaseCatalogVendorPrice(product, unit, vendorName = purchaseCatalogV
   const targetUnit = String(unit || product.stockUom || "").trim().toLowerCase();
   const rawVendorPrice = vendorRow?.unitPrice ?? vendorRow?.purchasePrice ?? vendorRow?.price;
   const vendorUnitPrice = Number(rawVendorPrice);
-  if (vendorRow && rawVendorPrice !== undefined && rawVendorPrice !== null && String(rawVendorPrice).trim() !== "" && Number.isFinite(vendorUnitPrice) && vendorUnitPrice >= 0) {
+  if (vendorRow && rawVendorPrice !== undefined && rawVendorPrice !== null && String(rawVendorPrice).trim() !== "" && Number.isFinite(vendorUnitPrice) && vendorUnitPrice > 0) {
     if (rowUnit === targetUnit) return vendorUnitPrice;
     if (!vendorRow.unit && productUnitFactor(product, unit)) return vendorUnitPrice * Number(productUnitFactor(product, unit) || 1);
   }
@@ -8911,11 +10556,11 @@ function purchaseCatalogImage(product) {
   return `<span aria-hidden="true">${escapeHtml(fallback || "P")}</span>`;
 }
 
-function renderSharedProductCatalogCardFrame(product, { isSelected = false, topMarkup = "", titleMarkup = "", variant = "", priceMarkup = "", packageMarkup = "", stockMarkup = "", demandMarkup = "", detailsMarkup = "", footerMarkup = "" } = {}) {
+function renderSharedProductCatalogCardFrame(product, { isSelected = false, topMarkup = "", titleMarkup = "", variant = "", priceMarkup = "", packageMarkup = "", stockMarkup = "", demandMarkup = "", detailsMarkup = "", footerMarkup = "", editOnCard = false } = {}) {
   const productName = escapeHtml(product.name || "Product");
   const title = titleMarkup || `<strong>${productName}</strong>`;
   const variantMarkup = variant ? `<div class="purchase-catalog-variant-row"><span class="purchase-catalog-variant-label">Variant</span><strong class="purchase-catalog-variant">${escapeHtml(variant)}</strong></div>` : "";
-  return `<article class="purchase-catalog-card shared-catalog-card ${topMarkup ? "shared-inventory-catalog-card" : ""} ${isSelected ? "is-selected" : ""}">${topMarkup}<header><div>${title}<small>${escapeHtml(product.sku || "")}</small></div><span class="purchase-catalog-image" aria-hidden="true">${purchaseCatalogImage(product)}</span></header>${priceMarkup}${variantMarkup}${packageMarkup}${stockMarkup}${demandMarkup}${detailsMarkup}<footer>${footerMarkup}</footer></article>`;
+  return `<article class="purchase-catalog-card shared-catalog-card ${topMarkup ? "shared-inventory-catalog-card" : ""} ${editOnCard ? "inventory-product-card-editable" : ""} ${isSelected ? "is-selected" : ""}" ${editOnCard ? `data-inventory-product-card-edit="${escapeHtml(product.id)}" title="Click to edit product"` : ""}>${topMarkup}<header><div>${title}<small>${escapeHtml(product.sku || "")}</small></div><span class="purchase-catalog-image" aria-hidden="true">${purchaseCatalogImage(product)}</span></header>${priceMarkup}${variantMarkup}${packageMarkup}${stockMarkup}${demandMarkup}${detailsMarkup}<footer>${footerMarkup}</footer></article>`;
 }
 
 function inventoryProductCardStockMarkup(product, forecast) {
@@ -8971,7 +10616,7 @@ function purchaseCatalogProductCard(product, { purchaseProductsPage = false } = 
   const flow = purchaseProductsPage ? "purchase" : purchaseCatalogFlow();
   const pickerOnly = !purchaseProductsPage && Boolean(state.purchaseCatalog?.pickerOnly);
   const units = [...new Set([product.stockUom || "Piece", ...(flow === "purchase" ? purchaseUnits(product) : product.saleUnits || productUnits(product, "sale"))])];
-  const preferredUnit = pickerOnly ? (product.stockUom || "Piece") : selection?.unit || (units.find((unit) => String(unit).toLowerCase() === String(flow === "purchase" ? product.purchaseUom || "" : product.saleUom || "").toLowerCase()) || product.stockUom || units[0]);
+  const preferredUnit = selection?.unit || productDefaultUnit(product, flow) || units[0];
   const selectedUnit = purchaseProductsPage ? (selection?.unit || preferredUnit) : state.purchaseCatalog?.units?.[product.id] || preferredUnit;
   const activeSelection = pickerOnly ? null : purchaseProductsPage ? selection : purchaseCatalogProductSelection(product, selectedUnit);
   const offer = flow !== "purchase" && purchaseCatalogContext() === "sales" ? salesProductOffer(product) : null;
@@ -9044,6 +10689,26 @@ function purchaseCatalogCategories() {
   return sharedProductCategoryNames(purchaseCatalogBaseProducts());
 }
 
+function refreshPurchaseCatalogCategories() {
+  const section = modalRoot.querySelector(".purchase-catalog-categories");
+  if (!section || !state.purchaseCatalog) return;
+  const products = purchaseCatalogBaseProducts();
+  const categories = purchaseCatalogCategories();
+  const selected = String(state.purchaseCatalog.category || "all");
+  // Keep the active category visible when a vendor/suggestion filter temporarily has no products in it.
+  if (selected !== "all" && !categories.includes(selected)) categories.push(selected);
+  section.innerHTML = `<h3>Categories</h3>${sharedProductCategoryButton("all", { selected: selected === "all", count: products.length, modal: true })}${categories.map((category) => sharedProductCategoryButton(category, {
+    selected: selected === category,
+    count: products.filter((product) => String(product.category || "Uncategorized").trim() === category).length,
+    modal: true,
+  })).join("")}`;
+}
+
+function purchaseCatalogOrderSummaryFrame({ title, actionMarkup = "", linesMarkup = "", emptyMessage = "No products added yet.", lineCount = 0, total, extraClass = "" } = {}) {
+  const lineLabel = `${lineCount} product line${lineCount === 1 ? "" : "s"}`;
+  return `<section class="purchase-catalog-order-card ${escapeHtml(extraClass)}"><header><strong>${escapeHtml(title || "Order")}</strong>${actionMarkup}</header><div class="purchase-catalog-order-lines">${linesMarkup || `<p>${escapeHtml(emptyMessage)}</p>`}</div><footer><span>${lineLabel}</span><strong>Total <b>${escapeHtml(total || salesCurrency(0))}</b></strong></footer></section>`;
+}
+
 function purchaseCatalogOrderSummaryMarkup() {
   if (state.purchaseCatalog?.pickerOnly) return `<section class="purchase-catalog-order-card shared-catalog-picker-summary"><header><strong>${purchaseCatalogContext() === "pos-picker" ? "Point of Sale" : "Inventory"}</strong></header><div class="purchase-catalog-order-lines"><p>Select a product from the shared Inventory catalog.</p></div><footer><span>Product master · SKU and stock unit</span></footer></section>`;
   const lines = purchaseCatalogOrderLines();
@@ -9060,7 +10725,13 @@ function purchaseCatalogOrderSummaryMarkup() {
     grouped.set(key, existing);
   });
   const items = [...grouped.values()];
-  return `<section class="purchase-catalog-order-card"><header><strong>${escapeHtml(ref)}</strong>${invoiceContext ? "" : `<button type="button" data-purchase-catalog-section>Add Section</button>`}</header><div class="purchase-catalog-order-lines">${items.length ? items.map((line) => `<div><span>${escapeHtml(line.product.name)}<small>${purchaseCatalogQuantity(line.qty)} ${escapeHtml(line.unit)}${line.product.packNote ? ` · ${escapeHtml(line.product.packNote)}` : ""}</small></span><strong>${salesCurrency(line.amount)}</strong></div>`).join("") : `<p>No products added yet.</p>`}</div><footer><span>${items.length} product line${items.length === 1 ? "" : "s"}</span><strong>Total <b>${escapeHtml(total)}</b></strong></footer></section>`;
+  return purchaseCatalogOrderSummaryFrame({
+    title: ref,
+    actionMarkup: invoiceContext ? "" : `<button type="button" data-purchase-catalog-section>Add Section</button>`,
+    linesMarkup: items.map((line) => `<div><span>${escapeHtml(line.product.name)}${sharedCatalogCartLineDetails(line.qty, line.unit)}</span><strong>${salesCurrency(line.amount)}</strong></div>`).join(""),
+    lineCount: items.length,
+    total,
+  });
 }
 
 function refreshPurchaseCatalogResults() {
@@ -9108,12 +10779,16 @@ function renderPurchaseCatalogModal() {
   const vendorFilter = salesContext || pickerOnly ? "" : `<div class="purchase-catalog-vendor-picker"><span class="purchase-catalog-vendor-chip"><button type="button" class="purchase-catalog-vendor-open" data-purchase-catalog-vendor-open aria-haspopup="listbox" aria-expanded="${Boolean(state.purchaseCatalog.vendorMenuOpen)}"><b>Vendor</b><span data-purchase-catalog-vendor-label>${escapeHtml(selectedVendorLabel)}</span><i aria-hidden="true">▾</i></button><button type="button" data-purchase-catalog-vendor-clear aria-label="Clear vendor filter" ${allVendors ? "hidden" : ""}>×</button></span>${purchaseCatalogVendorMenuMarkup()}</div>`;
   const suggestMarkup = pickerOnly ? "" : `<section class="purchase-catalog-suggest"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6m-5 3h4m-2-19a7 7 0 0 0-4 12.8c.8.5 1 1.2 1 2.2h6c0-1 .2-1.7 1-2.2A7 7 0 0 0 12 2z"/></svg><strong>SUGGEST</strong></span><button type="button" class="purchase-catalog-switch ${state.purchaseCatalog.suggest ? "is-on" : ""}" data-purchase-catalog-suggest aria-pressed="${Boolean(state.purchaseCatalog.suggest)}"><i></i></button></section>`;
   const catalogDescription = pickerOnly ? "Shared Inventory catalog" : salesContext ? "Inventory catalog" : purchaseCatalogVendorName() || "All vendors";
+  const appMark = invoiceContext ? `<span class="invoice-mark"><b>৳</b></span>`
+    : salesContext ? `<span class="sales-mark"><i></i><b></b><em></em></span>`
+      : inventoryContext ? `<span class="inventory-brand-mark">${inventoryLogoMarkup()}</span>`
+        : `<span class="purchase-mark">${purchaseLogoMarkup()}</span>`;
   openModal(`<section class="purchase-catalog-enterprise ${purchaseCatalogContext() === "purchase" ? "purchase-catalog-purchase" : ""}">
-    <header class="purchase-catalog-appbar"><div><strong>${appName}</strong><nav>${navigationMarkup}</nav></div><div class="purchase-catalog-user">${escapeHtml(state.companySettings?.name || "Arafat Chemica")}</div></header>
+    <header class="purchase-catalog-appbar"><div>${appMark}<strong>${appName}</strong><nav>${navigationMarkup}</nav></div><div class="purchase-catalog-user">${escapeHtml(state.companySettings?.name || "Arafat Chemica")}</div></header>
     <div class="purchase-catalog-toolbar"><button type="button" class="purchase-catalog-back" data-purchase-catalog-back>${documentLabel}</button><div><strong>Products</strong><small>${escapeHtml(catalogDescription)}</small></div><button type="button" class="purchase-catalog-close" data-action="close-modal" aria-label="Close catalog">×</button>
-      <div class="purchase-catalog-searchbar"><div class="purchase-catalog-search"><span class="purchase-catalog-search-icon" aria-hidden="true">⌕</span>${vendorFilter}<input type="search" aria-label="Search products" value="${escapeHtml(state.purchaseCatalog.search || "")}" placeholder="Search..." data-purchase-catalog-search></div><span class="purchase-catalog-count" data-purchase-catalog-count></span><div class="purchase-catalog-pager" data-purchase-catalog-pager></div></div>
+      <div class="purchase-catalog-searchbar"><div class="purchase-catalog-search"><span class="purchase-catalog-search-icon" aria-hidden="true">⌕</span>${vendorFilter}<input type="search" aria-label="Search products" value="${escapeHtml(state.purchaseCatalog.search || "")}" placeholder="Search..." data-purchase-catalog-search></div></div><span class="purchase-catalog-count" data-purchase-catalog-count></span><div class="purchase-catalog-pager" data-purchase-catalog-pager></div>
     </div>
-     <div class="purchase-catalog-layout"><aside class="purchase-catalog-sidebar">${suggestMarkup}<div data-purchase-catalog-order-summary></div><section class="purchase-catalog-categories"><h3>Categories</h3>${sharedProductCategoryButton("all", { selected: state.purchaseCatalog.category === "all", count: categoryProducts.length, modal: true })}${categoriesMarkup}</section></aside><main class="purchase-catalog-main"><div class="inventory-product-grid" data-purchase-catalog-results></div></main></div>
+     <div class="purchase-catalog-layout ${state.sharedProductCatalogSidebarCollapsed ? "is-sidebar-collapsed" : ""}"><aside class="purchase-catalog-sidebar">${sharedCatalogSidebarToggleMarkup()}${suggestMarkup}<div data-purchase-catalog-order-summary></div><section class="purchase-catalog-categories"><h3>Categories</h3>${sharedProductCategoryButton("all", { selected: state.purchaseCatalog.category === "all", count: categoryProducts.length, modal: true })}${categoriesMarkup}</section></aside><main class="purchase-catalog-main"><div class="inventory-product-grid" data-purchase-catalog-results></div></main></div>
   </section>`);
   modalRoot.classList.add("purchase-catalog-open");
   modalRoot.querySelector(".modal-card")?.classList.add("purchase-catalog-modal-card");
@@ -9172,6 +10847,9 @@ function sharedCatalogRecalculate() {
   if (purchaseCatalogIsInvoice()) updateInvoiceTotal();
   else if (purchaseCatalogContext() === "sales") { updateSaleTotal(); applySavedColumnVisibility(); }
   else { updateOrderTotal(); applySavedColumnVisibility(); }
+  if (purchaseCatalogIsInvoice()) persistInvoiceEditorAutosave();
+  else if (purchaseCatalogContext() === "sales") persistSalesOrderEditorAutosave();
+  else persistPurchaseOrderEditorAutosave();
 }
 
 function purchaseCatalogAdjustQuantity(productId, unit, delta) {
@@ -9272,8 +10950,8 @@ function purchaseCatalogSetUnit(productId, unit) {
   refreshPurchaseCatalogResults();
 }
 
-function renderSharedOrderDocumentTemplate({ pageClass = "", toolbarMarkup, actionMarkup, statusMarkup, formMarkup, chatterMarkup }) {
-  return `<section class="sales-document-page purchase-document-page shared-order-document-page ${pageClass}">${toolbarMarkup}<div class="sales-document-actionbar"><div class="sales-document-buttons">${actionMarkup}</div>${statusMarkup}</div><div class="erp-finance-form-layout">${formMarkup}${chatterMarkup}</div></section>`;
+function renderSharedBusinessRecordTemplate({ pageClass = "", shellClass = "purchase-document-page shared-order-document-page", toolbarMarkup, actionMarkup, statusMarkup, formMarkup, chatterMarkup }) {
+  return `<section class="sales-document-page shared-business-record-page ${shellClass} ${pageClass}">${toolbarMarkup}<div class="sales-document-actionbar"><div class="sales-document-buttons">${actionMarkup}</div>${statusMarkup}</div><div class="erp-finance-form-layout">${formMarkup}${chatterMarkup}</div></section>`;
 }
 
 function renderSharedOrderDocumentCard({ headingMarkup, fieldsMarkup, tabsMarkup = "", panelsMarkup, footerMarkup = "" }) {
@@ -9287,11 +10965,12 @@ function renderSharedOrderTabsToolbar({ ariaLabel, tabs, activeTab, tabAttribute
 
 function renderPurchaseOrderForm() {
   const order = purchaseOrders.find((item) => item.id === Number(state.purchaseEditor?.id)) || null;
-  const ref = order?.ref || "New";
-  const status = order?.status || "RFQ";
+  const ref = purchaseOrderDisplayRef(order) || "New";
+  const status = order?.status || "Draft";
   const editable = !["Cancelled", "Purchase Order"].includes(status);
-  const orderStep = status === "Purchase Order" ? 1 : 0;
-  const lines = order?.lines?.length ? order.lines.map((line) => purchaseLineMarkup(line, !editable)).join("") : state.purchaseEditor?.prefillLines?.length ? state.purchaseEditor.prefillLines.map((line) => purchaseLineMarkup(line)).join("") : state.purchaseEditor?.prefillLine ? purchaseLineMarkup(state.purchaseEditor.prefillLine) : purchaseEmptyLineMarkup();
+  const savedLines = Array.isArray(state.purchaseEditor?.autosaveLines) ? state.purchaseEditor.autosaveLines : null;
+  const lines = savedLines ? savedLines.map((line) => purchaseLineMarkup(line, !editable)).join("") : order?.lines?.length ? order.lines.map((line) => purchaseLineMarkup(line, !editable)).join("") : state.purchaseEditor?.prefillLines?.length ? state.purchaseEditor.prefillLines.map((line) => purchaseLineMarkup(line)).join("") : state.purchaseEditor?.prefillLine ? purchaseLineMarkup(state.purchaseEditor.prefillLine) : purchaseEmptyLineMarkup();
+  const summaryLines = savedLines || order?.lines || state.purchaseEditor?.prefillLines || (state.purchaseEditor?.prefillLine ? [state.purchaseEditor.prefillLine] : []);
   const rawDeadline = String(order?.deadlineDate || "");
   const deadline = rawDeadline
     ? (/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(rawDeadline) ? rawDeadline.slice(0, 16) : `${rawDeadline.slice(0, 10)}T15:00`)
@@ -9305,40 +10984,48 @@ function renderPurchaseOrderForm() {
   const vendorReference = order?.vendorReference ?? selectedSupplier?.supplierReference ?? selectedSupplier?.reference ?? "";
   const company = order?.company || state.settings.companyName || "Arafat Chemica";
   const buyer = order?.buyer || state.userProfile.login || "purchase3";
-  const alternativeGroup = order?.alternativeGroupId || "";
-  const alternativeOrders = alternativeGroup
-    ? purchaseOrders.filter((item) => item.id !== order?.id && item.alternativeGroupId === alternativeGroup)
-    : [];
-  const agreementOptions = [...new Set(purchaseOrders.map((item) => item.agreement).filter(Boolean))];
   const vendorNames = [...new Set([...vendors.map((item) => item.name), ...purchaseOrders.map((item) => item.vendor)].filter(Boolean))];
   const taxExcluded = order?.taxExcluded ?? order?.total ?? 0;
   const taxAmount = order?.taxAmount || 0;
   const total = order?.total || 0;
+  const rawDiscountRate = Number(order?.purchaseDiscountRate ?? state.settings.purchaseDiscountRate ?? 5);
+  const purchaseDiscountRate = Math.max(0, Math.min(100, Number.isFinite(rawDiscountRate) ? rawDiscountRate : 5));
+  const purchaseDiscountAmount = Number(taxExcluded || 0) * purchaseDiscountRate / 100;
   const disabled = editable ? "" : "disabled";
   const linkedBill = order ? vendorBillForPurchaseOrder(order.id) : null;
   const billStatus = linkedBill ? invoiceDisplayStatus(linkedBill) : "";
+  const qualityApplicable = purchaseOrderNeedsQualityCheck(order);
+  const qualitySetupReady = qualityApplicable && purchaseOrderQualityLines(order).every((line) => !line.conversionMissing);
+  const qualityReady = order?.status === "Purchase Order" && qualitySetupReady && purchaseOrderFullyReceived(order);
+  const qualityBlockedReason = !qualitySetupReady ? "Configure the product's packaging conversion before receiving and checking it." : "Confirm receipts for every goods line before running Quality Check.";
+  const hasOutstandingReceipt = purchaseOrderHasOutstandingReceipt(order);
+  const qualityPassed = order?.status === "Purchase Order" && purchaseOrderQualityPassed(order);
+  const billConfirmed = linkedBill && ["Posted", "Partial", "Paid", "Overdue"].includes(invoiceDisplayStatus(linkedBill));
   const actions = status === "Cancelled"
     ? `<button class="action-button secondary" type="button" data-action="print-purchase">Print</button>`
     : status === "Purchase Order"
-      ? `<button class="action-button" type="button" data-purchase-action="receive">Receive</button>${linkedBill ? `<button class="action-button secondary" type="button" data-open-invoice="${linkedBill.id}">View Bill</button>` : `<button class="action-button secondary" type="button" data-purchase-action="create-bill">Create Bill</button>`}<button class="action-button secondary" type="button" data-purchase-action="upload-bill">Upload Bill</button><button class="action-button secondary" type="button" data-purchase-action="send-po">Send PO</button><button class="action-button secondary" type="button" data-purchase-action="acknowledge">Acknowledge</button><button class="action-button secondary" type="button" data-action="print-purchase">Print</button><button class="action-button secondary" type="button" data-purchase-action="cancel">Cancel</button>`
-      : `<button class="action-button" type="button" data-purchase-action="send" ${disabled}>Send RFQ</button><button class="action-button secondary" type="button" data-purchase-action="confirm" ${disabled}>Confirm Order</button><button class="action-button secondary" type="button" data-action="print-purchase">Print</button><button class="action-button secondary" type="button" data-purchase-action="cancel" ${disabled}>Cancel</button>`;
-  const statusbar = `<div class="sales-statusbar" aria-label="Purchase status"><span class="${orderStep === 0 ? "is-current" : "is-done"}">RFQ</span><span class="${orderStep === 1 ? "is-current" : ""}">Purchase Order</span></div>`;
-  const receiptCount = state.purchaseReceipts.filter((receipt) => receipt.orderId === order?.id && receipt.status !== "Cancelled").length;
+       ? `${hasOutstandingReceipt ? `<button class="action-button" type="button" data-purchase-action="receive" title="Receive all or part of the remaining ordered quantity.">Receive Products</button>` : ""}${linkedBill ? `<button class="action-button secondary" type="button" data-open-purchase-bill="${linkedBill.id}">View Bill</button>` : `<button class="action-button" type="button" data-purchase-action="create-bill" ${qualityPassed ? "" : "disabled"} title="${qualityPassed ? "Open the linked vendor bill in the shared Invoicing form." : "Receive the ordered goods and pass Quality Check before creating or confirming the vendor bill."}">Create Bill</button>`}<button class="action-button secondary" type="button" data-purchase-action="acknowledge">Acknowledge</button><button class="action-button secondary" type="button" data-action="print-purchase">Print</button>`
+      : `<button class="action-button" type="button" data-purchase-action="confirm" ${disabled}>Confirm Order</button><button class="action-button secondary" type="button" data-action="print-purchase">Print</button><button class="action-button secondary" type="button" data-purchase-action="cancel" ${disabled}>Cancel</button>`;
+  const purchaseSteps = billConfirmed ? ["Purchase Order", "Receipt", "Quality Check", "Confirm Bill", "Locked"] : ["Purchase Order", "Receipt", "Quality Check", "Confirm Bill"];
+  const purchaseStep = billConfirmed ? 4 : status !== "Purchase Order" ? 0 : qualityPassed || !qualityApplicable ? 3 : purchaseOrderFullyReceived(order) ? 2 : 1;
+  const statusbar = `<div class="sales-statusbar purchase-workflow-statusbar" aria-label="Purchase workflow">${purchaseSteps.map((step, index) => { const stageClass = index === purchaseStep ? "is-current" : index < purchaseStep ? "is-done" : "is-upcoming"; return `<span class="${stageClass}" ${index === purchaseStep ? 'aria-current="step"' : 'aria-current="false"'}>${step}</span>`; }).join("")}</div>`;
+  const receiptCount = state.purchaseReceipts.filter((receipt) => Number(receipt.orderId) === Number(order?.id) && receipt.status !== "Cancelled").length;
   const purchaseSmartPanel = order?.status === "Purchase Order" ? window.ERPSharedSmartPanel.render({
     className: "purchase-document-smart-panel", ariaLabel: "Purchase order smart buttons",
     items: [
+      { label: qualityApplicable ? "Quality Rate" : "Quality Check", value: qualityApplicable ? `${purchaseOrderQualityRate(order)}%` : "N/A", icon: "✓", className: `purchase-smart-button${qualityReady ? " is-action" : ""}`, attributes: { "data-purchase-action": "quality-check" }, disabled: !qualityReady, title: qualityReady ? "Open the incoming-goods quality check." : qualityApplicable ? qualityBlockedReason : "No storable goods on this order require quality inspection." },
       linkedBill
-        ? { label: "Vendor Bill", value: billStatus, icon: "▧", className: "purchase-smart-button", attributes: { "data-open-invoice": linkedBill.id }, title: `${billStatus} · ${salesCurrency(linkedBill.amountDue || 0)} due` }
-        : { label: "Create Bill", icon: "▧", className: "purchase-smart-button is-action", attributes: { "data-purchase-action": "create-bill" } },
+        ? { label: "Vendor Bill", value: billStatus, icon: "▧", className: "purchase-smart-button", attributes: { "data-open-purchase-bill": linkedBill.id }, title: `${billStatus} · ${salesCurrency(linkedBill.amountDue || 0)} due` }
+        : { label: "Create Bill", icon: "▧", className: `purchase-smart-button${qualityPassed ? " is-action" : ""}`, attributes: { "data-purchase-action": "create-bill" }, disabled: !qualityPassed, title: qualityPassed ? "Open the vendor bill for review and confirmation." : "Complete Quality Check before creating or confirming the vendor bill." },
       { label: "Receipt", value: String(receiptCount), icon: "▣", className: "purchase-smart-button", attributes: { "data-open-purchase-receipt": order.id } },
     ],
   }) : "";
-  const toolbarMarkup = `<div class="sales-document-toolbar"><div class="sales-document-title"><button type="button" class="action-button secondary" data-purchase-editor-action="new">New</button><div><button type="button" class="sales-breadcrumb" data-purchase-editor-action="discard">Requests for Quotation</button><h1>${escapeHtml(ref)}</h1></div><button type="button" class="more-button purchase-form-more" data-action="toolbar-more" aria-label="More options">⋮</button></div><div class="sales-document-toolbar-right">${purchaseSmartPanel}<button type="button" class="soft-icon-button" data-action="purchase-cloud" aria-label="Save status">☁</button><button type="button" class="soft-icon-button" data-purchase-editor-action="discard" aria-label="Close">×</button></div></div>`;
-  const headingMarkup = `<div><span>${status === "Purchase Order" ? "Purchase Order" : "Request for Quotation"}</span><h2><button type="button" class="purchase-favorite ${state.purchaseFavorite ? "is-active" : ""}" data-purchase-favorite aria-label="${state.purchaseFavorite ? "Remove from favorites" : "Add to favorites"}">${state.purchaseFavorite ? "★" : "☆"}</button>${escapeHtml(ref)}</h2></div>`;
+   const purchaseBackLabel = state.purchaseEditor?.returnPage === "purchase-history" ? "Purchase History" : "Purchase Orders";
+   const toolbarMarkup = `<div class="sales-document-toolbar"><div class="sales-document-title"><button type="button" class="action-button secondary" data-purchase-editor-action="new">New</button><div><button type="button" class="sales-breadcrumb" data-purchase-editor-action="discard">${purchaseBackLabel}</button><h1>${escapeHtml(ref)}</h1></div><button type="button" class="more-button purchase-form-more" data-action="toolbar-more" aria-label="More options">⋮</button></div>${purchaseSmartPanel}<div class="sales-document-toolbar-right"><button type="button" class="soft-icon-button" data-action="purchase-cloud" aria-label="Save status">☁</button><button type="button" class="soft-icon-button" data-purchase-editor-action="discard" aria-label="Close">×</button></div></div>`;
+  const headingMarkup = `<div><span>Purchase Order</span><h2><button type="button" class="purchase-favorite ${state.purchaseFavorite ? "is-active" : ""}" data-purchase-favorite aria-label="${state.purchaseFavorite ? "Remove from favorites" : "Add to favorites"}">${state.purchaseFavorite ? "★" : "☆"}</button>${escapeHtml(ref)}</h2></div>`;
   const fieldsMarkup = `<div class="sales-field-main">
         <div class="field sales-partner-field"><label for="order-vendor">Vendor <sup>?</sup></label><div class="purchase-vendor-input-wrap"><input id="order-vendor" name="vendor" aria-required="true" ${disabled} value="${escapeHtml(order?.vendor || state.purchaseEditor?.vendor || defaultSupplierName)}" placeholder="Name, TIN, Email, or Reference" autocomplete="off" aria-controls="purchase-vendor-dropdown" aria-expanded="false"><div id="purchase-vendor-dropdown" class="purchase-vendor-dropdown" role="listbox" hidden></div></div><small class="purchase-vendor-contact-hint">${selectedSupplier ? `Linked Contact · ${escapeHtml([selectedSupplier.email, selectedSupplier.phone].filter(Boolean).join(" · ") || "Vendor details from Contacts")}` : "Choose an approved Contact. Vendor Reference and Payment Terms fill automatically."}</small></div>
         <div class="field"><label for="order-vendor-reference">Vendor Reference <sup>?</sup></label><input id="order-vendor-reference" name="vendorReference" ${disabled} value="${escapeHtml(vendorReference)}"></div>
-        <div class="field"><label for="order-agreement">Agreement</label><input id="order-agreement" name="agreement" list="purchase-agreement-options" autocomplete="off" ${disabled} value="${escapeHtml(order?.agreement || "")}"><datalist id="purchase-agreement-options">${agreementOptions.map((item) => `<option value="${escapeHtml(item)}">`).join("")}</datalist></div>
         <div class="field"><label for="order-payment-terms">Payment Terms</label><select id="order-payment-terms" name="paymentTerms" ${disabled}>${paymentTermOptions.map((item) => `<option ${paymentTerms === item ? "selected" : ""}>${escapeHtml(item)}</option>`).join("")}</select></div>
       </div><div class="sales-field-side">
         <div class="field"><label for="order-deadline">Order Deadline <sup>?</sup></label><input id="order-deadline" name="deadlineDate" type="datetime-local" autocomplete="off" ${disabled} value="${escapeHtml(deadline)}"></div>
@@ -9346,14 +11033,16 @@ function renderPurchaseOrderForm() {
         <label class="purchase-arrival-check"><input type="checkbox" name="arrivalConfirmation" ${order?.arrivalConfirmation ? "checked" : ""} ${disabled}> Arrival Confirmation</label>
         <div class="field"><label for="order-destination">Deliver To <sup>?</sup></label><select id="order-destination" name="destination" ${disabled}>${["Arafat Chemica: Receipts", "Main Warehouse", "Depot Warehouse", ...(order?.destination && !["Arafat Chemica: Receipts", "Main Warehouse", "Depot Warehouse"].includes(order.destination) ? [order.destination] : [])].map((item) => `<option ${String(order?.destination || "Arafat Chemica: Receipts") === item ? "selected" : ""}>${escapeHtml(item)}</option>`).join("")}</select></div>
       </div>`;
-  const tabsMarkup = renderSharedOrderTabsToolbar({ ariaLabel: "Purchase order details", tabs: [{ key: "products", label: "Products" }, { key: "other-info", label: "Other Info" }, { key: "alternatives", label: "Alternatives" }], activeTab: state.purchaseTab, tabAttribute: "purchase-tab", taxMode: state.purchaseTaxMode, taxModeAttribute: "purchase-tax-mode", disabled });
-  const panelsMarkup = `<section class="sales-tab-panel ${state.purchaseTab === "products" ? "is-active" : ""}" data-purchase-panel="products"><div class="sale-lines-scroll"><table class="order-lines sales-native-lines purchase-native-lines" data-line-numbers="false"><thead><tr><th class="sale-col-grip" aria-label="Reorder lines"></th><th class="sale-col-description">Description</th><th class="sale-col-variant">Product Variant</th><th class="sale-col-quantity">Quantity</th><th class="sale-col-unit">Unit</th><th class="sale-col-unit-price">Unit Price</th><th class="sale-col-unit-cost">Unit Cost</th><th class="sale-col-margin">Margin</th><th class="sale-col-margin-percent">Margin (%)</th><th class="sale-col-taxes">Taxes</th><th class="sale-col-discount">Disc.%</th><th class="sale-col-tax-excluded">Tax Excl.</th><th class="sale-col-tax-included">Tax Incl.</th><th class="sale-col-amount money-cell">Amount</th><th class="sale-col-actions"><div class="sales-line-columns-anchor"><button class="sales-line-column-button purchase-line-settings" type="button" data-action="configure-columns" aria-label="Customize purchase order line columns" title="Customize view"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/><circle cx="7" cy="5" r="2"/><circle cx="13" cy="10" r="2"/><circle cx="8" cy="15" r="2"/></svg></button></div></th></tr></thead><tbody id="order-line-items">${lines}</tbody>${editable ? `<tfoot class="purchase-line-footer"><tr class="purchase-action-row"><td colspan="15"><div class="sales-line-actions"><button type="button" data-action="add-order-line">Add a product</button><button type="button" data-action="add-order-section">Add a section</button><button type="button" data-action="add-order-note">Add a note</button><button type="button" data-action="purchase-catalog">Catalog</button></div></td></tr><tr class="purchase-blank-line"><td colspan="15"></td></tr><tr class="purchase-blank-line"><td colspan="15"></td></tr><tr class="purchase-blank-line"><td colspan="15"></td></tr></tfoot>` : ""}</table></div><div class="purchase-order-summary"><label class="purchase-terms"><span>Terms and Conditions</span><textarea name="terms" ${disabled} placeholder="Define your terms and conditions ...">${escapeHtml(order?.terms || "")}</textarea></label><div class="sales-total-box purchase-total-box"><div><span>Untaxed Amount</span><strong id="order-subtotal">${salesCurrency(taxExcluded)}</strong></div><div class="purchase-tax-total-row${taxAmount > 0 ? "" : " is-hidden"}" data-purchase-tax-row><span>Tax</span><strong id="order-tax-total">${salesCurrency(taxAmount)}</strong></div><div class="sales-grand-total"><span>Total</span><strong id="order-total">${salesCurrency(total)}</strong></div></div></div></section>
-      <section class="sales-tab-panel purchase-other-info-panel ${state.purchaseTab === "other-info" ? "is-active" : ""}" data-purchase-panel="other-info"><div class="purchase-other-info-grid"><div class="field"><label for="order-buyer">Buyer</label><input id="order-buyer" name="buyer" ${disabled} value="${escapeHtml(buyer)}" placeholder="Buyer"></div><div class="field"><label for="order-company">Company</label><input id="order-company" name="company" ${disabled} value="${escapeHtml(company)}" placeholder="Company"></div><div class="field"><label for="order-source-document">Source Document</label><input id="order-source-document" name="sourceDocument" ${disabled} value="${escapeHtml(order?.sourceDocument || "")}" placeholder="Source document"></div><div class="field"><label for="order-incoterm">Incoterm</label><input id="order-incoterm" name="incoterm" list="purchase-incoterm-options" ${disabled} value="${escapeHtml(order?.incoterm || "")}" placeholder="Select or type an Incoterm"><datalist id="purchase-incoterm-options">${["EXW", "FCA", "CPT", "CIP", "DAP", "DPU", "DDP", "FAS", "FOB", "CFR", "CIF"].map((item) => `<option value="${item}">`).join("")}</datalist></div><label class="purchase-other-info-notes"><span>Internal Notes</span><textarea name="notes" ${disabled} placeholder="Notes for the purchase team">${escapeHtml(order?.notes || "")}</textarea></label></div></section>
-      <section class="sales-tab-panel purchase-alternatives-panel ${state.purchaseTab === "alternatives" ? "is-active" : ""}" data-purchase-panel="alternatives"><div class="purchase-alternatives-content"><header><div><h3>Alternative RFQs</h3><p>Compare supplier quotations for the same products.</p></div><button type="button" class="action-button secondary" data-purchase-action="create-alternative" ${!order || state.settings.purchaseAlternatives === false || ["Cancelled", "Purchase Order"].includes(status) ? "disabled" : ""}>Add Alternative</button></header>${alternativeOrders.length ? `<div class="table-wrap"><table class="data-table purchase-alternatives-table"><thead><tr><th>Reference</th><th>Vendor</th><th>Status</th><th class="money-cell">Total</th></tr></thead><tbody>${alternativeOrders.map((alternative) => `<tr><td><button type="button" class="reference-link" data-open-order="${alternative.id}">${escapeHtml(alternative.ref)}</button></td><td>${escapeHtml(alternative.vendor || "Supplier not selected")}</td><td><span class="status-pill ${statusClass(alternative.status)}">${escapeHtml(alternative.status)}</span></td><td class="money-cell">${salesCurrency(alternative.total || 0)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="purchase-alternatives-empty"><strong>${order ? "No alternative RFQs linked" : "Save this RFQ before adding alternatives"}</strong><p>${state.settings.purchaseAlternatives === false ? "Enable Purchase Alternative in Purchase settings to compare supplier quotations." : order ? "Add an alternative RFQ to compare another supplier's quotation for these products." : "Once saved, you can create and compare supplier quotations here."}</p></div>`}</div></section>`;
+  const tabsMarkup = renderSharedOrderTabsToolbar({ ariaLabel: "Purchase order details", tabs: [{ key: "products", label: "Products" }, { key: "other-info", label: "Other Info" }], activeTab: normalizePurchaseTab(state.purchaseTab), tabAttribute: "purchase-tab", taxMode: state.purchaseTaxMode, taxModeAttribute: "purchase-tax-mode", disabled });
+  const purchaseDiscountMarkup = `<div class="purchase-discount-row" data-purchase-discount-row ${purchaseDiscountVisible() ? "" : "hidden"}><span class="purchase-discount-label" title="Starts with the Main Settings default; this rate can be changed for this Purchase Order.">Discount (<input class="purchase-discount-rate-input" name="purchaseDiscountRate" data-purchase-discount-rate type="number" min="0" max="100" step="0.01" inputmode="decimal" aria-label="Purchase discount percentage" value="${purchaseDiscountRate}" ${disabled}>%)</span><strong data-purchase-discount-amount>${salesCurrency(purchaseDiscountAmount)}</strong></div>`;
+  const purchaseSummaryMarkup = renderSharedOrderSummary({ amount: total, wordsId: "order-total-in-words", totalId: "order-total", totalText: salesCurrency(total), totalLabel: "Grand Total · BDT", summaryRowsMarkup: purchaseDiscountMarkup });
+  const orderLinesPanel = renderSharedOrderLinePanel({ active: state.purchaseTab === "products", panelAttribute: 'data-purchase-panel="products"', tbodyId: "order-line-items", rows: lines, editable, summaryMarkup: purchaseSummaryMarkup, actions: [{ label: "Add Line", action: "add-order-line" }, { label: "Add Section", action: "add-order-section" }, { label: "Add Note", action: "add-order-note" }, { label: "Catalog", action: "purchase-catalog" }] });
+  const panelsMarkup = `${orderLinesPanel}
+      <section class="sales-tab-panel purchase-other-info-panel ${state.purchaseTab === "other-info" ? "is-active" : ""}" data-purchase-panel="other-info"><div class="purchase-other-info-grid"><div class="field"><label for="order-buyer">Buyer</label><input id="order-buyer" name="buyer" ${disabled} value="${escapeHtml(buyer)}" placeholder="Buyer"></div><div class="field"><label for="order-company">Company</label><input id="order-company" name="company" ${disabled} value="${escapeHtml(company)}" placeholder="Company"></div><div class="field"><label for="order-source-document">Source Document</label><input id="order-source-document" name="sourceDocument" ${disabled} value="${escapeHtml(order?.sourceDocument || "")}" placeholder="Source document"></div><div class="field"><label for="order-incoterm">Incoterm</label><input id="order-incoterm" name="incoterm" list="purchase-incoterm-options" ${disabled} value="${escapeHtml(order?.incoterm || "")}" placeholder="Select or type an Incoterm"><datalist id="purchase-incoterm-options">${["EXW", "FCA", "CPT", "CIP", "DAP", "DPU", "DDP", "FAS", "FOB", "CFR", "CIF"].map((item) => `<option value="${item}">`).join("")}</datalist></div><label class="purchase-other-info-notes"><span>Terms and Conditions</span><textarea name="terms" ${disabled} placeholder="Define your terms and conditions ...">${escapeHtml(order?.terms || "")}</textarea></label><label class="purchase-other-info-notes"><span>Internal Notes</span><textarea name="notes" ${disabled} placeholder="Notes for the purchase team">${escapeHtml(order?.notes || "")}</textarea></label></div></section>`;
   const formMarkup = `<main><form id="order-form" data-id="${order?.id || ""}" data-status="${escapeHtml(status)}" autocomplete="off"><input id="order-reference" type="hidden" name="reference" value="${escapeHtml(ref)}">${renderSharedOrderDocumentCard({ headingMarkup, fieldsMarkup, tabsMarkup, panelsMarkup })}</form></main>`;
   const actionMarkup = actions;
-  const chatterMarkup = `<aside class="erp-finance-chatter"><div class="erp-chatter-actions"><button type="button" class="action-button" data-action="purchase-message">Send message</button><button type="button" class="action-button secondary" data-action="purchase-note">Log note</button><button type="button" class="action-button secondary" data-action="purchase-activity">Activity</button></div><div class="purchase-chatter-day">Today</div><div class="erp-chatter-entry"><span>${escapeHtml(initials(state.userProfile.name))}</span><div><strong>${escapeHtml(state.userProfile.name)}</strong><p>${order ? `${escapeHtml(status)} · ${escapeHtml(order.ref)}` : "Creating a new record..."}</p></div></div><p class="erp-chatter-note">Supplier communication and purchase history appear here.</p></aside>`;
-  return renderSharedOrderDocumentTemplate({ toolbarMarkup, actionMarkup, statusMarkup: statusbar, formMarkup, chatterMarkup });
+  const chatterMarkup = `<aside class="erp-finance-chatter">${renderChatterActions([{ label: "Send message", attributes: { "data-action": "purchase-message" } }, { label: "Log note", secondary: true, attributes: { "data-action": "purchase-note" } }, { label: "Activity", secondary: true, attributes: { "data-action": "purchase-activity" } }])}<div class="purchase-chatter-day">Today</div><div class="erp-chatter-entry"><span>${escapeHtml(initials(state.userProfile.name))}</span><div><strong>${escapeHtml(state.userProfile.name)}</strong><p>${order ? `${escapeHtml(status)} · ${escapeHtml(purchaseOrderDisplayRef(order))}` : "Creating a new record..."}</p></div></div><p class="erp-chatter-note">Supplier communication and purchase history appear here.</p></aside>`;
+  return renderSharedBusinessRecordTemplate({ toolbarMarkup, actionMarkup, statusMarkup: statusbar, formMarkup, chatterMarkup });
 }
 
 function purchaseSupplierOptions({ includeUnapproved = false } = {}) {
@@ -9604,6 +11293,7 @@ function inventoryProductCardMarkup(product) {
     demandMarkup: demand === undefined || demand === null || demand === "" ? "" : `<small class="purchase-catalog-demand">Demand: ${purchaseCatalogQuantity(demand)} ${escapeHtml(product.stockUom || "Units")} / month</small>`,
     detailsMarkup: details,
     footerMarkup: "",
+    editOnCard: true,
   });
 }
 
@@ -9934,7 +11624,7 @@ function createPurchaseVendor(values, select = true) {
     return vendor;
   }
   const id = Date.now();
-  const contact = { id, kind: "supplier", name, email: String(values.email || "").trim(), phone: String(values.phone || "").trim(), reference: String(values.reference || "").trim(), taxId: String(values.taxId || "").trim(), address: String(values.address || "").trim(), street: String(values.address || "").trim(), paymentTerms: String(values.paymentTerms || "Immediate"), notes: String(values.notes || "").trim(), orders: 0, amount: 0, approved: false };
+  const contact = { id, kind: "supplier", name, email: String(values.email || "").trim(), phone: String(values.phone || "").trim(), reference: String(values.reference || "").trim(), taxId: String(values.taxId || "").trim(), address: String(values.address || "").trim(), street: String(values.address || "").trim(), paymentTerms: String(values.paymentTerms || "Immediate"), purchaseAgreement: String(values.purchaseAgreement || "").trim(), notes: String(values.notes || "").trim(), orders: 0, amount: 0, approved: false };
   if (!persistPartnerContact(contact)) return null;
   vendor = vendors.find((item) => String(item.id) === String(contact.linkedId));
   closeModal();
@@ -9943,7 +11633,7 @@ function createPurchaseVendor(values, select = true) {
 }
 
 function openPurchaseVendorCreateModal(name = "") {
-  openModal(`<header class="modal-header"><div><h2>Create Vendor</h2><p>Supplier contact shared with Purchase and Accounting</p></div><button class="modal-close" type="button" data-action="close-modal" aria-label="Close">×</button></header><form id="purchase-vendor-create-form"><div class="modal-body"><div class="form-grid"><div class="field wide"><label for="purchase-vendor-name">Vendor Name</label><input id="purchase-vendor-name" name="name" required maxlength="120" value="${escapeHtml(name)}" placeholder="Company or person"></div><div class="field"><label>Email</label><input name="email" type="email" maxlength="120" placeholder="supplier@example.com"></div><div class="field"><label>Phone</label><input name="phone" type="tel" maxlength="40" placeholder="+880"></div><div class="field"><label>Supplier Reference</label><input name="reference" maxlength="60" placeholder="Vendor code"></div><div class="field"><label>Tax ID / BIN</label><input name="taxId" maxlength="60" placeholder="Optional"></div><div class="field"><label>Payment Terms</label><select name="paymentTerms"><option>Immediate</option><option>Cash on delivery</option><option>Credit · 7 days</option><option>Credit · 15 days</option><option>Credit · 30 days</option></select></div><div class="field"><label>Address</label><input name="address" maxlength="180" placeholder="District, city"></div></div></div><footer class="modal-footer"><button class="action-button secondary" type="button" data-action="close-modal">Discard</button><button class="action-button" type="submit">Create Vendor</button></footer></form>`, true);
+  openModal(`<header class="modal-header"><div><h2>Create Vendor</h2><p>Supplier contact shared with Purchase and Accounting</p></div><button class="modal-close" type="button" data-action="close-modal" aria-label="Close">×</button></header><form id="purchase-vendor-create-form"><div class="modal-body"><div class="form-grid"><div class="field wide"><label for="purchase-vendor-name">Vendor Name</label><input id="purchase-vendor-name" name="name" required maxlength="120" value="${escapeHtml(name)}" placeholder="Company or person"></div><div class="field"><label>Email</label><input name="email" type="email" maxlength="120" placeholder="supplier@example.com"></div><div class="field"><label>Phone</label><input name="phone" type="tel" maxlength="40" placeholder="+880"></div><div class="field"><label>Supplier Reference</label><input name="reference" maxlength="60" placeholder="Vendor code"></div><div class="field"><label>Tax ID / BIN</label><input name="taxId" maxlength="60" placeholder="Optional"></div><div class="field"><label>Payment Terms</label><select name="paymentTerms"><option>Immediate</option><option>Cash on delivery</option><option>Credit · 7 days</option><option>Credit · 15 days</option><option>Credit · 30 days</option></select></div><div class="field"><label>Supplier Agreement</label><input name="purchaseAgreement" maxlength="160" placeholder="Optional · stored on supplier"></div><div class="field"><label>Address</label><input name="address" maxlength="180" placeholder="District, city"></div></div></div><footer class="modal-footer"><button class="action-button secondary" type="button" data-action="close-modal">Discard</button><button class="action-button" type="submit">Create Vendor</button></footer></form>`, true);
 }
 
 function renderPurchaseVendorPicker(query = "") {
@@ -9966,67 +11656,24 @@ function persistPurchaseOrders() {
   catch { showToast("This browser could not save purchase orders locally."); return false; }
 }
 
-function createPurchaseAlternative(source) {
-  if (!source) { showToast("Save this RFQ before adding an alternative."); return; }
-  if (["Cancelled", "Purchase Order"].includes(source.status)) { showToast("Create alternatives from an RFQ before confirming it as a Purchase Order."); return; }
-  if (state.settings.purchaseAlternatives === false) { showToast("Enable Purchase Alternative in Purchase settings first."); return; }
-  const previousGroup = source.alternativeGroupId;
-  const group = previousGroup || `PURCHASE-ALT-${source.id}`;
-  const sequence = purchaseOrders.reduce((max, item) => Math.max(max, Number(String(item.ref || "").replace(/\D/g, "")) || 0), 0) + 1;
-  const now = new Date().toISOString();
-  const alternative = {
-    ...source,
-    id: Date.now(),
-    ref: `RFQ${String(sequence).padStart(4, "0")}`,
-    vendor: "",
-    vendorContactId: null,
-    vendorReference: "",
-    status: "RFQ",
-    createdAt: now,
-    confirmedAt: "",
-    sentToVendor: false,
-    sentAt: "",
-    acknowledged: false,
-    acknowledgedAt: "",
-    receiptStatus: "Not Received",
-    receiptIds: [],
-    received: false,
-    isReceived: false,
-    late: false,
-    lateReceipt: false,
-    alternativeGroupId: group,
-    lines: (source.lines || []).map((line) => ({ ...line, receivedQty: 0 })),
-  };
-  source.alternativeGroupId = group;
-  purchaseOrders.push(alternative);
-  if (!persistPurchaseOrders()) {
-    purchaseOrders.pop();
-    if (previousGroup) source.alternativeGroupId = previousGroup;
-    else delete source.alternativeGroupId;
-    return;
-  }
-  state.purchaseEditor = { id: alternative.id, returnPage: state.purchaseEditor?.returnPage || "rfq" };
-  state.purchaseTab = "products";
-  state.purchaseFavorite = false;
-  render();
-  showToast("Alternative RFQ created. Choose a supplier and review its quotation.");
-}
-
 function persistPurchaseReceipts() {
   try { localStorage.setItem("odooFmcgPurchaseReceipts", JSON.stringify(state.purchaseReceipts)); return true; }
   catch { showToast("This browser could not save receipt records locally."); return false; }
 }
 
-function openPurchaseReceipt(orderId, receiptId = null, forceNew = false) {
+function openPurchaseReceipt(orderId, receiptId = null, forceNew = false, options = {}) {
   const order = purchaseOrders.find((item) => item.id === Number(orderId));
   if (!order || order.status !== "Purchase Order") { showToast("Confirm the purchase order before receiving products."); return; }
-  if (!(order.lines || []).some((line) => !line.type && line.sku)) { showToast("Add products to the purchase order before receiving stock."); return; }
-  const latest = [...state.purchaseReceipts].filter((item) => item.orderId === order.id && item.status !== "Cancelled").sort((a, b) => Number(b.id) - Number(a.id))[0];
-  const receipt = receiptId ? state.purchaseReceipts.find((item) => item.id === Number(receiptId)) : (!forceNew ? latest : null);
+  if (!(order.lines || []).some((line) => !line.type && line.sku && inventoryStockProductType(salesProducts.find((product) => product.sku === line.sku)) === "Goods")) { showToast("This Purchase Order has no storable Goods to receive into Inventory."); return; }
+  const returnPage = options.returnPage || state.page;
+  const latest = [...state.purchaseReceipts].filter((item) => Number(item.orderId) === Number(order.id) && item.status !== "Cancelled").sort((a, b) => Number(b.id) - Number(a.id))[0];
+  const receipt = receiptId ? state.purchaseReceipts.find((item) => Number(item.id) === Number(receiptId)) : (!forceNew ? latest : null);
+  if (options.openInventory && state.page !== "inventory-receipts") setPage("inventory-receipts");
   state.purchaseEditor = null;
-  state.receiptEditor = { orderId: order.id, id: receipt?.id || null, returnPage: state.page };
+  state.receiptEditor = { orderId: order.id, id: receipt?.id || null, returnPage };
   state.receiptTab = "operations";
   closeModal();
+  persistLastRoute({ historyMode: "replace" });
   render();
 }
 
@@ -10044,21 +11691,92 @@ function purchaseReceiptOutstanding(order, orderLine, exceptReceiptId = null) {
   return Math.max(0, Number(orderLine.qty || 0) - received);
 }
 
-function receiptLineMarkup(line = {}, readonly = false, order = null) {
+function purchaseReceiptOutstandingForSku(order, sku, displayUnit, exceptReceiptId = null) {
+  const product = salesProducts.find((item) => item.sku === sku);
+  const displayFactor = product ? purchaseUnitFactor(product, displayUnit || product.stockUom) : null;
+  if (!product || !displayFactor) return null;
+  const demandLines = (order?.lines || []).filter((line) => !line.type && line.sku === sku);
+  let orderedStockQty = 0;
+  for (const line of demandLines) {
+    const factor = purchaseUnitFactor(product, line.uom || product.stockUom);
+    if (!factor) return null;
+    orderedStockQty += Number(line.qty || 0) * factor;
+  }
+  const receivedStockQty = state.purchaseReceipts
+    .filter((receipt) => receipt.orderId === order.id && receipt.id !== exceptReceiptId && receipt.status === "Done")
+    .flatMap((receipt) => receipt.lines || [])
+    .filter((line) => line.sku === sku)
+    .reduce((sum, line) => sum + Number(line.qty || 0) * (purchaseUnitFactor(product, line.uom || product.stockUom) || 0), 0);
+  return Math.max(0, orderedStockQty - receivedStockQty) / displayFactor;
+}
+
+function purchaseReceiptDemandForSku(order, sku, displayUnit) {
+  const product = salesProducts.find((item) => item.sku === sku);
+  const displayFactor = product ? purchaseUnitFactor(product, displayUnit || product.stockUom) : null;
+  if (!product || !displayFactor) return 0;
+  return (order?.lines || []).filter((line) => !line.type && line.sku === sku).reduce((sum, line) => {
+    const factor = purchaseUnitFactor(product, line.uom || product.stockUom);
+    return factor ? sum + Number(line.qty || 0) * factor / displayFactor : sum;
+  }, 0);
+}
+
+function purchaseReceiptEditorLines(order, receipt) {
+  if (!order) return (receipt?.lines || []).map((line) => ({ ...line }));
+  const source = receipt?.lines?.length ? receipt.lines : (order.lines || []).filter((line) => {
+    const product = salesProducts.find((item) => item.sku === line.sku || item.name === line.product);
+    return !line.type && line.sku && product && inventoryStockProductType(product) === "Goods";
+  }).filter((line, index, all) => all.findIndex((candidate) => candidate.sku === line.sku) === index).map((line) => ({ product: line.product, sku: line.sku, uom: line.uom, qty: 0 }));
+  const grouped = new Map();
+  for (const line of source) {
+    const product = salesProducts.find((item) => item.sku === line.sku || item.name === line.product);
+    if (!product || inventoryStockProductType(product) !== "Goods") continue;
+    const uom = line.uom || product.stockUom || "Piece";
+    const key = product.sku;
+    const existing = grouped.get(key) || { product: product.name, sku: product.sku, uom, qty: 0 };
+    const sourceFactor = purchaseUnitFactor(product, line.uom || product.stockUom) || 1;
+    const targetFactor = purchaseUnitFactor(product, existing.uom) || 1;
+    existing.qty += Number(line.qty || 0) * sourceFactor / targetFactor;
+    grouped.set(key, existing);
+  }
+  if (receipt?.lines?.length) return [...grouped.values()];
+  return [...grouped.values()].map((line) => ({ ...line, qty: purchaseReceiptOutstandingForSku(order, line.sku, line.uom, receipt?.id) })).filter((line) => line.qty > 0);
+}
+
+function purchaseOrderHasOutstandingReceipt(order) {
+  return (order?.lines || []).some((line) => {
+    const product = salesProducts.find((item) => item.sku === line.sku || item.name === line.product);
+    return !line.type && line.sku && product && inventoryStockProductType(product) === "Goods" && purchaseReceiptOutstanding(order, line) > 0.000001;
+  });
+}
+
+function receiptLineMarkup(line = {}, readonly = false, order = null, lineNumber = null) {
   const selected = salesProducts.find((item) => item.name === line.product || item.sku === line.sku) || (line.blank ? null : salesProducts[0]);
   const selectedUnit = line.uom || selected?.stockUom || "Piece";
   const decimal = purchaseUnitAllowsFraction(selectedUnit);
   const units = selected ? purchaseUnits(selected) : [selectedUnit];
   const orderSkus = order ? new Set((order.lines || []).filter((item) => !item.type).map((item) => item.sku)) : null;
+  const orderedQty = order && selected ? purchaseReceiptDemandForSku(order, selected.sku, selectedUnit) : null;
+  const demand = orderedQty !== null ? `${Number(orderedQty || 0).toLocaleString("en-US", { maximumFractionDigits: 3 })} ${selectedUnit}` : "—";
   const selectableProducts = salesProducts.filter((item) => inventoryStockProductType(item) === "Goods" && (!orderSkus || orderSkus.has(item.sku)));
   const disabled = readonly ? "disabled" : "";
-  const productPicker = `<div class="inventory-delivery-product-picker"><select data-receipt-product aria-label="Receipt product" ${disabled}><option value="" ${selected ? "" : "selected"}>Select a product...</option>${selectableProducts.map((item) => `<option value="${item.id}" ${item.id === selected?.id ? "selected" : ""}>${escapeHtml(item.name)} · ${escapeHtml(item.sku)}</option>`).join("")}</select>${readonly || order ? "" : sharedProductCatalogPickerButton("receipt-row", "Catalog")}</div>`;
-  return `<tr class="purchase-receipt-line"><td>${productPicker}<small>${escapeHtml(selected?.sku || selected?.packNote || "")}</small></td><td><input data-receipt-qty type="number" min="0" step="${decimal ? "0.001" : "1"}" value="${escapeHtml(line.qty ?? 0)}" aria-label="Quantity demanded" ${disabled}></td><td><select data-receipt-uom data-current-unit="${escapeHtml(selectedUnit)}" aria-label="Receipt unit" ${disabled}>${units.map((unit) => { const factor = selected && purchaseUnitFactor(selected, unit); return `<option value="${escapeHtml(unit)}" ${unit === selectedUnit ? "selected" : ""} ${factor || !selected ? "" : "disabled"}>${escapeHtml(unit)}${factor || !selected ? "" : " · configure pack"}</option>`; }).join("")}</select></td><td>${readonly ? "" : `<button type="button" class="soft-icon-button" data-action="remove-receipt-line" aria-label="Remove product">×</button>`}</td></tr>`;
+  const description = salesProductLineDescription(selected, line);
+  const productPicker = order
+    ? `<div class="purchase-receipt-product-static"><strong>${escapeHtml(salesProductLineName(selected) || line.product || "Product")}</strong>${description ? `<small>${escapeHtml(description)}</small>` : ""}<small class="receipt-product-sku">${escapeHtml(selected?.sku || "")}</small><input type="hidden" data-receipt-product value="${escapeHtml(selected?.id || "")}"></div>`
+    : `<div class="inventory-delivery-product-picker"><select data-receipt-product aria-label="Receipt product" ${disabled}><option value="" ${selected ? "" : "selected"}>Select a product...</option>${selectableProducts.map((item) => `<option value="${item.id}" ${item.id === selected?.id ? "selected" : ""}>${escapeHtml(salesProductLineName(item))} · ${escapeHtml(item.sku)}</option>`).join("")}</select>${readonly ? "" : sharedProductCatalogPickerButton("receipt-row", "Catalog")}<small>${escapeHtml(description || selected?.sku || selected?.packNote || "")}</small></div>`;
+  return `<tr class="purchase-receipt-line"><td class="receipt-line-number-cell"><span class="receipt-line-number">${lineNumber || ""}</span></td><td class="receipt-product-cell">${productPicker}</td><td class="receipt-demand-cell" data-receipt-demand>${escapeHtml(demand)}</td><td class="receipt-quantity-cell"><input data-receipt-qty type="number" min="0" step="${decimal ? "0.001" : "1"}" value="${escapeHtml(line.qty ?? 0)}" aria-label="Receipt quantity" ${disabled}></td><td class="receipt-unit-cell"><select data-receipt-uom data-current-unit="${escapeHtml(selectedUnit)}" aria-label="Receipt unit" ${disabled}>${units.map((unit) => { const factor = selected && purchaseUnitFactor(selected, unit); return `<option value="${escapeHtml(unit)}" ${unit === selectedUnit ? "selected" : ""} ${factor || !selected ? "" : "disabled"}>${escapeHtml(unit)}${factor || !selected ? "" : " · configure pack"}</option>`; }).join("")}</td><td>${readonly ? "" : `<button type="button" class="soft-icon-button" data-action="remove-receipt-line" aria-label="Remove product">×</button>`}</td></tr>`;
+}
+
+function renumberPurchaseReceiptLines(root = document) {
+  root.querySelectorAll("#receipt-line-items .purchase-receipt-line").forEach((row, index) => {
+    const number = row.querySelector(".receipt-line-number");
+    if (number) number.textContent = String(index + 1);
+  });
 }
 
 function openStandaloneReceipt() {
   state.receiptEditor = { orderId: null, id: null, returnPage: "inventory-receipts" };
   state.receiptTab = "operations";
+  persistLastRoute({ historyMode: "replace" });
   render();
 }
 
@@ -10106,11 +11824,60 @@ function saveStandaloneReceipt(action) {
   }
   if (action === "mark-ready") {
     const task = createInventoryReceiptTodo(record);
-    if (!task) { state.receiptEditor = { orderId: null, id: record.id, returnPage: "inventory-receipts" }; render(); showToast("Receipt is Ready, but its To-do summary could not be saved."); return; }
+     if (!task) { state.receiptEditor = { orderId: null, id: record.id, returnPage: "inventory-receipts" }; persistLastRoute({ historyMode: "replace" }); render(); showToast("Receipt is Ready, but its To-do summary could not be saved."); return; }
     state.receiptEditor = null; setPage("todo"); showToast(`${record.ref} marked Ready and added to To-dos with its receipt summary.`); return;
   }
   state.receiptEditor = { orderId: null, id: record.id, returnPage: editor.returnPage || "inventory-receipts" };
-  render(); showToast(action === "validate" ? "Receipt validated and shared stock updated." : "Receipt marked Ready; stock remains unchanged until Validate.");
+  persistLastRoute({ historyMode: "replace" });
+  render(); showToast(action === "validate" ? "Receipt confirmed. Shared stock updated." : "Receipt marked Ready; stock remains unchanged until Confirm Receipt.");
+}
+
+function purchaseQualityCheckPanel(order) {
+  const lines = purchaseOrderQualityLines(order);
+  const passed = purchaseOrderQualityPassed(order);
+  const priorLines = new Map((order?.qualityCheck?.lines || []).map((line) => [String(line.sku), line]));
+  const rows = lines.map((line) => {
+    const previous = priorLines.get(String(line.sku));
+    const product = salesProducts.find((item) => item.sku === line.sku);
+    const description = salesProductLineDescription(product, line);
+    return `<tr><td><strong>${escapeHtml(salesProductLineName(product) || line.product)}</strong>${description ? `<small>${escapeHtml(description)}</small>` : ""}<small class="receipt-product-sku">${escapeHtml(line.sku)}</small></td><td class="number">${Number(line.orderedQty / (purchaseUnitFactor(product, line.unit) || 1)).toLocaleString("en-US", { maximumFractionDigits: 3 })} ${escapeHtml(line.unit)}</td><td class="number">${Number(line.receivedQty / (purchaseUnitFactor(product, line.unit) || 1)).toLocaleString("en-US", { maximumFractionDigits: 3 })} ${escapeHtml(line.unit)}</td><td><select data-quality-result="${escapeHtml(line.sku)}" aria-label="Quality result for ${escapeHtml(line.product)}" required ${passed ? "disabled" : ""}><option value="">Select result...</option><option value="Pass" ${previous?.result === "Pass" ? "selected" : ""}>Pass</option><option value="Fail" ${previous?.result === "Fail" ? "selected" : ""}>Fail</option></select></td><td><input data-quality-note="${escapeHtml(line.sku)}" value="${escapeHtml(previous?.note || "")}" placeholder="Defect note (required if failed)" aria-label="Quality note for ${escapeHtml(line.product)}" ${passed ? "readonly" : ""}></td></tr>`;
+  }).join("");
+  const status = passed ? "Passed" : order?.qualityCheck?.status === "Failed" ? "Failed · recheck required" : "Pending";
+  return `<section class="purchase-receipt-quality-check"><div id="purchase-quality-check-form" data-order-id="${escapeHtml(order?.id || "")}" data-return-page="orders"><div class="purchase-quality-page-summary"><div><strong>Quality Check · ${escapeHtml(purchaseOrderDisplayRef(order))}</strong><span>${escapeHtml(order?.vendor || "Vendor")} · ${lines.length} product lines</span></div><span class="status-pill ${passed ? "purchase" : order?.qualityCheck?.status === "Failed" ? "approval" : ""}">${status}</span></div><div class="sale-lines-scroll"><table class="order-lines purchase-receipt-lines purchase-quality-page-table"><thead><tr><th>Product / Description</th><th>Order Quantity</th><th>Received Quantity</th><th>Result</th><th>Inspection Note</th></tr></thead><tbody>${rows || `<tr><td colspan="5">No goods lines need a quality check.</td></tr>`}</tbody></table></div><p class="form-hint">Passing this check enables the vendor bill. Receipt stock remains linked to this Purchase Order.</p>${passed ? "" : `<div class="purchase-quality-page-actions"><button type="button" class="action-button secondary" data-receipt-tab="operations">Back to Receipt</button><button type="button" class="action-button" data-purchase-quality-save>Save Quality Check</button></div>`}</div></section>`;
+}
+
+function purchaseReceiptReturnedStockQty(receipt, sku) {
+  return (state.inventoryMoves || [])
+    .filter((move) => move.kind === "Vendor Return" && Number(move.receiptId) === Number(receipt?.id) && String(move.sku) === String(sku))
+    .reduce((sum, move) => sum + Number(move.qty || 0), 0);
+}
+
+function openPurchaseReceiptReturn(receiptId) {
+  const receipt = state.purchaseReceipts.find((item) => Number(item.id) === Number(receiptId));
+  if (!receipt || receipt.status !== "Done") { showToast("Only a confirmed receipt can be returned to its supplier."); return; }
+  const location = receipt.destination || "WH/Stock";
+  const priorReturnedBySku = new Map();
+  const stockAvailableBySku = new Map();
+  const rows = (receipt.lines || []).map((line, index) => {
+    const product = salesProducts.find((item) => String(item.sku) === String(line.sku));
+    if (!product || inventoryStockProductType(product) !== "Goods") return "";
+    const unit = line.uom || product.stockUom || "Units";
+    const factor = Number(purchaseUnitFactor(product, unit) || 0);
+    const receivedStockQty = Math.max(0, Number(line.qty || 0) * factor);
+    const sku = String(product.sku);
+    const priorReturned = priorReturnedBySku.has(sku) ? priorReturnedBySku.get(sku) : purchaseReceiptReturnedStockQty(receipt, sku);
+    const returnedOnThisLine = Math.min(receivedStockQty, priorReturned);
+    priorReturnedBySku.set(sku, Math.max(0, priorReturned - returnedOnThisLine));
+    const availableStock = stockAvailableBySku.has(sku) ? stockAvailableBySku.get(sku) : Math.max(0, inventoryQtyAt(sku, location));
+    const maxStockQty = factor > 0 ? Math.min(Math.max(0, receivedStockQty - returnedOnThisLine), availableStock) : 0;
+    stockAvailableBySku.set(sku, Math.max(0, availableStock - maxStockQty));
+    const maxQty = factor > 0 ? maxStockQty / factor : 0;
+    const step = purchaseUnitAllowsFraction(unit, product) ? "0.001" : "1";
+    const productDescription = salesProductLineDescription(product, line);
+    return `<tr class="purchase-return-line"><td><strong>${escapeHtml(salesProductLineName(product) || line.product || "Product")}</strong>${productDescription ? `<small>${escapeHtml(productDescription)}</small>` : ""}<small>${escapeHtml(product.sku)} · Received ${Number(line.qty || 0).toLocaleString("en-US", { maximumFractionDigits: 3 })} ${escapeHtml(unit)} · Returnable ${maxQty.toLocaleString("en-US", { maximumFractionDigits: 3 })} ${escapeHtml(unit)}</small></td><td><input data-purchase-return-qty data-line-index="${index}" data-sku="${escapeHtml(sku)}" data-unit="${escapeHtml(unit)}" data-max-qty="${maxQty}" type="number" min="0" max="${maxQty}" step="${step}" value="0" ${maxQty <= 0.000001 ? "disabled" : ""} aria-label="Return quantity for ${escapeHtml(product.name)}"></td><td>${escapeHtml(productUnitDisplayLabel(unit))}</td><td><button type="button" class="soft-icon-button" data-action="remove-purchase-return-line" aria-label="Remove ${escapeHtml(product.name)} from this return" title="Remove line">${icon("trash")}</button></td></tr>`;
+  }).join("");
+  if (!rows) { showToast("This receipt has no returnable product lines."); return; }
+  openModal(`<header class="modal-header"><div><h2>Return · ${escapeHtml(receipt.ref)}</h2><p>Choose quantities for each received product. Stock available in ${escapeHtml(location)} is shown per line.</p></div><button type="button" class="modal-close" data-action="close-modal" aria-label="Close">×</button></header><form id="purchase-receipt-return-form" data-receipt-id="${escapeHtml(receipt.id)}"><div class="modal-body purchase-return-body"><div class="purchase-return-table-wrap"><table class="order-lines purchase-return-table"><thead><tr><th>Product</th><th>Quantity</th><th>Unit of Measure</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><label class="purchase-return-reference">Return Reference / Note<input name="reference" maxlength="120" placeholder="Supplier return note"></label></div><footer class="modal-footer purchase-return-footer"><button type="submit" class="action-button" data-purchase-return-mode="partial">Return</button><button type="submit" class="action-button" data-action="purchase-return-all" data-purchase-return-mode="all">Return All</button><button type="submit" class="action-button" data-purchase-return-mode="exchange">Return for Exchange</button><button type="button" class="action-button secondary" data-action="close-modal">Cancel</button></footer></form>`, true);
 }
 
 function renderPurchaseReceiptForm() {
@@ -10121,11 +11888,13 @@ function renderPurchaseReceiptForm() {
   const status = receipt?.status || "Draft";
   const readonly = ["Done", "Cancelled"].includes(status);
   const ref = receipt?.ref || "New Receipt";
-  const lines = receipt?.lines?.length ? receipt.lines : (order?.lines || []).filter((line) => !line.type).map((line) => ({ product: line.product, sku: line.sku, uom: line.uom, qty: purchaseReceiptOutstanding(order, line) })).filter((line) => line.qty > 0);
-  const rows = lines.length ? lines.map((line) => receiptLineMarkup(line, readonly, order)).join("") : (manual ? "" : receiptLineMarkup({ blank: true }, readonly, order));
-  const actions = status === "Done" ? `<button type="button" class="action-button secondary" data-action="print-purchase">Print</button>` : status === "Cancelled" ? "" : `<button type="button" class="action-button secondary" data-receipt-action="mark-ready">Mark as To Do</button><button type="button" class="action-button" data-receipt-action="validate">Validate</button><button type="button" class="action-button secondary" data-receipt-action="cancel">Cancel</button>`;
+  const lines = purchaseReceiptEditorLines(order, receipt);
+  const rows = lines.length ? lines.map((line, index) => receiptLineMarkup(line, readonly, order, index + 1)).join("") : (manual ? "" : receiptLineMarkup({ blank: true }, readonly, order, 1));
+  const canQualityCheck = Boolean(order && receipt?.status === "Done" && purchaseOrderFullyReceived(order) && purchaseOrderNeedsQualityCheck(order));
+  if (!canQualityCheck && state.receiptTab === "quality-check") state.receiptTab = "operations";
+  const actions = status === "Done" ? `<button type="button" class="action-button secondary" data-action="print-delivery-challan">Print</button><button type="button" class="action-button secondary" data-receipt-action="return">Return</button>` : status === "Cancelled" ? "" : `<button type="button" class="action-button secondary" data-receipt-action="mark-ready">Mark as To Do</button><button type="button" class="action-button" data-receipt-action="validate">Confirm Receipt</button><button type="button" class="action-button secondary" data-receipt-action="cancel">Cancel</button>`;
   const step = status === "Done" ? 2 : status === "Ready" ? 1 : 0;
-  const statusbar = `<div class="sales-statusbar purchase-receipt-statusbar" aria-label="Receipt status"><span class="${step === 0 ? "is-current" : "is-done"}">Draft</span><span class="${step === 1 ? "is-current" : step > 1 ? "is-done" : ""}">Ready</span><span class="${step === 2 ? "is-current" : ""}">Done</span></div>`;
+  const statusbar = `<div class="sales-statusbar purchase-workflow-statusbar purchase-receipt-statusbar" aria-label="Receipt status"><span class="${step === 0 ? "is-current" : "is-done"}">Draft</span><span class="${step === 1 ? "is-current" : step > 1 ? "is-done" : ""}">Ready</span><span class="${step === 2 ? "is-current" : ""}">Done</span></div>`;
   const vendor = receipt?.vendor || order?.vendor || "";
   const vendorNames = [...new Set([vendor, ...vendors.map((item) => item.name)].filter(Boolean))];
   const scheduledValue = receipt?.scheduledDate && /^\d{4}-\d\d-\d\dT/.test(receipt.scheduledDate) ? receipt.scheduledDate : inputLocalDateTime();
@@ -10138,7 +11907,33 @@ function renderPurchaseReceiptForm() {
   const vendorField = manual
     ? `<select id="receipt-vendor" name="vendor" ${readonly ? "disabled" : ""} required><option value="">Select a supplier...</option>${vendorNames.map((name) => `<option value="${escapeHtml(name)}" ${name === vendor ? "selected" : ""}>${escapeHtml(name)}</option>`).join("")}</select>`
     : `<input id="receipt-vendor" name="vendor" value="${escapeHtml(vendor)}" readonly>`;
-  return `<section class="sales-document-page purchase-document-page purchase-receipt-page"><div class="sales-document-toolbar"><div class="sales-document-title"><button class="action-button" type="button" disabled>New</button><div><button type="button" class="sales-breadcrumb" data-receipt-editor-action="back">Receipts</button><h1>${receipt ? escapeHtml(ref) : "New"}</h1><small>${escapeHtml(order?.ref || "")}</small></div></div><div class="sales-document-toolbar-right"><button type="button" class="action-button secondary" data-module-page="inventory-moves">Moves</button><button type="button" class="action-button secondary" data-inventory-action="operation-barcode" data-id="receipt">Barcode</button><button type="button" class="soft-icon-button" data-receipt-editor-action="back" aria-label="Close">×</button></div></div><div class="sales-document-actionbar"><div class="sales-document-buttons">${actions}</div>${statusbar}</div><div class="erp-finance-form-layout"><main><form id="receipt-form" data-id="${receipt?.id || ""}" autocomplete="off"><article class="sales-document-card"><header class="purchase-document-heading"><div><h2><button type="button" class="purchase-favorite" aria-hidden="true">☆</button>${escapeHtml(ref)}</h2></div></header><section class="sales-document-fields purchase-document-fields purchase-receipt-fields"><div class="sales-field-main"><div class="field"><label for="receipt-vendor">Receive From</label>${vendorField}</div><div class="field"><label for="receipt-operation">Operation Type</label><select id="receipt-operation" name="operationType" ${readonly ? "disabled" : ""}><option ${(!receipt?.operationType || receipt.operationType === "YourCompany: Receipts" || receipt.operationType === "Arafat Chemica: Receipts") ? "selected" : ""}>YourCompany: Receipts</option><option ${receipt?.operationType === "YourCompany: Dropship" ? "selected" : ""}>YourCompany: Dropship</option></select></div></div><div class="sales-field-side"><div class="field"><label for="receipt-date">Scheduled Date <sup>?</sup></label><input id="receipt-date" name="scheduledDate" type="datetime-local" value="${escapeHtml(scheduledValue)}" ${readonly ? "disabled" : ""}></div><div class="field"><label for="receipt-source">Source Document</label><input id="receipt-source" name="sourceDocument" value="${escapeHtml(receipt?.sourceDocument || order?.ref || "")}" ${readonly || order ? "readonly" : ""} placeholder="e.g. PO0032"></div><div class="field"><label for="receipt-destination">Destination</label><select id="receipt-destination" name="destination" ${readonly ? "disabled" : ""}>${locationOptions}</select></div></div></section><nav class="sales-document-tabs purchase-receipt-tabs" aria-label="Receipt details"><button type="button" data-receipt-tab="operations" class="${state.receiptTab === "operations" ? "is-active" : ""}">Operations</button><button type="button" data-receipt-tab="additional-info" class="${state.receiptTab === "additional-info" ? "is-active" : ""}">Additional Info</button><button type="button" data-receipt-tab="note" class="${state.receiptTab === "note" ? "is-active" : ""}">Note</button></nav><section class="sales-tab-panel ${state.receiptTab === "operations" ? "is-active" : ""}" data-receipt-panel="operations"><div class="sale-lines-scroll"><table class="order-lines sales-native-lines purchase-native-lines purchase-receipt-lines"><thead><tr><th>Product</th><th>Demand</th><th>Unit</th><th></th></tr></thead><tbody id="receipt-line-items">${rows}</tbody></table></div>${readonly ? "" : `<div class="sales-line-actions"><button type="button" data-action="add-receipt-line">Add a Product</button></div>`}</section><section class="sales-tab-panel ${state.receiptTab === "additional-info" ? "is-active" : ""}" data-receipt-panel="additional-info"><div class="sales-other-info-grid"><section><h3>Shipping Information</h3><div class="field"><label for="receipt-carrier">Carrier</label><select id="receipt-carrier" name="carrier" ${readonly ? "disabled" : ""}><option value="">Select a carrier...</option>${carrierOptions.map((name) => `<option value="${escapeHtml(name)}" ${receipt?.carrier === name ? "selected" : ""}>${escapeHtml(name)}</option>`).join("")}</select></div><div class="field"><label>Tracking Reference</label><input name="trackingReference" value="${escapeHtml(receipt?.trackingReference || "")}" ${readonly ? "readonly" : ""}></div><div class="field"><label>Weight · kg</label><input name="weight" type="number" min="0" step="0.01" value="${escapeHtml(receipt?.weight || 0)}" ${readonly ? "readonly" : ""}></div><div class="field"><label>Weight for shipping · kg</label><input name="shippingWeight" type="number" min="0" step="0.01" value="${escapeHtml(receipt?.shippingWeight || 0)}" ${readonly ? "readonly" : ""}></div></section><section><h3>Other Information</h3>${salesOrderField}<div class="field"><label>Responsible</label><input name="responsible" value="${escapeHtml(receipt?.responsible || state.userProfile.name)}" ${readonly ? "readonly" : ""}></div><div class="field"><label>Company</label><input name="company" value="${escapeHtml(receipt?.company || "Arafat Chemica")}" ${readonly ? "readonly" : ""}></div><div class="field"><label>Batch Transfer</label><input name="batchTransfer" value="${escapeHtml(receipt?.batchTransfer || "")}" ${readonly ? "readonly" : ""}></div><div class="field"><label>Project</label><input name="project" value="${escapeHtml(receipt?.project || "")}" ${readonly ? "readonly" : ""}></div></section></div></section><section class="sales-tab-panel ${state.receiptTab === "note" ? "is-active" : ""}" data-receipt-panel="note"><div class="purchase-receipt-note"><label for="receipt-note">Internal Note</label><textarea id="receipt-note" name="note" ${readonly ? "readonly" : ""} placeholder="Add an internal note that will be printed on the Picking Operations sheet">${escapeHtml(receipt?.note || "")}</textarea></div></section></article></form></main><aside class="erp-finance-chatter"><div class="erp-chatter-actions"><button type="button" class="action-button" data-action="purchase-message">Send message</button><button type="button" class="action-button secondary" data-action="purchase-note">Log note</button><button type="button" class="action-button secondary" data-action="purchase-activity">Activity</button></div><div class="erp-chatter-entry"><span>${escapeHtml(initials(state.userProfile.name))}</span><div><strong>${escapeHtml(state.userProfile.name)}</strong><p>${receipt ? `${escapeHtml(status)} · ${escapeHtml(receipt.ref)}` : `Receiving ${escapeHtml(order?.ref || "supplier")}`}</p></div></div><p class="erp-chatter-note">Supplier order and receipt history stay linked.</p></aside></div></section>`;
+  const documentLayout = state.invoiceLayout || {};
+  const companyName = documentLayout.companyName || settingValue("companyName") || receipt?.company || "Arafat Chemica";
+  const companyAddress = documentLayout.address || [settingValue("companyStreet"), settingValue("companyStreet2"), settingValue("companyCity"), settingValue("companyState"), settingValue("companyZip"), settingValue("country")].filter(Boolean).join(", ") || "Address not provided";
+  const companyPhone = documentLayout.phone || settingValue("companyPhone") || "—";
+  const companyEmail = documentLayout.email || settingValue("companyEmail") || "";
+  const companyBin = documentLayout.bin || settingValue("companyVat") || "";
+  const supplierContact = sharedDocumentContact(vendor, receipt?.vendorContactId || order?.vendorContactId || "", true);
+  const supplierAddress = supplierContact.address || [supplierContact.street, supplierContact.street2, supplierContact.city, supplierContact.state, supplierContact.zip, supplierContact.country].filter(Boolean).join(", ") || "Address not provided";
+  const supplierPhone = supplierContact.mobile || supplierContact.phone || supplierContact.mobileNumber || "—";
+  const linkedBill = order ? vendorBillForPurchaseOrder(order.id) : null;
+  const receiptDate = String(receipt?.dateDone || scheduledValue.slice(0, 10)).slice(0, 10);
+  const challanRows = lines.map((line, index) => {
+    const product = salesProducts.find((item) => item.sku === line.sku);
+    const demand = order ? purchaseReceiptDemandForSku(order, line.sku, line.uom) : 0;
+    const description = salesProductLineDescription(product, line);
+    const demandText = order ? `${Number(demand).toLocaleString("en-US", { maximumFractionDigits: 3 })} ${escapeHtml(line.uom || "")}` : "—";
+    return `<tr><td class="shared-print-sl">${index + 1}</td><td class="shared-print-description"><strong>${escapeHtml(salesProductLineName(product) || line.product || "Product")}</strong>${description ? `<small>${escapeHtml(description)}</small>` : ""}${line.sku ? `<small>${escapeHtml(line.sku)}</small>` : ""}</td><td class="shared-print-number">${demandText}</td><td class="shared-print-number">${Number(line.qty || 0).toLocaleString("en-US", { maximumFractionDigits: 3 })} ${escapeHtml(line.uom || "")}</td></tr>`;
+  }).join("");
+  const companyAddressLines = companyAddress.split(/\r?\n/).map((part) => `<span>${escapeHtml(part)}</span>`).join("");
+  const challanPrint = `<section class="delivery-challan-print"><article class="shared-print-document is-delivery-challan">
+    <header class="shared-print-header"><section class="shared-print-company"><span class="shared-print-eyebrow">DELIVERY CHALLAN</span><h1>${escapeHtml(companyName)}</h1><div>${companyAddressLines}</div><span>${escapeHtml(companyPhone)}</span>${companyEmail ? `<span>${escapeHtml(companyEmail)}</span>` : ""}${companyBin ? `<span>BIN: ${escapeHtml(companyBin)}</span>` : ""}</section><dl class="shared-print-meta"><div><dt>Delivery Challan No.</dt><dd>${escapeHtml(ref)}</dd></div><div><dt>Purchase Order No.</dt><dd>${escapeHtml(purchaseOrderDisplayRef(order) || receipt?.sourceDocument || "—")}</dd></div><div><dt>Vendor Bill No.</dt><dd>${escapeHtml(linkedBill?.ref || "Not created")}</dd></div><div><dt>Receipt Date</dt><dd>${escapeHtml(invoiceDateText(receiptDate))}</dd></div><div><dt>Issued By</dt><dd>${escapeHtml(state.userProfile?.name || "—")}</dd></div></dl></header>
+    <section class="shared-print-parties is-delivery-challan-parties"><div class="shared-print-party"><h2>Company / Recipient</h2><strong>${escapeHtml(companyName)}</strong><span>Address: ${escapeHtml(companyAddress).replace(/\r?\n/g, ", ")}</span><span>Mobile Number: ${escapeHtml(companyPhone)}</span>${companyEmail ? `<span>Email: ${escapeHtml(companyEmail)}</span>` : ""}${companyBin ? `<small>BIN: ${escapeHtml(companyBin)}</small>` : ""}</div><div class="shared-print-party"><h2>Supplier / Sender</h2><strong>${escapeHtml(vendor || "Supplier not selected")}</strong><span>Address: ${escapeHtml(supplierAddress)}</span><span>Mobile Number: ${escapeHtml(supplierPhone)}</span>${supplierContact.email ? `<span>Email: ${escapeHtml(supplierContact.email)}</span>` : ""}${supplierContact.taxId || supplierContact.bin || supplierContact.supplierId ? `<small>Supplier ID: ${escapeHtml(supplierContact.taxId || supplierContact.bin || supplierContact.supplierId)}</small>` : ""}</div></section>
+    <table class="shared-print-table is-delivery-challan"><colgroup><col class="col-sl"><col class="col-description"><col class="col-challan-order"><col class="col-challan-received"></colgroup><thead><tr><th>SL</th><th>Product Name / Description</th><th>Order Quantity</th><th>Receipt Quantity</th></tr></thead><tbody>${challanRows || `<tr><td colspan="4" class="shared-print-empty">No products recorded</td></tr>`}</tbody></table>
+    <footer class="shared-print-signatures"><div><span></span><strong>Prepared By</strong><small>${escapeHtml(state.userProfile?.name || "")}</small></div><div><span></span><strong>Received By</strong><small></small></div><em>Page 1 of 1</em></footer>
+  </article></section>`;
+  const qualityTab = canQualityCheck ? `<button type="button" data-receipt-tab="quality-check" class="${state.receiptTab === "quality-check" ? "is-active" : ""}">Quality Check</button>` : "";
+  return `<section class="sales-document-page purchase-document-page purchase-receipt-page"><div class="sales-document-toolbar"><div class="sales-document-title"><button class="action-button" type="button" disabled>New</button><div><button type="button" class="sales-breadcrumb" data-receipt-editor-action="back">Receipts</button><h1>${receipt ? escapeHtml(ref) : "New"}</h1><small>${escapeHtml(purchaseOrderDisplayRef(order) || "")}</small></div></div><div class="sales-document-toolbar-right"><button type="button" class="action-button secondary" data-module-page="inventory-moves">Moves</button><button type="button" class="action-button secondary" data-inventory-action="operation-barcode" data-id="receipt">Barcode</button><button type="button" class="soft-icon-button" data-receipt-editor-action="back" aria-label="Close">×</button></div></div><div class="sales-document-actionbar"><div class="sales-document-buttons">${actions}</div>${statusbar}</div><div class="erp-finance-form-layout"><main><form id="receipt-form" data-id="${receipt?.id || ""}" autocomplete="off"><article class="sales-document-card"><header class="purchase-document-heading"><div><h2><button type="button" class="purchase-favorite" aria-hidden="true">☆</button>${escapeHtml(ref)}</h2></div></header><section class="sales-document-fields purchase-document-fields purchase-receipt-fields"><div class="sales-field-main"><div class="field"><label for="receipt-vendor">Receive From</label>${vendorField}</div><div class="field"><label for="receipt-operation">Operation Type</label><select id="receipt-operation" name="operationType" ${readonly ? "disabled" : ""}><option ${(!receipt?.operationType || receipt.operationType === "YourCompany: Receipts" || receipt.operationType === "Arafat Chemica: Receipts") ? "selected" : ""}>YourCompany: Receipts</option><option ${receipt?.operationType === "YourCompany: Dropship" ? "selected" : ""}>YourCompany: Dropship</option></select></div></div><div class="sales-field-side"><div class="field"><label for="receipt-date">Scheduled Date <sup>?</sup></label><input id="receipt-date" name="scheduledDate" type="datetime-local" value="${escapeHtml(scheduledValue)}" ${readonly ? "disabled" : ""}></div><div class="field"><label for="receipt-source">Source Document</label><input id="receipt-source" name="sourceDocument" value="${escapeHtml(order ? purchaseOrderDisplayRef(order) : receipt?.sourceDocument || "")}" ${readonly || order ? "readonly" : ""} placeholder="e.g. PO0032"></div><div class="field"><label for="receipt-destination">Destination</label><select id="receipt-destination" name="destination" ${readonly ? "disabled" : ""}>${locationOptions}</select></div></div></section><nav class="sales-document-tabs purchase-receipt-tabs" aria-label="Receipt details"><button type="button" data-receipt-tab="operations" class="${state.receiptTab === "operations" ? "is-active" : ""}">Operations</button>${qualityTab}<button type="button" data-receipt-tab="additional-info" class="${state.receiptTab === "additional-info" ? "is-active" : ""}">Additional Info</button><button type="button" data-receipt-tab="note" class="${state.receiptTab === "note" ? "is-active" : ""}">Note</button></nav><section class="sales-tab-panel ${state.receiptTab === "operations" ? "is-active" : ""}" data-receipt-panel="operations"><div class="sale-lines-scroll"><table class="order-lines sales-native-lines purchase-native-lines purchase-receipt-lines"><thead><tr><th>SL.#</th><th>Product Name / Description</th><th>Order Quantity</th><th>Receipt Quantity</th><th>Unit</th><th></th></tr></thead><tbody id="receipt-line-items">${rows}</tbody></table></div>${readonly ? "" : `<div class="sales-line-actions"><button type="button" data-action="add-receipt-line">Add a Product</button></div>`}</section>${canQualityCheck ? `<section class="sales-tab-panel ${state.receiptTab === "quality-check" ? "is-active" : ""}" data-receipt-panel="quality-check">${purchaseQualityCheckPanel(order)}</section>` : ""}<section class="sales-tab-panel ${state.receiptTab === "additional-info" ? "is-active" : ""}" data-receipt-panel="additional-info"><div class="sales-other-info-grid"><section><h3>Shipping Information</h3><div class="field"><label for="receipt-carrier">Carrier</label><select id="receipt-carrier" name="carrier" ${readonly ? "disabled" : ""}><option value="">Select a carrier...</option>${carrierOptions.map((name) => `<option value="${escapeHtml(name)}" ${receipt?.carrier === name ? "selected" : ""}>${escapeHtml(name)}</option>`).join("")}</select></div><div class="field"><label>Tracking Reference</label><input name="trackingReference" value="${escapeHtml(receipt?.trackingReference || "")}" ${readonly ? "readonly" : ""}></div><div class="field"><label>Weight · kg</label><input name="weight" type="number" min="0" step="0.01" value="${escapeHtml(receipt?.weight || 0)}" ${readonly ? "readonly" : ""}></div><div class="field"><label>Weight for shipping · kg</label><input name="shippingWeight" type="number" min="0" step="0.01" value="${escapeHtml(receipt?.shippingWeight || 0)}" ${readonly ? "readonly" : ""}></div></section><section><h3>Other Information</h3>${salesOrderField}<div class="field"><label>Responsible</label><input name="responsible" value="${escapeHtml(receipt?.responsible || state.userProfile.name)}" ${readonly ? "readonly" : ""}></div><div class="field"><label>Company</label><input name="company" value="${escapeHtml(receipt?.company || "Arafat Chemica")}" ${readonly ? "readonly" : ""}></div><div class="field"><label>Batch Transfer</label><input name="batchTransfer" value="${escapeHtml(receipt?.batchTransfer || "")}" ${readonly ? "readonly" : ""}></div><div class="field"><label>Project</label><input name="project" value="${escapeHtml(receipt?.project || "")}" ${readonly ? "readonly" : ""}></div></section></div></section><section class="sales-tab-panel ${state.receiptTab === "note" ? "is-active" : ""}" data-receipt-panel="note"><div class="purchase-receipt-note"><label for="receipt-note">Internal Note</label><textarea id="receipt-note" name="note" ${readonly ? "readonly" : ""} placeholder="Add an internal note that will be printed on the Picking Operations sheet">${escapeHtml(receipt?.note || "")}</textarea></div></section>${challanPrint}</article></form></main><aside class="erp-finance-chatter">${renderChatterActions([{ label: "Send message", attributes: { "data-action": "purchase-message" } }, { label: "Log note", secondary: true, attributes: { "data-action": "purchase-note" } }, { label: "Activity", secondary: true, attributes: { "data-action": "purchase-activity" } }])}<div class="erp-chatter-entry"><span>${escapeHtml(initials(state.userProfile.name))}</span><div><strong>${escapeHtml(state.userProfile.name)}</strong><p>${receipt ? `${escapeHtml(status)} · ${escapeHtml(receipt.ref)}` : `Receiving ${escapeHtml(purchaseOrderDisplayRef(order) || "supplier")}`}</p></div></div><p class="erp-chatter-note">Supplier order and receipt history stay linked.</p></aside></div></section>`;
 }
 
 function savePurchaseReceipt(action) {
@@ -10146,6 +11941,7 @@ function savePurchaseReceipt(action) {
   if (!form) return;
   const editor = state.receiptEditor || {};
   const order = purchaseOrders.find((item) => item.id === Number(editor.orderId));
+  if (action === "return") { openPurchaseReceiptReturn(editor.id); return; }
   if (!order) { saveStandaloneReceipt(action); return; }
   const previous = state.purchaseReceipts.find((item) => item.id === Number(editor.id)) || null;
   if (!order || order.status !== "Purchase Order") { showToast("This receipt is no longer linked to a confirmed purchase order."); return; }
@@ -10163,25 +11959,32 @@ function savePurchaseReceipt(action) {
   }).filter((line) => line && line.qty > 0);
   if (!lines.length) { showToast("Add at least one product with a positive received quantity."); document.querySelector("[data-receipt-product]")?.focus(); return; }
   if (lines.some((line) => line.qty <= 0 || (!/[0-9]/.test(String(line.qty))) || (!purchaseUnitAllowsFraction(line.uom) && !Number.isInteger(line.qty)))) { showToast("Enter whole quantities for packs, cartons, bags, and pieces; use decimals only for weight or volume units."); return; }
-  if (lines.some((line) => { const product = salesProducts.find((item) => item.sku === line.sku); return !product || !purchaseUnitFactor(product, line.uom); })) { showToast("Set the verified pack conversion for each selected unit before receiving it."); return; }
+  if (lines.some((line) => { const product = salesProducts.find((item) => item.sku === line.sku); return !product || inventoryStockProductType(product) !== "Goods" || !purchaseUnitFactor(product, line.uom); })) { showToast("Choose storable Goods products and set a verified pack conversion for each received unit."); return; }
   const orderLines = (order.lines || []).filter((line) => !line.type);
-  const receivedBySku = new Map();
+  const receivedStockBySku = new Map();
   for (const line of lines) {
-    const ordered = orderLines.find((item) => item.sku === line.sku);
+    const orderedLines = orderLines.filter((item) => item.sku === line.sku);
     const product = salesProducts.find((item) => item.sku === line.sku);
-    if (!ordered) { showToast(`${line.product} is not included on this Purchase Order.`); return; }
-    if (ordered && purchaseUnitFactor(product, ordered.uom || product.stockUom)) {
-      const lineFactor = purchaseUnitFactor(product, line.uom);
-      const orderedFactor = purchaseUnitFactor(product, ordered.uom || product.stockUom);
-      const qtyInOrderUnit = (receivedBySku.get(line.sku) || 0) + line.qty * lineFactor / orderedFactor;
-      receivedBySku.set(line.sku, qtyInOrderUnit);
-      const remaining = purchaseReceiptOutstanding(order, ordered, previous?.id || null);
-      if (qtyInOrderUnit > remaining + 0.0001) { showToast(`${line.product}: combined received quantity is above the remaining purchase order quantity (${money(remaining)} ${ordered.uom}).`); return; }
+    if (!orderedLines.length) { showToast(`${line.product} is not included on this Purchase Order.`); return; }
+    const displayUnit = orderedLines[0].uom || product.stockUom;
+    const displayFactor = purchaseUnitFactor(product, displayUnit);
+    const remaining = purchaseReceiptOutstandingForSku(order, line.sku, displayUnit, previous?.id || null);
+    if (!displayFactor || remaining === null) {
+      showPurchaseReceiptValidationError(`${line.product}: the purchase order has a unit without a verified conversion. Configure the product's packaging conversion before confirming this receipt.`);
+      return;
+    }
+    const receivedStockQty = (receivedStockBySku.get(line.sku) || 0) + line.qty * purchaseUnitFactor(product, line.uom);
+    receivedStockBySku.set(line.sku, receivedStockQty);
+    const receivedInDisplayUnit = receivedStockQty / displayFactor;
+    if (receivedInDisplayUnit > remaining + 0.0001) {
+      showPurchaseReceiptValidationError(`${line.product}: this receipt contains ${money(receivedInDisplayUnit)} ${displayUnit}, but only ${money(remaining)} ${displayUnit} remains on ${purchaseOrderDisplayRef(order)}.`);
+      return;
     }
   }
   const sequence = state.purchaseReceipts.reduce((max, item) => Math.max(max, Number(String(item.ref || "").replace(/\D/g, "")) || 0), 0) + (previous ? 0 : 1);
-  const record = { ...(previous || {}), id: previous?.id || Date.now(), ref: previous?.ref || `WH/IN/${String(sequence).padStart(4, "0")}`, orderId: order.id, orderRef: order.ref, vendor: String(data.get("vendor") || order.vendor), operationType: String(data.get("operationType") || "Arafat Chemica: Receipts"), destination: String(data.get("destination") || "WH/Stock"), scheduledDate: String(data.get("scheduledDate") || inputLocalDate()), sourceDocument: order.ref, salesOrder: String(data.get("salesOrder") || "").trim(), responsible: String(data.get("responsible") || ""), company: String(data.get("company") || "Arafat Chemica"), note: String(data.get("note") || ""), lines, status: action === "mark-ready" ? "Ready" : "Done", dateDone: action === "validate" ? inputLocalDate() : previous?.dateDone || "" };
-  if (action === "validate" && previous?.status !== "Done") {
+  const validatedOn = action === "validate" ? inputLocalDate() : previous?.dateDone || "";
+  const record = { ...(previous || {}), id: previous?.id || Date.now(), ref: previous?.ref || `WH/IN/${String(sequence).padStart(4, "0")}`, orderId: order.id, orderRef: purchaseOrderDisplayRef(order), vendor: String(data.get("vendor") || order.vendor), operationType: String(data.get("operationType") || "Arafat Chemica: Receipts"), destination: String(data.get("destination") || "WH/Stock"), scheduledDate: String(data.get("scheduledDate") || inputLocalDate()), sourceDocument: purchaseOrderDisplayRef(order), salesOrder: String(data.get("salesOrder") || "").trim(), responsible: String(data.get("responsible") || ""), company: String(data.get("company") || "Arafat Chemica"), note: String(data.get("note") || ""), lines, status: action === "mark-ready" ? "Ready" : "Done", stockPosted: action === "validate" ? true : Boolean(previous?.stockPosted), stockReleasedDate: action === "validate" ? validatedOn : previous?.stockReleasedDate || "", dateDone: validatedOn };
+  if (action === "validate" && previous?.status !== "Done" && previous?.stockPosted !== true) {
     for (const line of lines) {
       const product = salesProducts.find((item) => item.sku === line.sku);
       if (!inventoryAdjustQtyAt(product, record.destination, line.qty * purchaseUnitFactor(product, line.uom))) {
@@ -10204,8 +12007,12 @@ function savePurchaseReceipt(action) {
       const receivedInStock = state.purchaseReceipts.filter((item) => item.orderId === order.id && item.status === "Done").flatMap((item) => item.lines || []).filter((line) => line.sku === ordered.sku).reduce((sum, line) => sum + Number(line.qty || 0) * (product ? purchaseUnitFactor(product, line.uom) || 0 : 0), 0);
       return { ...ordered, receivedQty: orderFactor ? receivedInStock / orderFactor : Number(ordered.receivedQty || 0) };
     });
-    const allReceived = order.lines.filter((line) => !line.type).every((line) => Number(line.receivedQty || 0) >= Number(line.qty || 0));
-    order.receiptStatus = order.lines.some((line) => !line.type && Number(line.receivedQty || 0) > 0) ? (allReceived ? "Received" : "Partially Received") : "Not Received";
+    const receivableLines = order.lines.filter((line) => {
+      const product = salesProducts.find((item) => item.sku === line.sku || item.name === line.product);
+      return !line.type && product && inventoryStockProductType(product) === "Goods";
+    });
+    const allReceived = receivableLines.length > 0 && receivableLines.every((line) => Number(line.receivedQty || 0) >= Number(line.qty || 0));
+    order.receiptStatus = receivableLines.some((line) => Number(line.receivedQty || 0) > 0) ? (allReceived ? "Received" : "Partially Received") : "Not Received";
     order.receiptIds = [...new Set([...(order.receiptIds || []), record.id])];
   }
   if (!persistPurchaseReceipts() || !persistPurchaseOrders()) {
@@ -10222,12 +12029,19 @@ function savePurchaseReceipt(action) {
   }
   if (action === "mark-ready") {
     const task = createInventoryReceiptTodo(record);
-    if (!task) { state.receiptEditor = { orderId: order.id, id: record.id, returnPage: editor.returnPage || state.page }; render(); showToast("Receipt is Ready, but its To-do summary could not be saved."); return; }
+    if (!task) { state.receiptEditor = { orderId: order.id, id: record.id, returnPage: editor.returnPage || state.page }; persistLastRoute({ historyMode: "replace" }); render(); showToast("Receipt is Ready, but its To-do summary could not be saved."); return; }
     state.receiptEditor = null; setPage("todo"); showToast(`${record.ref} marked Ready and added to To-dos with its receipt summary.`); return;
   }
-  state.receiptEditor = { orderId: order.id, id: record.id, returnPage: editor.returnPage || state.page };
+  const returnPage = editor.returnPage || state.page;
+  const needsQuality = action === "validate" && purchaseOrderFullyReceived(order) && purchaseOrderNeedsQualityCheck(order) && !purchaseOrderQualityPassed(order);
+  state.purchaseEditor = null;
+  state.receiptEditor = { orderId: order.id, id: record.id, returnPage };
+  state.receiptTab = needsQuality ? "quality-check" : "operations";
+  persistLastRoute({ historyMode: "replace" });
   render();
-  showToast(action === "validate" ? `Receipt validated. Stock updated for ${lines.length} product line${lines.length === 1 ? "" : "s"}.` : "Receipt marked Ready; stock remains unchanged until Validate.");
+  showToast(action === "validate"
+    ? `Receipt confirmed. Inventory updated for ${lines.length} product line${lines.length === 1 ? "" : "s"}.${needsQuality ? " Quality Check is open on this page." : purchaseOrderHasOutstandingReceipt(order) ? " Remaining quantity is still open on the Purchase Order." : ""}`
+    : "Receipt marked Ready; stock remains unchanged until Confirm Receipt.");
 }
 
 function salesProductGiftOfferNames(product, offerId = "") {
@@ -10240,24 +12054,20 @@ function salesProductGiftOfferNames(product, offerId = "") {
   return [...new Set((offer?.giftItemIds || rule.giftItemIds || []).map((id) => inventoryGiftItems().find((item) => String(item.id) === String(id))?.name || "").filter(Boolean))];
 }
 
-function salesLineConsumerOfferSelectMarkup(product, selectedOfferId = "", disabled = false) {
-  const offers = inventoryProductConsumerOffers(product);
-  const selected = salesProductOffer(product, selectedOfferId);
-  return `<select class="sale-consumer-offer-select" data-sale-consumer-offer aria-label="Consumer offer" ${disabled ? "disabled" : ""}>${offers.map((offer) => `<option value="${escapeHtml(offer.id)}" ${offer.id === selected?.id ? "selected" : ""}>${escapeHtml(offer.name)} · ${salesCurrency(offer.unitPrice)} / ${escapeHtml(product.stockUom || "unit")}</option>`).join("")}</select>`;
-}
-
-function salesLinePromotionGiftMarkup(product, selectedGift = "", disabled = false, offerId = "") {
-  const offer = salesProductOffer(product, offerId);
+function salesPromotionStatusCellMarkup(product, line = {}, readonly = false) {
+  const offers = salesProductHasVisibleOffer(product);
+  const offer = salesProductOffer(product, line.consumerOfferId || "");
   const gifts = salesProductGiftOfferNames(product, offer?.id);
-  if (!gifts.length) return "";
-  const mode = offer?.giftSelectionMode || salesProductGiftSelectionMode(product);
-  if (mode !== "choose-one" || gifts.length === 1) {
-    const gift = mode === "choose-one" ? gifts[0] : gifts.join(", ");
-    return `<input type="hidden" data-sale-promotion-gift value="${escapeHtml(gift)}"><small class="sale-promotion-gift-fixed">Gift included · ${escapeHtml(gift)}</small>`;
-  }
-  const selection = gifts.includes(selectedGift) ? selectedGift : "";
-  const options = gifts.map((gift) => `<option value="${escapeHtml(gift)}" ${gift === selection ? "selected" : ""}>${escapeHtml(gift)}</option>`).join("");
-  return `<label class="sale-promotion-gift-choice"><span>Free gift · choose 1</span><select data-sale-promotion-gift aria-label="Choose one promotional gift" ${disabled ? "disabled" : ""} required><option value="">Select a gift</option>${options}</select></label>`;
+  const giftSelectionMode = offer?.giftSelectionMode || salesProductGiftSelectionMode(product);
+  const savedGift = String(line.promotionGift || "");
+  const giftNeedsChoice = giftSelectionMode === "choose-one" && gifts.length > 1 && !savedGift;
+  const canApply = offers && !giftNeedsChoice;
+  const applicable = canApply && salesPromotionApplicable(product, line);
+  const disabled = readonly ? "disabled" : "";
+  const automaticGift = savedGift || (giftSelectionMode === "choose-one" ? gifts[0] || "" : gifts.join(", "));
+  const giftValue = giftNeedsChoice ? "" : automaticGift;
+  const offerStatusTitle = giftNeedsChoice ? "Choose a gift in the promotion setup before applying this offer." : "Promotion offer status";
+  return `<td class="sale-promotion-status-cell"><select data-sale-promotion-status aria-label="Promotion offer status" title="${escapeHtml(offerStatusTitle)}" ${disabled}><option value="applicable" ${applicable ? "selected" : ""} ${canApply ? "" : "disabled"}>Applicable</option><option value="not_applicable" ${!applicable ? "selected" : ""}>Not Applicable</option></select><input type="hidden" data-sale-consumer-offer value="${escapeHtml(offer?.id || "")}"><input type="hidden" data-sale-promotion-gift value="${escapeHtml(giftValue)}"></td>`;
 }
 
 function currentSalesProductFlow() {
@@ -10283,7 +12093,15 @@ function salesLineColumnMetrics(product, quantity, unit, unitPrice, discount, ta
 }
 
 function salesProductLineName(product) {
-  return String(product?.name || "");
+  const sku = String(product?.sku || "").trim();
+  let name = String(product?.name || "").trim();
+  if (sku) {
+    const prefixes = [`[${sku}]`, sku];
+    const prefix = prefixes.find((value) => name.toLowerCase().startsWith(value.toLowerCase()));
+    if (prefix) name = name.slice(prefix.length).replace(/^[\s·:–-]+/, "").trim();
+  }
+  const category = String(product?.category || "").trim().split(/[>/]/).pop().trim();
+  return name && category && !name.toLowerCase().includes(category.toLowerCase()) ? `${name} ${category}` : name;
 }
 
 function salesProductLineDescription(product, line = {}) {
@@ -10296,34 +12114,32 @@ function salesProductLineDescription(product, line = {}) {
 function saleLineMarkup(line = {}, readonly = false, flow = currentSalesProductFlow(), lineNumber = null) {
   const disabled = readonly ? "disabled" : "";
   const gripCell = `<td class="sale-line-grip-cell"><button type="button" class="sales-line-grip" data-sales-line-grip aria-label="Move sales line" title="Drag to reorder${readonly ? " (read only)" : ""}" draggable="${!readonly}" ${readonly ? "disabled" : ""}><i></i><i></i><i></i><i></i><i></i><i></i></button></td>`;
-  const numberCell = state.salesSettings.showLineNumbers === true ? `<td class="sale-line-number" data-sale-line-number>${lineNumber || ""}</td>` : "";
+  const numberCell = `<td class="sale-line-number" data-sale-line-number>${lineNumber || ""}</td>`;
   if (line.type === "section" || line.type === "note") {
-    return `<tr class="sale-special-line sale-${line.type}" data-line-type="${line.type}">${gripCell}${numberCell}<td colspan="13"><input data-sale-description type="text" value="${escapeHtml(line.description || "")}" placeholder="${line.type === "section" ? "Section title" : "Add a note..."}" aria-label="${line.type === "section" ? "Section title" : "Order note"}" ${disabled}></td><td class="sale-action-cell"><button type="button" class="soft-icon-button shared-order-line-delete" data-action="remove-sale-line" aria-label="Delete line" title="Delete line" ${disabled}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 5h9M6 5V3.5h4V5m-5.5 0 .6 8h5.8l.6-8M6.7 7.2v3.9m2.6-3.9v3.9"/></svg></button></td></tr>`;
+    return sharedOrderLineSpecialMarkup({ context: "sales", type: line.type, description: line.description || "", readonly, lineNumber });
   }
   const selected = salesProducts.find((item) => item.name === line.product || item.sku === line.sku) || selectableProductRecords(null, flow)[0] || salesProducts[0];
   const selectableProducts = selectableProductRecords(selected, flow);
-  const units = selected.saleUnits;
-  const selectedUnit = units.includes(line.uom) ? line.uom : units[0];
+  const units = productUnits(selected, "sale");
+  const selectedUnit = units.includes(line.uom) ? line.uom : productDefaultOrderUnit(selected, "sale");
   const decimal = salesUnitAllowsFraction(selected, selectedUnit);
   const salesTax = line.taxId || selected.salesTaxId || null;
   const productLineName = salesProductLineName(selected);
   const productDescription = salesProductLineDescription(selected, line);
   const offer = salesProductOffer(selected, line.consumerOfferId);
-  const priceForUnit = line.price ?? salesProductOfferPrice(selected, offer, selectedUnit);
+  const promotionApplicable = salesPromotionApplicable(selected, line);
+  const configuredSalePrice = promotionApplicable ? salesProductOfferPrice(selected, offer, selectedUnit) : productSalesUnitPrice(selected, selectedUnit);
+  const savedSalePrice = line.price == null ? null : Number(line.price);
+  const priceForUnit = savedSalePrice === null || (!readonly && !line.priceManuallySet && savedSalePrice === 0 && configuredSalePrice > 0) ? configuredSalePrice : savedSalePrice;
   const tax = (state.invoiceConfig.taxes || []).find((item) => item.id === Number(salesTax) && item.active);
   const metrics = salesLineColumnMetrics(selected, line.qty ?? 1, selectedUnit, priceForUnit, line.discount ?? 0, tax);
-  const offerMarkup = readonly && line.consumerOfferName
-    ? `<small class="sale-consumer-offer-snapshot" data-sale-consumer-offer-snapshot="${escapeHtml(line.consumerOfferName)}">Consumer offer · ${escapeHtml(line.consumerOfferName)}</small>`
-    : salesLineConsumerOfferSelectMarkup(selected, offer?.id, readonly);
-  const giftMarkup = readonly && line.consumerOfferName
-    ? (line.promotionGift ? `<small class="sale-promotion-gift-fixed" data-sale-promotion-gift-snapshot="${escapeHtml(line.promotionGift)}">Gift included · ${escapeHtml(line.promotionGift)}</small>` : "")
-    : salesLinePromotionGiftMarkup(selected, line.promotionGift || "", readonly, offer?.id);
   const productInput = `<select class="sale-product-select" data-sale-product aria-label="Sales product" title="${escapeHtml(productLineName)}" ${disabled}>${selectableProducts.map((item) => `<option value="${item.id}" ${selected.id === item.id ? "selected" : ""}>${escapeHtml(salesProductLineName(item))}</option>`).join("")}</select>`;
-  const detailMarkup = `<small class="sale-product-description">${escapeHtml(productDescription)}</small><div class="sale-line-offer-details">${offerMarkup}${giftMarkup}</div>`;
-  const unitMarkup = `<select data-sale-uom data-current-unit="${escapeHtml(selectedUnit)}" aria-label="Sales unit" ${disabled}>${units.map((unit) => `<option value="${escapeHtml(unit)}" ${unit === selectedUnit ? "selected" : ""} ${selected.unitFactors?.[unit] ? "" : "disabled"}>${escapeHtml(unit)}${selected.unitFactors?.[unit] ? "" : " · configure pack"}</option>`).join("")}</select><small class="sales-line-note sale-uom-note">${escapeHtml(selected.packNote)}</small><small class="sales-line-conversion" data-sale-conversion-preview>${escapeHtml(productUnitConversionPreview(selected, Number(line.qty ?? 1), selectedUnit))}</small>`;
+  const detailMarkup = `<small class="sale-product-description">${escapeHtml(productDescription)}</small>`;
+  const unitMarkup = `<div class="sale-packaging-inline"><select class="sale-packaging-type-select" data-sale-uom data-current-unit="${escapeHtml(selectedUnit)}" aria-label="Packaging type" ${disabled}>${units.map((unit) => { const factor = productUnitFactor(selected, unit); return `<option value="${escapeHtml(unit)}" ${unit === selectedUnit ? "selected" : ""} ${factor ? "" : "disabled"}>${escapeHtml(orderLinePackagingLabel(unit))}${factor ? "" : " · configure pack"}</option>`; }).join("")}</select><small class="sales-line-conversion sale-unit-conversion"><span data-sale-pack-note>${escapeHtml(formatProductUnitText(selected.packNote || ""))}</span><span data-sale-conversion-preview>${escapeHtml(productUnitConversionPreview(selected, Number(line.qty ?? 1), selectedUnit))}</span></small></div>`;
   const taxMarkup = `<select data-sale-tax aria-label="Sales tax" ${disabled}>${invoiceTaxOptions("out_invoice", salesTax)}</select>`;
-  const cells = sharedOrderLineCells({ context: "sales", product: selected, productInput, detailMarkup, quantity: line.qty ?? 1, quantityMin: decimal ? "0.001" : "1", quantityStep: decimal ? "0.001" : "1", selectedUnit, unitMarkup, price: priceForUnit, taxMarkup, discount: line.discount ?? 0, amount: line.amount || line.subtotal || 0, disabled: readonly, orderId: state.salesEditor?.id || "", removeAction: "remove-sale-line" });
-  return `<tr class="sale-line shared-order-line">${gripCell}${numberCell}${cells.product}<td class="sale-product-variant-cell">${escapeHtml(selected.variantLabel || selected.variant || selected.model || selected.productClass || "—")}</td>${cells.quantity}${cells.unit}${cells.price}<td class="sale-unit-cost-cell">${salesCurrency(metrics.unitCost)}</td><td class="sale-margin-cell">${salesCurrency(metrics.margin)}</td><td class="sale-margin-percent-cell">${metrics.marginPercent.toFixed(2)}%</td>${cells.tax}${cells.discount}<td class="sale-tax-excluded-cell">${salesCurrency(metrics.taxExcluded)}</td><td class="sale-tax-included-cell">${salesCurrency(metrics.taxIncluded)}</td>${cells.amount}${cells.action}</tr>`;
+  const cells = sharedOrderLineCells({ context: "sales", product: selected, productInput, detailMarkup, quantity: line.qty ?? 1, quantityMin: decimal ? "0.001" : "1", quantityStep: decimal ? "0.001" : "1", selectedUnit, unitMarkup, price: priceForUnit, priceManuallySet: Boolean(line.priceManuallySet), taxMarkup, discount: line.discount ?? 0, amount: state.salesTaxMode === "included" ? metrics.taxIncluded : metrics.taxExcluded, disabled: readonly, orderId: state.salesEditor?.id || "", removeAction: "remove-sale-line" });
+  const promotionCell = salesPromotionStatusCellMarkup(selected, line, readonly);
+  return `<tr class="sale-line shared-order-line">${gripCell}${numberCell}${cells.product}<td class="sale-product-variant-cell">${escapeHtml(selected.variantLabel || selected.variant || selected.model || selected.productClass || "—")}</td>${promotionCell}${cells.packaging}${cells.quantity}${cells.price}<td class="sale-unit-cost-cell">${salesCurrency(metrics.unitCost)}</td>${cells.tax}${cells.discount}<td class="sale-tax-excluded-cell">${salesCurrency(metrics.taxExcluded)}</td><td class="sale-tax-included-cell">${salesCurrency(metrics.taxIncluded)}</td>${cells.amount}${cells.action}</tr>`;
 }
 
 function nextSalesLineNumber() {
@@ -10331,7 +12147,6 @@ function nextSalesLineNumber() {
 }
 
 function renumberSalesLines() {
-  if (state.salesSettings.showLineNumbers !== true) return;
   document.querySelectorAll("#sale-line-items tr").forEach((row, index) => {
     const number = row.querySelector("[data-sale-line-number]");
     if (number) number.textContent = String(index + 1);
@@ -10339,10 +12154,13 @@ function renumberSalesLines() {
 }
 
 function updateSaleTotal() {
+  applySharedOrderLineLayout(pageContent);
+  renumberSalesLines();
   const form = document.querySelector("#sale-order-form");
   if (!form) return 0;
   let subtotal = 0;
   let taxTotal = 0;
+  let discountTotal = 0;
   form.querySelectorAll(".sale-line").forEach((line) => {
     const qty = Number(line.querySelector("[data-sale-qty]")?.value || 0);
     const product = salesProducts.find((item) => item.id === Number(line.querySelector("[data-sale-product]")?.value));
@@ -10354,11 +12172,12 @@ function updateSaleTotal() {
     const tax = (state.invoiceConfig.taxes || []).find((item) => item.id === taxId && item.active);
     const discount = line.querySelector("[data-sale-discount]")?.value || 0;
     const metrics = salesLineColumnMetrics(product, qty, unit, price, discount, tax);
+    discountTotal += Math.max(0, qty) * Math.max(0, price) * Math.max(0, Math.min(100, Number(discount || 0))) / 100;
     const gross = metrics.taxIncluded;
     subtotal += metrics.taxExcluded;
     taxTotal += gross - metrics.taxExcluded;
     const cell = line.querySelector(".sale-line-subtotal");
-    if (cell) cell.textContent = salesCurrency(state.salesTaxMode === "included" ? gross : metrics.taxExcluded);
+    if (cell) cell.innerHTML = salesLineAmountMarkup(state.salesTaxMode === "included" ? gross : metrics.taxExcluded);
     const unitCostCell = line.querySelector(".sale-unit-cost-cell");
     const marginCell = line.querySelector(".sale-margin-cell");
     const marginPercentCell = line.querySelector(".sale-margin-percent-cell");
@@ -10374,10 +12193,15 @@ function updateSaleTotal() {
   const excludedNode = form.querySelector("#sale-tax-excluded");
   const taxNode = form.querySelector("#sale-tax-total");
   const totalNode = form.querySelector("#sale-order-total");
-  const taxRow = form.querySelector("[data-sale-tax-row]");
+  const amountInWordsNode = form.querySelector("[data-order-total-words]");
+  const discountNode = form.querySelector("[data-discount-commission-amount]");
+  const taxRow = form.querySelector("[data-order-tax-row]");
   if (excludedNode) excludedNode.textContent = salesCurrency(subtotal);
   if (taxNode) taxNode.textContent = salesCurrency(taxTotal);
   if (totalNode) totalNode.textContent = salesCurrency(total);
+  if (amountInWordsNode) amountInWordsNode.textContent = salesAmountInWords(total);
+  if (discountNode) discountNode.textContent = salesCurrency(discountTotal);
+  syncDiscountCommissionSummary(form);
   taxRow?.classList.toggle("is-hidden", taxTotal <= 0);
   form.querySelectorAll("[data-sales-tax-mode]").forEach((button) => button.classList.toggle("is-active", button.dataset.salesTaxMode === state.salesTaxMode));
   return total;
@@ -10385,15 +12209,18 @@ function updateSaleTotal() {
 
 function openSalesOrderModal(orderId = null, prefill = {}) {
   const order = state.salesOrders.find((item) => item.id === Number(orderId));
+  clearSalesOrderEditorAutosave();
   state.salesEditor = { id: order?.id || null, ...(order ? {} : prefill), returnPage: prefill.returnPage || state.page };
   state.salesOrderTab = "order-lines";
   state.salesTaxMode = "excluded";
+  persistLastRoute({ historyMode: "replace" });
   render();
   if (!order) updateSaleTotal();
   if (!order && prefill.customer) {
     const customerInput = document.querySelector("#sale-customer");
     if (customerInput) customerInput.value = prefill.customer;
   }
+  persistSalesOrderEditorAutosave();
 }
 
 function salesCustomerAddress(customerName) {
@@ -10409,7 +12236,6 @@ function renderSalesDocumentForm() {
   const order = state.salesOrders.find((item) => item.id === Number(state.salesEditor?.id)) || null;
   const confirmed = order && !["Quotation", "Quotation Sent"].includes(order.status);
   const locked = Boolean(confirmed && state.salesSettings.lockConfirmedSales === true);
-  const lineNumbers = state.salesSettings.showLineNumbers === true;
   const ref = order?.ref || `S${String(state.salesOrders.length + 1).padStart(5, "0")}`;
   const customerNames = [...new Set([...state.salesCustomers.map((item) => item.name), ...(state.contacts || []).filter(contactHasCustomerRole).map((item) => item.name), ...state.salesOrders.map((item) => item.customer), state.salesEditor?.customer].filter(Boolean))];
   const draftCustomerName = order?.customer || state.salesEditor?.customer || "";
@@ -10419,7 +12245,9 @@ function renderSalesDocumentForm() {
   const terms = order?.paymentTerms || draftContact?.salesPaymentTerms || draftContact?.paymentTerms || draftCustomer?.salesPaymentTerms || draftCustomer?.paymentTerms || state.salesSettings.defaultPaymentTerms || "Due on receipt";
   const paymentTermOptions = purchasePaymentTermOptions([terms]);
   const prefillProduct = state.salesEditor?.productId ? salesProducts.find((item) => Number(item.id) === Number(state.salesEditor.productId)) : null;
-  const lines = order?.lines?.length ? order.lines.map((line, index) => saleLineMarkup(line, locked, currentSalesProductFlow(), index + 1)).join("") : prefillProduct ? saleLineMarkup({ product: prefillProduct.name, sku: prefillProduct.sku }, false, currentSalesProductFlow(), 1) : saleLineMarkup({}, false, currentSalesProductFlow(), 1);
+  const savedLines = Array.isArray(state.salesEditor?.autosaveLines) ? state.salesEditor.autosaveLines : null;
+  const lines = savedLines ? savedLines.map((line, index) => saleLineMarkup(line, locked, currentSalesProductFlow(), index + 1)).join("") : order?.lines?.length ? order.lines.map((line, index) => saleLineMarkup(line, locked, currentSalesProductFlow(), index + 1)).join("") : prefillProduct ? saleLineMarkup({ product: prefillProduct.name, sku: prefillProduct.sku }, false, currentSalesProductFlow(), 1) : saleLineMarkup({}, false, currentSalesProductFlow(), 1);
+  const summaryLines = savedLines || order?.lines || [];
   const stage = order?.status === "Delivered" ? 2 : ["Quotation", "Quotation Sent", "Sales Order"].indexOf(order?.status || "Quotation");
   const hasInvoice = Boolean(order?.invoiceId) || ["Invoice Draft", "Invoiced", "Paid", "Partial"].includes(order?.invoiceStatus);
   const statusBar = `<div class="sales-statusbar" aria-label="Document status">${["Quotation", "Quotation Sent", "Sales Order"].map((label, index) => `<span class="${index === stage ? "is-current" : index < stage ? "is-done" : ""}">${label}</span>`).join("")}</div>`;
@@ -10440,12 +12268,14 @@ function renderSalesDocumentForm() {
   const customerAddress = salesCustomerAddress(customer);
   const invoiceAddress = order?.invoiceAddress ?? state.salesEditor?.invoiceAddress ?? customerAddress;
   const deliveryAddress = order?.deliveryAddress ?? state.salesEditor?.deliveryAddress ?? customerAddress;
-  const orderLinesPanel = `<section class="sales-tab-panel sales-order-lines-panel ${state.salesOrderTab === "order-lines" ? "is-active" : ""}" data-sales-panel="order-lines"><div class="sale-lines-scroll"><table class="order-lines sale-order-lines sales-native-lines" data-line-numbers="${lineNumbers}"><thead><tr><th class="sale-col-grip" aria-label="Reorder lines"></th>${lineNumbers ? "<th class=\"sale-col-line-number\">#</th>" : ""}<th class="sale-col-description">Description</th><th class="sale-col-variant">Product Variant</th><th class="sale-col-quantity">Quantity</th><th class="sale-col-unit">Unit</th><th class="sale-col-unit-price">Unit Price</th><th class="sale-col-unit-cost">Unit Cost</th><th class="sale-col-margin">Margin</th><th class="sale-col-margin-percent">Margin (%)</th><th class="sale-col-taxes">Taxes</th><th class="sale-col-discount">Disc.%</th><th class="sale-col-tax-excluded">Tax Excl.</th><th class="sale-col-tax-included">Tax Incl.</th><th class="sale-col-amount money-cell">Amount</th><th class="sale-col-actions"><div class="sales-line-columns-anchor"><button class="sales-line-column-button" type="button" data-action="configure-columns" aria-label="Customize sales order line columns" title="Customize view"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/><circle cx="7" cy="5" r="2"/><circle cx="13" cy="10" r="2"/><circle cx="8" cy="15" r="2"/></svg></button></div></th></tr></thead><tbody id="sale-line-items">${lines}</tbody>${locked ? "" : `<tfoot class="purchase-line-footer"><tr class="purchase-action-row"><td colspan="${lineNumbers ? 16 : 15}"><div class="sales-line-actions"><button type="button" data-action="add-sale-line">Add Line</button><button type="button" data-action="add-sale-section">Add Section</button><button type="button" data-action="add-sale-note">Add Note</button><button type="button" data-action="sales-catalog">Catalog</button></div></td></tr><tr class="purchase-blank-line"><td colspan="${lineNumbers ? 16 : 15}"></td></tr><tr class="purchase-blank-line"><td colspan="${lineNumbers ? 16 : 15}"></td></tr><tr class="purchase-blank-line"><td colspan="${lineNumbers ? 16 : 15}"></td></tr></tfoot>`}</table></div><div class="purchase-order-summary"><label class="purchase-terms"><span>Terms &amp; Conditions</span><textarea name="terms" ${disabled} placeholder="Define your terms and conditions ...">${escapeHtml(order?.terms ?? order?.termsNote ?? "")}</textarea></label><div><div class="sales-promo-actions">${confirmed ? "" : `<button type="button" class="action-button secondary" data-sales-order-action="coupon">Coupon Code</button><button type="button" class="action-button secondary" data-sales-order-action="reward">Reward</button>${state.salesSettings.lineDiscountsEnabled === false ? "" : `<button type="button" class="action-button secondary" data-sales-order-action="discount">Discount</button>`}`}</div><div class="sales-total-box purchase-total-box"><div><span>Untaxed Amount</span><strong id="sale-tax-excluded">${salesCurrency(order?.taxExcluded ?? order?.total ?? 0)}</strong></div><div class="purchase-tax-total-row${order?.taxAmount > 0 ? "" : " is-hidden"}" data-sale-tax-row><span>Tax</span><strong id="sale-tax-total">${salesCurrency(order?.taxAmount || 0)}</strong></div><div class="sales-grand-total"><span>Total · BDT</span><strong id="sale-order-total">${salesCurrency(order?.total || 0)}</strong></div></div></div></div></section>`;
+  const salesPromoActions = confirmed ? "" : `<div class="sales-promo-actions"><button type="button" class="action-button secondary" data-sales-order-action="coupon">Coupon Code</button><button type="button" class="action-button secondary" data-sales-order-action="reward">Reward</button>${state.salesSettings.lineDiscountsEnabled === false ? "" : `<button type="button" class="action-button secondary" data-sales-order-action="discount">Discount</button>`}</div>`;
+  const salesSummaryMarkup = renderSharedOrderSummary({ amount: order?.total || 0, wordsId: "sale-total-in-words", subtotalId: "sale-tax-excluded", subtotalText: salesCurrency(order?.taxExcluded ?? order?.total ?? 0), taxId: "sale-tax-total", taxText: salesCurrency(order?.taxAmount || 0), taxAmount: order?.taxAmount || 0, totalId: "sale-order-total", totalText: salesCurrency(order?.total || 0), actionsMarkup: salesPromoActions, discountAmount: sharedOrderDiscountTotal(summaryLines), showDiscountCommission: sharedOrderDiscountColumnVisible() });
+  const orderLinesPanel = renderSharedOrderLinePanel({ active: state.salesOrderTab === "order-lines", panelAttribute: 'data-sales-panel="order-lines"', tbodyId: "sale-line-items", rows: lines, editable: !locked, summaryMarkup: salesSummaryMarkup, actions: [{ label: "Add Line", action: "add-sale-line" }, { label: "Add Section", action: "add-sale-section" }, { label: "Add Note", action: "add-sale-note" }, { label: "Catalog", action: "sales-catalog" }] });
   const defaultDeliveryPolicy = order?.deliveryPolicy || state.salesSettings.defaultDeliveryPolicy || "partial";
   const otherInfoPanel = `<section class="sales-tab-panel purchase-other-info-panel ${state.salesOrderTab === "other-info" ? "is-active" : ""}" data-sales-panel="other-info"><div class="purchase-other-info-grid"><div class="field"><label for="sale-customer-reference">Customer Reference</label><input id="sale-customer-reference" name="customerRef" ${disabled} value="${escapeHtml(order?.customerRef || "")}" placeholder="Customer PO / reference"></div><div class="field"><label for="sale-order-date">Order Date</label><input id="sale-order-date" name="orderDate" type="date" ${disabled} value="${escapeHtml(order?.orderDate || inputLocalDate())}"></div><div class="field"><label for="sale-salesperson">Salesperson</label><input id="sale-salesperson" name="salesperson" ${disabled} value="${escapeHtml(order?.salesperson || state.salesSettings.defaultSalesperson || state.userProfile.name || "")}" placeholder="Assign salesperson"></div><div class="field"><label for="sale-company">Company</label><input id="sale-company" name="company" ${disabled} value="${escapeHtml(salesCompany)}" placeholder="Company"></div><div class="field"><label for="sale-delivery-policy">Delivery Policy</label><select id="sale-delivery-policy" name="deliveryPolicy" ${disabled}><option ${defaultDeliveryPolicy === "all" ? "selected" : ""} value="all">Deliver all products at once</option><option ${defaultDeliveryPolicy !== "all" ? "selected" : ""} value="partial">As soon as possible</option></select></div><div class="field"><label for="sale-source-document">Source Document</label><input id="sale-source-document" name="sourceDocument" ${disabled} value="${escapeHtml(sourceDocument)}" placeholder="Source document"></div><div class="field"><label>Invoice Status</label><input value="${escapeHtml(order?.invoiceStatus || "Nothing to Invoice")}" disabled></div><div class="field"><label>Delivery Status</label><input value="${escapeHtml(order?.deliveryStatus || "To Deliver")}" disabled></div></div></section>`;
   const notesPanel = `<section class="sales-tab-panel sales-notes-panel ${state.salesOrderTab === "notes" ? "is-active" : ""}" data-sales-panel="notes"><label class="purchase-other-info-notes"><span>Internal Notes</span><textarea name="notes" ${disabled} placeholder="Add an internal note for this sales order">${escapeHtml(order?.notes || order?.otherInfoNote || "")}</textarea></label></section>`;
-  const toolbarMarkup = `<div class="sales-document-toolbar"><div class="sales-document-title"><button type="button" class="action-button secondary" data-sales-editor-action="discard">${order ? "Orders" : "New"}</button><div><button type="button" class="sales-breadcrumb" data-sales-editor-action="discard">${state.page === "sales-orders" ? "Sales Orders" : "Quotations"}</button><h1>${escapeHtml(ref)}</h1></div><button type="button" class="more-button purchase-form-more" data-action="toolbar-more" aria-label="More options">⋮</button></div><div class="sales-document-toolbar-right">${salesSmartPanel}<button type="button" class="soft-icon-button" data-sales-editor-action="discard" aria-label="Close">×</button></div></div>`;
-  const headingMarkup = `<div><span>${order?.status === "Sales Order" || order?.status === "Delivered" ? "Sales Order" : "Quotation"}</span><h2><button type="button" class="purchase-favorite" aria-hidden="true">☆</button>${escapeHtml(order?.customer || "New")}</h2></div>`;
+   const toolbarMarkup = `<div class="sales-document-toolbar"><div class="sales-document-title"><button type="button" class="action-button secondary" data-sales-editor-action="discard">${order ? "Orders" : "New"}</button><div><button type="button" class="sales-breadcrumb" data-sales-editor-action="discard">${state.page === "sales-orders" ? "Sales Orders" : "Quotations"}</button><h1>${escapeHtml(ref)}</h1></div><button type="button" class="more-button purchase-form-more" data-action="toolbar-more" aria-label="More options">⋮</button></div>${salesSmartPanel}<div class="sales-document-toolbar-right"><button type="button" class="soft-icon-button" data-sales-editor-action="discard" aria-label="Close">×</button></div></div>`;
+  const headingMarkup = `<div><span>${order?.status === "Sales Order" || order?.status === "Delivered" ? "Sales Order" : "Quotation"}</span><h2><button type="button" class="purchase-favorite" aria-hidden="true">☆</button>${escapeHtml(order?.customer || state.salesEditor?.customer || "New")}</h2></div>`;
   const fieldsMarkup = `<div class="sales-field-main">
         <div class="field sales-partner-field"><label for="sale-customer">Customer <sup>?</sup></label><input id="sale-customer" name="customer" list="sale-customer-options" required ${disabled} value="${escapeHtml(customer)}" placeholder="Type to find a customer..." autocomplete="off"><datalist id="sale-customer-options">${customerNames.map((name) => `<option value="${escapeHtml(name)}">`).join("")}</datalist><small>Dealer or depot account</small></div>
         <div class="field"><label for="sale-invoice-address">Invoice Address</label><input id="sale-invoice-address" name="invoiceAddress" ${disabled} value="${escapeHtml(invoiceAddress)}" placeholder="Select an invoice address"></div>
@@ -10461,42 +12291,205 @@ function renderSalesDocumentForm() {
   const footerMarkup = `<footer class="sales-document-footer"><div class="sales-document-note">Prices and taxes use the configured Bangladesh accounting rules. Stock quantities stay linked to the shared Inventory product units.</div><div class="sales-document-buttons">${confirmed ? topActions : `<button class="action-button secondary" type="button" data-sales-editor-action="discard">Discard</button><button class="action-button" type="button" data-save-sale="Quotation">Save</button><button class="action-button secondary" type="button" data-save-sale="Quotation Sent">Send</button><button class="action-button" type="button" data-save-sale="Sales Order">Confirm</button>`}</div></footer>`;
   const formMarkup = `<main><form id="sale-order-form" data-id="${order?.id || ""}" autocomplete="off"><input type="hidden" name="reference" value="${escapeHtml(ref)}">${renderSharedOrderDocumentCard({ headingMarkup, fieldsMarkup, tabsMarkup, panelsMarkup, footerMarkup })}</form></main>`;
   const chatterMarkup = `<aside class="erp-finance-chatter"><div class="erp-chatter-actions"><button type="button" class="action-button" data-action="toast" data-message="Sales messaging will connect to the customer discussion timeline.">Send message</button><button type="button" class="action-button secondary" data-action="toast" data-message="An internal note can be added to this customer order.">Log note</button><button type="button" class="action-button secondary" data-action="toast" data-message="Sales activities can be scheduled for this customer order.">Activity</button></div><div class="purchase-chatter-day">Today</div><div class="erp-chatter-entry"><span>${escapeHtml(initials(state.userProfile.name))}</span><div><strong>${escapeHtml(state.userProfile.name)}</strong><p>${order ? `${escapeHtml(order.status)} · ${escapeHtml(order.ref)}` : "Creating a new record..."}</p></div></div><p class="erp-chatter-note">Customer communication and sales history appear here.</p></aside>`;
-  return renderSharedOrderDocumentTemplate({ pageClass: "sales-order-document-page", toolbarMarkup, actionMarkup: topActions, statusMarkup: statusBar, formMarkup, chatterMarkup });
+  return renderSharedBusinessRecordTemplate({ pageClass: "sales-order-document-page", toolbarMarkup, actionMarkup: topActions, statusMarkup: statusBar, formMarkup, chatterMarkup });
+}
+
+function sharedDocumentContact(name, contactId = "", supplier = false) {
+  const normalized = String(name || "").trim().toLowerCase();
+  const savedContact = (state.contacts || []).find((item) => String(item.id) === String(contactId || ""))
+    || (state.contacts || []).find((item) => String(item.name || "").trim().toLowerCase() === normalized);
+  const partner = supplier
+    ? findPurchaseSupplier(name)
+    : (state.salesCustomers || []).find((item) => String(item.name || "").trim().toLowerCase() === normalized);
+  return { ...(partner || {}), ...(savedContact || {}) };
+}
+
+function sharedDocumentOutstanding({ partner, supplier, currentTotal = 0, invoice = null, kind = "" }) {
+  const isSupplier = Boolean(supplier);
+  const normalized = String(partner || "").trim().toLowerCase();
+  const existing = (state.invoices || []).filter((item) => {
+    if (invoice && Number(item.id) === Number(invoice.id)) return false;
+    if (String(item.partner || "").trim().toLowerCase() !== normalized || Boolean(item.kind?.startsWith("in_")) !== isSupplier) return false;
+    return ["Posted", "Partial", "Overdue", "Paid"].includes(item.status);
+  });
+  const previousInvoiceIds = new Set(existing.map((item) => Number(item.id)));
+  const previousCharges = existing.filter((item) => !item.kind.endsWith("refund")).reduce((sum, item) => sum + Number(item.total || 0), 0);
+  const previousAdjustments = existing.filter((item) => item.kind.endsWith("refund")).reduce((sum, item) => sum + Number(item.total || 0), 0);
+  const previousPayments = (state.invoicePayments || []).filter((payment) => previousInvoiceIds.has(Number(payment.invoiceId))).reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
+  const previousOutstanding = Math.max(0, previousCharges - previousAdjustments - previousPayments);
+  const currentPayments = invoice ? (state.invoicePayments || []).filter((payment) => Number(payment.invoiceId) === Number(invoice.id)).reduce((sum, payment) => sum + Number(payment.amount || 0), 0) : 0;
+  const currentAdjustment = kind.endsWith("refund") ? Number(currentTotal || 0) : 0;
+  const currentCharges = kind.endsWith("refund") ? 0 : Number(currentTotal || 0);
+  const currentDue = invoice && Number.isFinite(Number(invoice.amountDue)) ? Number(invoice.amountDue) : Math.max(0, currentCharges - currentAdjustment - currentPayments);
+  const totalOutstanding = Math.max(0, previousOutstanding + currentCharges - currentAdjustment - currentPayments);
+  return { previousOutstanding, currentPayments, currentAdjustment, currentCharges, totalOutstanding, currentDue };
+}
+
+function sharedDocumentSupply(line, product) {
+  const unit = String(line.uom || product?.stockUom || "").trim();
+  if (!unit || !product) return unit ? productUnitDisplayLabel(unit) : "—";
+  const category = orderLinePackagingCategory(unit);
+  const factor = Number(productUnitFactor(product, unit));
+  if (!category || !Number.isFinite(factor) || factor <= 0) return productUnitDisplayLabel(unit);
+  const label = category === "carton" ? "CTN" : category === "sack" ? (unit.toLowerCase().includes("gunny") ? "Gunny Sack" : "Sack") : "Pack";
+  return `${label} · ${new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 }).format(factor)} ${productUnitDisplayLabel(product.stockUom || "Piece")}`;
+}
+
+function sharedDocumentMoney(value) {
+  return new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(value || 0));
+}
+
+function isSharedDocumentSpecialLine(line) {
+  return line?.type === "section" || line?.type === "note";
+}
+
+function renderSharedBusinessDocument(documentData, compact = false) {
+  const layout = state.invoiceLayout || {};
+  const partner = String(documentData.partner || "").trim();
+  const supplier = documentData.supplier === true;
+  const contact = sharedDocumentContact(partner, documentData.contactId, supplier);
+  const address = documentData.address || contact.address || [contact.street, contact.street2, contact.city, contact.state, contact.zip, contact.country].filter(Boolean).join(", ") || "Address not provided";
+  const phone = documentData.phone || contact.mobile || contact.phone || contact.mobileNumber || "—";
+  const receiver = documentData.receiver || documentData.receivedBy || "—";
+  const issueDate = documentData.issueDate || inputLocalDate();
+  const issueAt = documentData.createdAt ? new Date(documentData.createdAt) : new Date();
+  const issueTime = Number.isNaN(issueAt.valueOf()) ? "—" : issueAt.toLocaleTimeString("en-BD", { hour: "2-digit", minute: "2-digit", hour12: true });
+  const lines = Array.isArray(documentData.lines) ? documentData.lines : [];
+  const productLines = lines.map((line) => {
+    if (isSharedDocumentSpecialLine(line)) return { ...line, productRecord: null };
+    const productRecord = salesProducts.find((item) => (line.sku && item.sku === line.sku) || (line.product && item.name === line.product)) || null;
+    return { ...line, productRecord };
+  });
+  const realLines = productLines.filter((line) => !isSharedDocumentSpecialLine(line) && (line.product || line.description));
+  const derivedSubtotal = realLines.reduce((sum, line) => sum + Number(line.subtotal ?? (Number(line.amount || 0) - Number(line.taxAmount || 0))), 0);
+  const derivedTax = realLines.reduce((sum, line) => sum + Number(line.taxAmount || 0), 0);
+  const currentTotal = Number(documentData.total ?? (derivedSubtotal + derivedTax));
+  const currentCharges = currentTotal;
+  const taxExcluded = Number(documentData.taxExcluded ?? derivedSubtotal);
+  const outstanding = sharedDocumentOutstanding({ partner, supplier, currentTotal, invoice: documentData.invoiceRecord || null, kind: documentData.kind || "" });
+  let productIndex = 0;
+  const rows = productLines.map((line) => {
+    if (isSharedDocumentSpecialLine(line)) return `<tr class="shared-print-special-row ${line.type === "section" ? "is-section" : "is-note"}"><td colspan="7">${escapeHtml(line.description || "")}</td></tr>`;
+    productIndex += 1;
+    const product = line.productRecord;
+    const productName = product ? salesProductLineName(product) : line.product || line.description || "Product";
+    const name = line.description && line.description !== line.product ? line.description : productName;
+    const price = Number(line.price || 0);
+    const qty = Number(line.qty || 0);
+    const amount = Number(line.amount ?? (Number(line.subtotal || 0) + Number(line.taxAmount || 0)));
+    const promotion = Boolean(line.promotionApplicable || line.consumerOfferName || line.promotionGift || line.consumerOfferId);
+    return `<tr><td class="shared-print-sl">${productIndex}</td><td class="shared-print-description">${escapeHtml(name)}${line.consumerOfferName ? `<small>Promotion · ${escapeHtml(line.consumerOfferName)}</small>` : ""}${line.promotionGift ? `<small>Offer · ${escapeHtml(line.promotionGift)}</small>` : ""}</td><td class="shared-print-cp"><span>${promotion ? "CP" : "Non-CP"}</span></td><td class="shared-print-number">${sharedDocumentMoney(price)}</td><td class="shared-print-supply">${escapeHtml(sharedDocumentSupply(line, product))}</td><td class="shared-print-number">${new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 }).format(qty)}</td><td class="shared-print-number">${sharedDocumentMoney(amount)}</td></tr>`;
+  }).join("");
+  const summary = (label, amount, strong = false) => `<div class="shared-print-summary-row ${strong ? "is-strong" : ""}"><span>${label}</span><strong>${sharedDocumentMoney(amount)}</strong></div>`;
+  const companyName = layout.companyName || state.settings.companyName || "SF Enterprise";
+  const companyAddress = layout.address || "House: Khalishpur BIDC Road\n43, Road 4\nPost Office: Khulna\nPS: Khalishpur";
+  const companyPhone = layout.phone || "01711328469";
+  const refLabel = supplier ? (documentData.kind === "in_invoice" ? "Vendor Bill No." : "Purchase Order No.") : (documentData.kind === "out_invoice" ? "Invoice No." : "Quotation No.");
+  const partyLabel = supplier ? "Supplier:" : "Customer:";
+  const destination = documentData.destination || documentData.deliveryAddress || documentData.address || "Same as billing address";
+  const due = documentData.dueDate || documentData.deadline || "—";
+  const rawWords = String(salesAmountInWords(currentTotal) || "zero taka only");
+  const wordsWithoutCurrency = rawWords.replace(/^minus /i, "").replace(/ taka(?= and | only)/i, "");
+  const words = `${rawWords.startsWith("minus ") ? "Minus " : ""}Taka ${wordsWithoutCurrency}`;
+  const paymentStatus = documentData.invoiceRecord ? invoiceDisplayStatus(documentData.invoiceRecord).toUpperCase() : "UNPAID";
+  const dueDateValue = String(due || "").trim();
+  const displayDueDate = !dueDateValue || dueDateValue === "—" ? "—" : invoiceDateText(dueDateValue.slice(0, 10));
+  return `<article class="shared-print-document ${compact ? "is-compact" : ""}">
+    <header class="shared-print-header"><section class="shared-print-company"><h1>${escapeHtml(companyName)}</h1><div>${escapeHtml(companyAddress).split(/\r?\n/).map((part) => `<span>${escapeHtml(part)}</span>`).join("")}</div><span>${escapeHtml(layout.phone || companyPhone)}</span>${layout.email ? `<span>${escapeHtml(layout.email)}</span>` : ""}${layout.bin ? `<span>BIN: ${escapeHtml(layout.bin)}</span>` : ""}</section><dl class="shared-print-meta"><div><dt>${refLabel}</dt><dd>${escapeHtml(documentData.ref || "Draft")}</dd></div><div><dt>${supplier ? "Supplier Ref. No." : "Customer Ref. No."}</dt><dd>${escapeHtml(documentData.partnerRef || "—")}</dd></div><div><dt>Date of Issue</dt><dd>${escapeHtml(invoiceDateText(issueDate))}</dd></div><div><dt>Issue Time</dt><dd>${escapeHtml(documentData.issueTime || issueTime)}</dd></div><div><dt>Issued By</dt><dd>${escapeHtml(documentData.issuedBy || state.userProfile?.name || "—")}</dd></div><div><dt>Due Date</dt><dd>${escapeHtml(displayDueDate)}</dd></div></dl></header>
+    <section class="shared-print-parties"><div class="shared-print-party"><h2>${partyLabel}</h2><strong>${supplier ? "Supplier" : "Customer"}: ${escapeHtml(partner || (supplier ? "Supplier not selected" : "Customer not selected"))}</strong><span>Address: ${escapeHtml(address)}</span><span>${supplier ? "Destination of Supply" : "Delivery Address"}: ${escapeHtml(destination)}</span><span>Mobile Number: ${escapeHtml(phone)}</span><span>Receiver Name: ${escapeHtml(receiver)}</span><small>${supplier ? "Supplier" : "Customer"} ID: ${escapeHtml(contact.supplierId || contact.customerId || contact.id || "—")}</small></div><div class="shared-print-account"><h2>Account Summary:</h2>${summary("Previous Outstanding (+)", outstanding.previousOutstanding)}${summary("Payments (-)", outstanding.currentPayments)}${summary("Adjustments (-)", outstanding.currentAdjustment)}${summary("Current Charges (+)", currentCharges)}${summary("Total Outstanding", outstanding.totalOutstanding, true)}</div></section>
+    <table class="shared-print-table"><colgroup><col class="col-sl"><col class="col-description"><col class="col-cp"><col class="col-price"><col class="col-supply"><col class="col-qty"><col class="col-amount"></colgroup><thead><tr><th>SL</th><th>Product Description</th><th>CP</th><th>Unit Price (Tk)</th><th>Supply</th><th>Qty</th><th>Amount (Tk)</th></tr></thead><tbody>${rows || `<tr><td colspan="7" class="shared-print-empty">No products added</td></tr>`}<tr class="shared-print-words"><td colspan="7">Amount in words: ${escapeHtml(words)}</td></tr></tbody></table>
+    <section class="shared-print-balance"><strong>Amount Due: BDT ${sharedDocumentMoney(outstanding.currentDue)}</strong><strong>Current outstanding: BDT ${sharedDocumentMoney(outstanding.totalOutstanding)}</strong><span>Payment status: ${escapeHtml(paymentStatus)}</span></section>
+    ${documentData.terms ? `<p class="shared-print-terms">${escapeHtml(documentData.terms)}</p>` : ""}
+    <footer class="shared-print-signatures"><div><span></span><strong>Issued By</strong><small>${escapeHtml(documentData.issuedBy || state.userProfile?.name || "")}</small></div><div><span></span><strong>Customer Received</strong><small>${escapeHtml(receiver === "—" ? "" : receiver)}</small></div><em>Page 1 of 1</em></footer>
+  </article>`;
+}
+
+function openSharedBusinessDocumentPreview(documentData, { autoPrint = false, backLabel = "Back" } = {}) {
+  const preview = renderSharedBusinessDocument(documentData);
+  openModal(`<header class="modal-header"><div><h2>${escapeHtml(documentData.title || "Document Preview")}</h2><p>Shared Sales · Purchase · Invoice document layout</p></div><button class="modal-close" type="button" data-action="close-modal">×</button></header><div class="modal-body sales-preview-body shared-document-preview-body">${preview}</div><footer class="modal-footer"><button type="button" class="action-button secondary" data-action="close-modal">${escapeHtml(backLabel)}</button><button type="button" class="action-button" data-action="print-shared-document">Print / Save PDF</button></footer>`);
+  if (autoPrint) window.setTimeout(() => window.print(), 150);
 }
 
 function openSalesQuotationPreview(autoPrint = false) {
   const form = document.querySelector("#sale-order-form");
   if (!form) return;
   const data = new FormData(form);
-  const lines = [...form.querySelectorAll("#sale-line-items tr")].map((row) => {
-    if (row.classList.contains("sale-special-line")) return { type: row.dataset.lineType, description: row.querySelector("[data-sale-description]")?.value || "" };
-    const product = salesProducts.find((item) => item.id === Number(row.querySelector("[data-sale-product]")?.value));
-    const qty = Number(row.querySelector("[data-sale-qty]")?.value || 0);
-    const price = Number(row.querySelector("[data-sale-price]")?.value || 0);
-    const discount = Math.min(100, Math.max(0, Number(row.querySelector("[data-sale-discount]")?.value || 0)));
-    const unit = row.querySelector("[data-sale-uom]")?.value || product?.stockUom || "";
-    const offerSelect = row.querySelector("[data-sale-consumer-offer]");
-    const offer = salesProductOffer(product, offerSelect?.value || "");
-    const taxId = Number(row.querySelector("[data-sale-tax]")?.value || 0);
-    const tax = (state.invoiceConfig.taxes || []).find((item) => item.id === taxId && item.active);
-    const amount = calculateInvoiceLineAmounts(qty, price * (1 - discount / 100), tax);
-    return { product, consumerOfferName: offerSelect ? offer?.name || "" : row.querySelector("[data-sale-consumer-offer-snapshot]")?.dataset.saleConsumerOfferSnapshot || "", uom: unit, promotionGift: row.querySelector("[data-sale-promotion-gift]")?.value || row.querySelector("[data-sale-promotion-gift-snapshot]")?.dataset.salePromotionGiftSnapshot || "", qty, price, discount, tax, ...amount };
+  const lines = readSalesOrderEditorLines(form).map((line) => ({ ...line, amount: line.amount ?? (Number(line.subtotal || 0) + Number(line.taxAmount || 0)) }));
+  const subtotal = lines.filter((line) => !isSharedDocumentSpecialLine(line)).reduce((sum, line) => sum + Number(line.subtotal || 0), 0);
+  const taxAmount = lines.filter((line) => !isSharedDocumentSpecialLine(line)).reduce((sum, line) => sum + Number(line.taxAmount || 0), 0);
+  const customer = String(data.get("customer") || "");
+  const contact = sharedDocumentContact(customer, "", false);
+  openSharedBusinessDocumentPreview({
+    title: "Quotation Preview", kind: "out_quotation", ref: form.querySelector("[name='reference']")?.value || "New",
+    supplier: false, partner: customer, contactId: contact.id || "", partnerRef: data.get("customerRef"),
+    address: data.get("invoiceAddress") || salesCustomerAddress(customer), deliveryAddress: data.get("deliveryAddress"),
+    destination: data.get("deliveryAddress") || "Same as billing address", phone: contact.mobile || contact.phone || "",
+    issueDate: data.get("orderDate") || inputLocalDate(), dueDate: data.get("deliveryDate") || "", issuedBy: state.userProfile?.name,
+    paymentTerms: data.get("paymentTerms"), lines, taxExcluded: subtotal, taxAmount, total: subtotal + taxAmount, terms: data.get("terms") || "",
+  }, { autoPrint, backLabel: "Back to Quotation" });
+}
+
+function openPurchaseDocumentPreview() {
+  const form = document.querySelector("#order-form");
+  if (!form) { window.print(); return; }
+  const data = new FormData(form);
+  const lines = readPurchaseOrderEditorLines(form).map((line) => {
+    if (line.type) return line;
+    const tax = (state.invoiceConfig.taxes || []).find((item) => Number(item.id) === Number(line.taxId));
+    const amounts = calculateInvoiceLineAmounts(Number(line.qty || 0), Number(line.price || 0) * (1 - Number(line.discount || 0) / 100), tax);
+    return { ...line, subtotal: amounts.subtotal, taxAmount: amounts.taxAmount, amount: amounts.subtotal + amounts.taxAmount };
   });
-  const normalLines = lines.filter((line) => line.product);
-  const subtotal = normalLines.reduce((sum, line) => sum + line.subtotal, 0);
-  const taxTotal = normalLines.reduce((sum, line) => sum + line.taxAmount, 0);
-  const layout = state.invoiceLayout;
-  const lineNumbers = state.salesSettings.showLineNumbers === true;
-  const includeProductImages = state.salesSettings.productImagesOnQuotation === true;
-  const rows = lines.map((line, index) => {
-    const numberCell = lineNumbers ? `<td class="invoice-preview-line-number">${index + 1}</td>` : "";
-    if (line.type) return `<tr class="${line.type === "section" ? "invoice-preview-section" : "invoice-preview-note"}">${numberCell}<td colspan="7">${escapeHtml(line.description)}</td></tr>`;
-    const productImage = includeProductImages && line.product?.image ? `<img class="invoice-preview-product-image" src="${escapeHtml(line.product.image)}" alt="">` : "";
-    return `<tr>${numberCell}<td>${productImage}${escapeHtml(line.product?.name || "Product")}${line.product?.sku ? `<small>${escapeHtml(line.product.sku)}</small>` : ""}${line.consumerOfferName ? `<small>Consumer offer · ${escapeHtml(line.consumerOfferName)}</small>` : ""}${line.promotionGift ? `<small class="invoice-preview-gift">Promotional gift · ${escapeHtml(line.promotionGift)}</small>` : ""}</td><td>${line.qty}</td><td>${escapeHtml(line.uom || line.product?.stockUom || "")}</td><td>${salesCurrency(line.price)}</td><td>${line.tax ? `${escapeHtml(line.tax.name)} (${Number(line.tax.rate).toFixed(3)}%)` : "—"}</td><td>${line.discount ? `${line.discount}%` : "—"}</td><td class="money-cell">${salesCurrency(line.subtotal + line.taxAmount)}</td></tr>`;
-  }).join("");
-  const preview = `<article class="invoice-paper"><header class="invoice-paper-header"><div class="invoice-company-mark">${escapeHtml(initials(layout.companyName || "BD"))}</div><div class="invoice-company-details"><h2>${escapeHtml(layout.companyName || "Company name not set")}</h2><span>${escapeHtml(layout.address || "Company address not set")}</span><span>${escapeHtml(layout.phone || "")}${layout.email ? ` · ${escapeHtml(layout.email)}` : ""}</span>${layout.bin ? `<span>BIN: ${escapeHtml(layout.bin)}</span>` : ""}</div><div class="invoice-paper-meta"><strong>Quotation</strong><span>${escapeHtml(form.querySelector("[name='reference']")?.value || "New")}</span><span>Order date · ${escapeHtml(data.get("orderDate") || "—")}</span><span>Delivery · ${escapeHtml(data.get("deliveryDate") || "—")}</span></div></header><section class="invoice-bill-to"><span>Customer / Dealer</span><strong>${escapeHtml(data.get("customer") || "Customer")}</strong>${data.get("invoiceAddress") ? `<small>Invoice address · ${escapeHtml(data.get("invoiceAddress"))}</small>` : ""}${data.get("deliveryAddress") ? `<small>Delivery address · ${escapeHtml(data.get("deliveryAddress"))}</small>` : ""}${data.get("customerRef") ? `<small>Customer reference · ${escapeHtml(data.get("customerRef"))}</small>` : ""}</section><div class="invoice-preview-table-wrap"><table class="invoice-preview-table"><thead><tr>${lineNumbers ? "<th>#</th>" : ""}<th>Product / Description</th><th>Qty</th><th>Unit</th><th>Unit Price</th><th>Tax</th><th>Disc.%</th><th class="money-cell">Amount</th></tr></thead><tbody>${rows || `<tr><td colspan="${lineNumbers ? 8 : 7}" class="invoice-preview-empty">No products added</td></tr>`}</tbody></table></div><div class="invoice-total-panel"><div><span>Untaxed Amount</span><strong>${salesCurrency(subtotal)}</strong></div><div><span>Tax</span><strong>${salesCurrency(taxTotal)}</strong></div><div class="grand-total"><span>Total · BDT</span><strong>${salesCurrency(subtotal + taxTotal)}</strong></div><div><span>Payment Terms</span><strong>${escapeHtml(data.get("paymentTerms") || "Due on receipt")}</strong></div></div><footer class="invoice-paper-footer">${escapeHtml(layout.footerNote || "Payment and delivery terms are as agreed in this quotation.")}</footer></article>`;
-  openModal(`<header class="modal-header"><div><h2>Quotation Preview</h2><p>Shared company header · BDT</p></div><button class="modal-close" type="button" data-action="close-modal">×</button></header><div class="modal-body sales-preview-body">${preview}</div><footer class="modal-footer"><button type="button" class="action-button secondary" data-action="close-modal">Back to Quotation</button><button type="button" class="action-button" data-action="print-invoice">Print / Save PDF</button></footer>`);
-  if (autoPrint) window.setTimeout(() => window.print(), 100);
+  const vendor = String(data.get("vendor") || "");
+  const supplier = sharedDocumentContact(vendor, state.purchaseEditor?.vendorContactId || "", true);
+  const billableLines = lines.filter((line) => !isSharedDocumentSpecialLine(line));
+  const subtotal = billableLines.reduce((sum, line) => sum + Number(line.subtotal || 0), 0);
+  const taxAmount = billableLines.reduce((sum, line) => sum + Number(line.taxAmount || 0), 0);
+  const rawDiscountRate = Number(data.get("purchaseDiscountRate") ?? state.settings.purchaseDiscountRate ?? 5);
+  const purchaseDiscountRate = Math.max(0, Math.min(100, Number.isFinite(rawDiscountRate) ? rawDiscountRate : 5));
+  const purchaseDiscountAmount = subtotal * purchaseDiscountRate / 100;
+  const total = subtotal + taxAmount - purchaseDiscountAmount;
+  const currentOrder = purchaseOrders.find((item) => Number(item.id) === Number(state.purchaseEditor?.id));
+  const receipt = (state.purchaseReceipts || []).filter((item) => Number(item.orderId) === Number(currentOrder?.id)).slice(-1)[0];
+  openSharedBusinessDocumentPreview({
+    title: "Purchase Order Preview", kind: "in_purchase", ref: data.get("reference") || currentOrder?.ref || "Draft",
+    supplier: true, partner: vendor, contactId: supplier.contactId || supplier.id || "", partnerRef: data.get("vendorReference"),
+    address: supplier.address || [supplier.street, supplier.street2, supplier.city, supplier.state, supplier.zip, supplier.country].filter(Boolean).join(", "),
+    destination: data.get("destination"), phone: supplier.mobile || supplier.phone || "", receiver: currentOrder?.receiverName || currentOrder?.receivedBy || receipt?.receiverName || receipt?.receivedBy || "",
+    issueDate: String(data.get("deadlineDate") || inputLocalDate()).slice(0, 10), dueDate: data.get("expectedArrival") || data.get("deadlineDate") || "",
+    issuedBy: data.get("buyer") || state.userProfile?.name, createdAt: currentOrder?.createdAt, lines,
+    total, taxExcluded: subtotal, taxAmount, purchaseDiscountAmount, purchaseDiscountRate, terms: data.get("terms") || "", invoiceRecord: null,
+  }, { backLabel: "Back to Purchase Order" });
+}
+
+function openInvoiceDocumentPreview({ autoPrint = false } = {}) {
+  const form = document.querySelector("#invoice-form");
+  if (!form) return;
+  const data = new FormData(form);
+  const record = state.invoices.find((item) => Number(item.id) === Number(form.dataset.id || state.invoiceEditor?.id)) || null;
+  const kind = form.dataset.kind || record?.kind || "out_invoice";
+  const supplier = kind.startsWith("in_");
+  const partner = String(data.get("partner") || record?.partner || "");
+  const contact = sharedDocumentContact(partner, record?.contactId || state.invoiceEditor?.contactId || "", supplier);
+  const lines = readInvoiceEditorLines(form).map((line) => {
+    if (isSharedDocumentSpecialLine(line)) return line;
+    const productRecord = salesProducts.find((item) => (line.sku && item.sku === line.sku) || item.name === line.product);
+    return { ...line, productRecord, amount: Number(line.subtotal || 0) + Number(line.taxAmount || 0) };
+  });
+  const billableLines = lines.filter((line) => !isSharedDocumentSpecialLine(line));
+  const total = billableLines.reduce((sum, line) => sum + Number(line.amount || 0), 0);
+  // Preview the values currently shown in the editor; the saved record can be stale.
+  const currentTotal = total;
+  openSharedBusinessDocumentPreview({
+    title: `${invoiceLabel(kind)} Preview`, kind, ref: record?.ref || nextInvoiceReference(kind), supplier,
+    partner, contactId: record?.contactId || state.invoiceEditor?.contactId || contact.id || "", partnerRef: data.get("origin"),
+    address: contact.address || salesCustomerAddress(partner), deliveryAddress: data.get("deliveryAddress"),
+    destination: data.get("deliveryAddress") || "Same as billing address", phone: contact.mobile || contact.phone || "",
+    issueDate: data.get("invoiceDate") || record?.invoiceDate || inputLocalDate(), dueDate: data.get("dueDate") || record?.dueDate || "",
+    issuedBy: record?.issuedBy || state.userProfile?.name, createdAt: record?.createdAt, lines,
+    taxExcluded: billableLines.reduce((sum, line) => sum + Number(line.subtotal || 0), 0),
+    taxAmount: billableLines.reduce((sum, line) => sum + Number(line.taxAmount || 0), 0),
+    total: currentTotal, kind, invoiceRecord: record,
+  }, { autoPrint, backLabel: supplier ? "Back to Bill" : "Back to Invoice" });
 }
 
 function openSalesCustomerModal() {
@@ -10588,7 +12581,7 @@ function openContactRelatedRecords(contactId, section = "all") {
     return `<section class="erp-contact-related-group"><h3>${escapeHtml(title)} <span>${rows.length}</span></h3>${buttons || `<p class="erp-contact-related-empty">No linked ${escapeHtml(title.toLowerCase())} yet.</p>`}</section>`;
   }).join("");
   const heading = section === "all" ? "Related Records" : titleBySection[section] || "Related Records";
-  const createActions = `<button type="button" class="action-button secondary" data-contact-related-create="opportunity" data-id="${escapeHtml(contact.id)}">New Opportunity</button>${contactHasCustomerRole(contact) ? `<button type="button" class="action-button" data-contact-related-create="sale" data-id="${escapeHtml(contact.id)}">New Quotation</button>` : ""}${contactHasSupplierRole(contact) && isSupplierApproved(contact) ? `<button type="button" class="action-button secondary" data-contact-related-create="purchase" data-id="${escapeHtml(contact.id)}">New RFQ</button>` : ""}`;
+  const createActions = `<button type="button" class="action-button secondary" data-contact-related-create="opportunity" data-id="${escapeHtml(contact.id)}">New Opportunity</button>${contactHasCustomerRole(contact) ? `<button type="button" class="action-button" data-contact-related-create="sale" data-id="${escapeHtml(contact.id)}">New Quotation</button>` : ""}${contactHasSupplierRole(contact) && isSupplierApproved(contact) ? `<button type="button" class="action-button secondary" data-contact-related-create="purchase" data-id="${escapeHtml(contact.id)}">New Purchase Order</button>` : ""}`;
   openModal(`<header class="modal-header"><div><h2>${escapeHtml(heading)}</h2><p>${escapeHtml(contact.name)} · shared business partner</p></div><button type="button" class="modal-close" data-action="close-modal" aria-label="Close">×</button></header><div class="modal-body erp-contact-related-list">${groups}</div><footer class="modal-footer"><button type="button" class="action-button secondary" data-action="close-modal">Close</button>${section === "all" ? "" : `<button type="button" class="action-button secondary" data-contact-related-open="all" data-id="${escapeHtml(contact.id)}">View all related records</button>`}${createActions}</footer>`);
 }
 
@@ -10696,7 +12689,7 @@ function renderPartnerContactFormPage() {
   const countryOptions = ["Bangladesh", "India", "Pakistan", "United States", "United Kingdom", "United Arab Emirates", "Saudi Arabia", "China", "Singapore"];
   const planOptions = (state.contactCommissionPlans || []).map((plan) => [plan.id, plan.name]);
   const supplierStatus = isSupplierRole && contact && isSupplierApproved(contact) ? `<span class="status-pill purchase">Approved supplier</span>` : `<span class="status-pill approval">Pending supplier approval</span>`;
-  const createPurchaseRfqButton = contact && isSupplierRole && isSupplierApproved(contact) ? `<button type="button" class="action-button secondary" data-contact-related-create="purchase" data-id="${escapeHtml(contact.id)}">Create Purchase RFQ</button>` : "";
+  const createPurchaseRfqButton = contact && isSupplierRole && isSupplierApproved(contact) ? `<button type="button" class="action-button secondary" data-contact-related-create="purchase" data-id="${escapeHtml(contact.id)}">Create Purchase Order</button>` : "";
   const bankAccountRows = value("bankAccounts", []);
   const hasBankAccounts = Array.isArray(bankAccountRows) && bankAccountRows.some((row) => Object.values(row || {}).some((entry) => String(entry || "").trim()));
   const relatedRows = table("related", ["Contact Name", "Job Position", "Email", "Phone", "Contact Type"], value("relatedContacts", []), (row = {}) => `<tr data-contact-line="related"><td>${cell("name", row.name, "text", "Name")}</td><td>${cell("jobTitle", row.jobTitle, "text", "Job position")}</td><td>${cell("email", row.email, "email", "Email")}</td><td>${cell("phone", row.phone, "tel", "Phone")}</td><td>${inputOptions("type", ["Contact", "Invoice Address", "Delivery Address", "Other"], row.type || "Contact")}</td><td><button type="button" class="erp-contact-remove-line" data-contact-remove-line aria-label="Remove line">×</button></td></tr>`);
@@ -10733,7 +12726,7 @@ function renderPartnerContactFormPage() {
       <section class="erp-contact-details"><div><h3>Address</h3><input name="street" placeholder="Street..." value="${escapeHtml(address)}"><input name="street2" placeholder="Street 2..." value="${escapeHtml(contact?.street2 || "")}"><div class="erp-contact-address-row"><input name="city" placeholder="City" aria-label="City" value="${escapeHtml(contact?.city || contact?.area || "")}"><input name="state" placeholder="State" aria-label="State" value="${escapeHtml(contact?.state || "")}"><input name="zip" placeholder="ZIP" aria-label="ZIP" value="${escapeHtml(contact?.zip || "")}"></div><div class="erp-contact-address-row"><label class="erp-contact-country">Country<input name="country" list="partner-country-options" value="${escapeHtml(contact?.country || "Bangladesh")}" placeholder="Country"><datalist id="partner-country-options">${countryOptions.map((item) => `<option>${item}</option>`).join("")}</datalist></label><div class="erp-contact-tin-fields">${field("TIN", "taxId", value("taxId"), 'placeholder="Tax Identification Number"')}${additionalTaxIdFields}</div></div></div><div class="erp-contact-extra">${field("Company Employer", "company", value("company"), 'placeholder="Company or parent contact" list="partner-company-options"')}<datalist id="partner-company-options">${employerOptions.map((item) => `<option value="${escapeHtml(item.name)}"></option>`).join("")}</datalist>${field("Job Position", "jobTitle", value("jobTitle"), 'placeholder="e.g. Sales Director"')}${field("Website", "website", value("website"), 'type="url" placeholder="https://www.example.com"')}${select("Partner Level", "partnerLevel", ["Gold", "Silver", "Bronze", "Members"], value("partnerLevel"))}${select("Language", "language", [["en_US", "English (US)"], ["bn_BD", "Bengali / Bangla"], ["en_GB", "English (UK)"], ["ar_001", "Arabic"]], value("language", "en_US"))}${field("Tags", "tags", selectedTags, 'placeholder="B2B, VIP, Consulting"')}${select("Contact Type", "recordType", [["person", "Individual"], ["company", "Company"], ["invoice", "Invoice Address"], ["delivery", "Delivery Address"], ["other", "Other Address"]], value("recordType", "person"))}${field("Area / Territory", "area", value("area", contact?.city || ""), 'placeholder="District, upazila, or route"')}</div></section>
       <nav class="sales-document-tabs erp-contact-tabs" aria-label="Contact details"><button type="button" class="is-active" data-contact-tab="details">Contacts</button><button type="button" data-contact-tab="sales">Sales &amp; Purchase</button><button type="button" data-contact-tab="accounting">Accounting</button><button type="button" data-contact-tab="partner-assignment">Partner Assignment</button><button type="button" data-contact-tab="notes">Notes</button><button type="button" data-contact-tab="ubo">UBO</button></nav>
       <section class="sales-tab-panel is-active" data-contact-panel="details"><div class="erp-contact-tab-section"><h3>RELATED CONTACTS</h3><p class="erp-contact-help">Add the people and invoice or delivery addresses linked to this company.</p>${relatedRows}</div></section>
-      <section class="sales-tab-panel" data-contact-panel="sales"><fieldset class="erp-contact-role-controls"><legend>Contact Roles</legend><label><input type="checkbox" name="isCustomer" value="1" data-partner-role="customer" ${isCustomerRole ? "checked" : ""}> Customer <small>Sales and customer documents</small></label><label><input type="checkbox" name="isSupplier" value="1" data-partner-role="supplier" ${isSupplierRole ? "checked" : ""}> Supplier <small>Purchases and vendor bills</small></label></fieldset><section class="erp-contact-tab-section erp-contact-purchase-link"><h3>PURCHASE LINK</h3><p class="erp-contact-help">Mark this Contact as a Supplier, save it, and approve it. Purchase will use this same Contact record.</p><div data-partner-kind-panel="supplier" ${isSupplierRole ? "" : "hidden"}>${field("Supplier Reference", "supplierReference", value("supplierReference", value("reference")), 'placeholder="Supplier reference"')}${select("Payment Terms", "paymentTerms", purchasePaymentTermOptions([value("paymentTerms")]), value("paymentTerms", "Immediate"))}<label class="erp-contact-check"><input type="checkbox" name="defaultPurchaseVendor" value="1" ${value("defaultPurchaseVendor") ? "checked" : ""}> Default Purchase Vendor</label><div class="erp-contact-field"><label>Approval</label><div class="contacts-approval-state">${supplierStatus}</div></div>${createPurchaseRfqButton}</div></section></section><section class="sales-tab-panel" data-contact-panel="accounting"><div class="erp-contact-columns"><section class="erp-contact-tab-section"><h3>GENERAL</h3>${bankAccountsMarkup}${field("Account Receivable", "receivableAccount", value("receivableAccount", "121000 Accounts Receivable"))}${field("Account Payable", "payableAccount", value("payableAccount", "211000 Accounts Payable"))}${select("Auto-post bills", "autoPostBills", ["Always", "Ask after 3 validations without edits", "Ask each time", "Never"], value("autoPostBills", "Ask after 3 validations without edits"))}</section><section class="erp-contact-tab-section"><h3>INVOICE FOLLOW-UPS</h3>${invoiceFollowUpsMarkup}<h3 class="erp-contact-subhead">CUSTOMER INVOICES</h3><input type="hidden" name="peppolStatus" value="${escapeHtml(value("peppolStatus", "Unchecked"))}"><div class="erp-contact-peppol"><span>Peppol status</span><strong data-peppol-status>${escapeHtml(value("peppolStatus", "Unchecked"))}</strong><button type="button" class="action-button secondary" data-contact-verify-peppol>Verify</button></div><p class="erp-contact-help">Bills, invoices, payments and balances remain linked to this contact.</p></section></div></section>
+      <section class="sales-tab-panel" data-contact-panel="sales"><fieldset class="erp-contact-role-controls"><legend>Contact Roles</legend><label><input type="checkbox" name="isCustomer" value="1" data-partner-role="customer" ${isCustomerRole ? "checked" : ""}> Customer <small>Sales and customer documents</small></label><label><input type="checkbox" name="isSupplier" value="1" data-partner-role="supplier" ${isSupplierRole ? "checked" : ""}> Supplier <small>Purchases and vendor bills</small></label></fieldset><section class="erp-contact-tab-section erp-contact-purchase-link"><h3>PURCHASE LINK</h3><p class="erp-contact-help">Mark this Contact as a Supplier, save it, and approve it. Purchase will use this same Contact record.</p><div data-partner-kind-panel="supplier" ${isSupplierRole ? "" : "hidden"}>${field("Supplier Reference", "supplierReference", value("supplierReference", value("reference")), 'placeholder="Supplier reference"')}${field("Supplier Agreement", "purchaseAgreement", value("purchaseAgreement"), 'maxlength="160" placeholder="Optional · configured once per supplier"')}${select("Payment Terms", "paymentTerms", purchasePaymentTermOptions([value("paymentTerms")]), value("paymentTerms", "Immediate"))}<label class="erp-contact-check"><input type="checkbox" name="defaultPurchaseVendor" value="1" ${value("defaultPurchaseVendor") ? "checked" : ""}> Default Purchase Vendor</label><div class="erp-contact-field"><label>Approval</label><div class="contacts-approval-state">${supplierStatus}</div></div>${createPurchaseRfqButton}</div></section></section><section class="sales-tab-panel" data-contact-panel="accounting"><div class="erp-contact-columns"><section class="erp-contact-tab-section"><h3>GENERAL</h3>${bankAccountsMarkup}${field("Account Receivable", "receivableAccount", value("receivableAccount", "121000 Accounts Receivable"))}${field("Account Payable", "payableAccount", value("payableAccount", "211000 Accounts Payable"))}${select("Auto-post bills", "autoPostBills", ["Always", "Ask after 3 validations without edits", "Ask each time", "Never"], value("autoPostBills", "Ask after 3 validations without edits"))}</section><section class="erp-contact-tab-section"><h3>INVOICE FOLLOW-UPS</h3>${invoiceFollowUpsMarkup}<h3 class="erp-contact-subhead">CUSTOMER INVOICES</h3><input type="hidden" name="peppolStatus" value="${escapeHtml(value("peppolStatus", "Unchecked"))}"><div class="erp-contact-peppol"><span>Peppol status</span><strong data-peppol-status>${escapeHtml(value("peppolStatus", "Unchecked"))}</strong><button type="button" class="action-button secondary" data-contact-verify-peppol>Verify</button></div><p class="erp-contact-help">Bills, invoices, payments and balances remain linked to this contact.</p></section></div></section>
       <section class="sales-tab-panel" data-contact-panel="partner-assignment"><div class="erp-contact-columns"><section class="erp-contact-tab-section"><h3>PARTNER ACTIVATION</h3><div class="erp-contact-plan-select">${select("Commission Plan", "commissionPlanId", planOptions, value("commissionPlanId"))}<button type="button" class="action-button secondary" data-contact-create-plan>Create</button></div>${select("Activation", "activation", ["Fully Operational", "Ramp-up", "First Contact"], value("activation"))}${field("Level Weight", "levelWeight", value("levelWeight", 0), 'type="number" min="0" step="0.01"')}</section><section class="erp-contact-tab-section"><h3>PARTNER REVIEW</h3>${field("Latest Review", "latestReview", value("latestReview"), 'type="date"')}${field("Next Review", "nextReview", value("nextReview"), 'type="date"')}${field("Partnership Date", "partnershipDate", value("partnershipDate"), 'type="date"')}</section></div><section class="erp-contact-tab-section erp-contact-geolocation"><h3>GEOLOCATION</h3><div class="erp-contact-columns">${field("Latitude", "latitude", value("latitude", "0.0000000"), 'type="number" step="0.0000001"')}${field("Longitude", "longitude", value("longitude", "0.0000000"), 'type="number" step="0.0000001"')}</div><button type="button" class="action-button secondary" data-contact-compute-location>⚙ Compute based on address</button></section></section>
       <section class="sales-tab-panel" data-contact-panel="notes"><div class="erp-contact-tab-section"><h3>NOTES</h3><div class="erp-contact-field"><label for="partner-notes">Internal Notes</label><textarea id="partner-notes" name="notes" placeholder="Notes for your team...">${escapeHtml(value("notes"))}</textarea></div><div class="erp-contact-field"><label for="partner-comment">Contact Notes</label><textarea id="partner-comment" name="comment" placeholder="Additional contact information...">${escapeHtml(value("comment"))}</textarea></div></div></section>
       <section class="sales-tab-panel" data-contact-panel="ubo"><div class="erp-contact-columns"><section class="erp-contact-tab-section"><h3>LEGAL ENTITY</h3>${select("Legal Form", "legalForm", ["Company", "Corporation", "Partnership", "Limited Liability Company", "Sole Proprietorship", "Non-profit", "Other"], value("legalForm"))}</section><section class="erp-contact-tab-section">${field("Formation Date", "formationDate", value("formationDate"), 'type="date"')}</section></div><section class="erp-contact-tab-section"><h3>BENEFICIAL OWNERS</h3>${ownerRows}</section></section>
@@ -11034,19 +13027,58 @@ function renderContactFormPage() {
   const commercialFields = isVendor
     ? `<div class="erp-contact-field"><label>Supplier Reference</label><input name="reference" placeholder="Supplier code"></div><div class="erp-contact-field"><label>Payment Terms</label><select name="paymentTerms"><option>Immediate</option><option>7 days</option><option>15 days</option><option>30 days</option></select></div>`
     : `<div class="erp-contact-field"><label>Channel</label><select name="type"><option>Dealer</option><option>Depot</option><option>Retailer</option><option>Other wholesale</option></select></div><div class="erp-contact-field"><label>Credit Limit · BDT</label><input name="creditLimit" type="number" min="0" step="0.01" value="0"></div>`;
-  return `<section class="sales-document-page erp-finance-record-page erp-contact-record-page"><div class="sales-document-toolbar"><div class="sales-document-title"><button type="button" class="action-button" data-contact-editor-action="discard">${escapeHtml(returnLabel)}</button><div><button type="button" class="sales-breadcrumb" data-contact-editor-action="discard">${escapeHtml(returnLabel)}</button><h1>${title}</h1><small>${isVendor ? "Supplier · shared with Purchase and Accounting" : "Customer · shared with Sales and Invoicing"}</small></div></div>${contactSmartPanelMarkup()}<button type="button" class="soft-icon-button" data-contact-editor-action="discard" aria-label="Close">×</button></div><div class="sales-document-actionbar"><div class="sales-document-buttons"><button type="button" class="action-button secondary" data-contact-editor-action="discard">Discard</button><button type="submit" class="action-button" form="${formId}">Save</button></div><div class="sales-statusbar invoice-statusbar"><span class="is-current">Contact</span><span>${isVendor ? "Vendor" : "Customer"}</span></div></div><div class="erp-finance-form-layout"><main><form id="${formId}"><article class="sales-document-card erp-contact-card"><div class="erp-contact-identity"><div class="erp-contact-avatar" aria-hidden="true">▧</div><div class="erp-contact-primary"><input name="name" aria-label="Name" required placeholder="Name (company or person)"><div class="erp-contact-meta"><span>▦ ${isVendor ? "Supplier" : "Customer"}</span><label>✉ <input name="email" aria-label="Email" type="email" placeholder="Email"></label><label>☎ <input name="phone" aria-label="Phone" type="tel" placeholder="Phone"></label></div></div></div><section class="erp-contact-details"><div><h3>Address</h3><input name="address" placeholder="Street..."><input name="street2" placeholder="Street 2..."><div class="erp-contact-address-row"><input name="city" placeholder="City"><input name="state" placeholder="State"><input name="zip" placeholder="ZIP"></div><input name="country" value="Bangladesh" aria-label="Country"></div><div class="erp-contact-extra">${mainFields}<div class="erp-contact-field"><label>Website</label><input name="website" type="url" placeholder="https://"></div><div class="erp-contact-field"><label>Tags</label><input name="tags" placeholder="B2B, VIP, Wholesale"></div></div></section><nav class="sales-document-tabs erp-contact-tabs"><button type="button" class="is-active" data-contact-tab="contacts">Contacts</button><button type="button" data-contact-tab="sales">Sales &amp; Purchase</button><button type="button" data-contact-tab="accounting">Accounting</button><button type="button" data-contact-tab="notes">Notes</button></nav><section class="sales-tab-panel is-active" data-contact-panel="contacts"><div class="erp-contact-related"><strong>Related Contacts</strong><p>Additional people and delivery addresses can be added to this business record.</p></div></section><section class="sales-tab-panel" data-contact-panel="sales"><div class="erp-contact-tab-grid">${commercialFields}<div class="erp-contact-field"><label>${isVendor ? "Purchase Currency" : "Sales Currency"}</label><input value="BDT · Bangladeshi Taka" disabled></div></div></section><section class="sales-tab-panel" data-contact-panel="accounting"><div class="erp-contact-tab-grid"><div class="erp-contact-field"><label>Tax ID / BIN</label><input name="taxId" placeholder="BIN / TIN"></div><div class="erp-contact-field"><label>${isVendor ? "Payable Account" : "Receivable Account"}</label><input value="${isVendor ? "2000 · Accounts Payable" : "1100 · Accounts Receivable"}" disabled></div><p class="erp-contact-help">Posted bills, invoices, payments and balances are linked to this contact in Accounting.</p></div></section><section class="sales-tab-panel" data-contact-panel="notes"><div class="erp-contact-field"><label>Internal Notes</label><textarea name="notes" placeholder="Notes for your team..."></textarea></div></section><footer class="sales-document-footer"><span class="sales-document-note">This contact is shared across Sales, Purchase, Invoicing and Accounting.</span><div class="sales-document-buttons"><button type="button" class="action-button secondary" data-contact-editor-action="discard">Discard</button><button type="submit" form="${formId}" class="action-button">Save</button></div></footer></article></form></main><aside class="erp-finance-chatter"><div class="erp-chatter-actions"><button type="button" class="action-button">Send message</button><button type="button" class="action-button secondary">Log note</button><button type="button" class="action-button secondary">Activity</button></div><div class="erp-chatter-entry"><span>${escapeHtml(initials(state.userProfile.name))}</span><div><strong>${escapeHtml(state.userProfile.name)}</strong><p>Creating a new ${isVendor ? "supplier" : "customer"}...</p></div></div><p class="erp-chatter-note">Messages, internal notes and scheduled activities for this contact appear here.</p></aside></div></section>`;
+  return `<section class="sales-document-page erp-finance-record-page erp-contact-record-page"><div class="sales-document-toolbar"><div class="sales-document-title"><button type="button" class="action-button" data-contact-editor-action="discard">${escapeHtml(returnLabel)}</button><div><button type="button" class="sales-breadcrumb" data-contact-editor-action="discard">${escapeHtml(returnLabel)}</button><h1>${title}</h1><small>${isVendor ? "Supplier · shared with Purchase and Accounting" : "Customer · shared with Sales and Invoicing"}</small></div></div>${contactSmartPanelMarkup()}<button type="button" class="soft-icon-button" data-contact-editor-action="discard" aria-label="Close">×</button></div><div class="sales-document-actionbar"><div class="sales-document-buttons"><button type="button" class="action-button secondary" data-contact-editor-action="discard">Discard</button><button type="submit" class="action-button" form="${formId}">Save</button></div><div class="sales-statusbar invoice-statusbar"><span class="is-current">Contact</span><span>${isVendor ? "Vendor" : "Customer"}</span></div></div><div class="erp-finance-form-layout"><main><form id="${formId}"><article class="sales-document-card erp-contact-card"><div class="erp-contact-identity"><div class="erp-contact-avatar" aria-hidden="true">▧</div><div class="erp-contact-primary"><input name="name" aria-label="Name" required placeholder="Name (company or person)"><div class="erp-contact-meta"><span>▦ ${isVendor ? "Supplier" : "Customer"}</span><label>✉ <input name="email" aria-label="Email" type="email" placeholder="Email"></label><label>☎ <input name="phone" aria-label="Phone" type="tel" placeholder="Phone"></label></div></div></div><section class="erp-contact-details"><div><h3>Address</h3><input name="address" placeholder="Street..."><input name="street2" placeholder="Street 2..."><div class="erp-contact-address-row"><input name="city" placeholder="City"><input name="state" placeholder="State"><input name="zip" placeholder="ZIP"></div><input name="country" value="Bangladesh" aria-label="Country"></div><div class="erp-contact-extra">${mainFields}<div class="erp-contact-field"><label>Website</label><input name="website" type="url" placeholder="https://"></div><div class="erp-contact-field"><label>Tags</label><input name="tags" placeholder="B2B, VIP, Wholesale"></div></div></section><nav class="sales-document-tabs erp-contact-tabs"><button type="button" class="is-active" data-contact-tab="contacts">Contacts</button><button type="button" data-contact-tab="sales">Sales &amp; Purchase</button><button type="button" data-contact-tab="accounting">Accounting</button><button type="button" data-contact-tab="notes">Notes</button></nav><section class="sales-tab-panel is-active" data-contact-panel="contacts"><div class="erp-contact-related"><strong>Related Contacts</strong><p>Additional people and delivery addresses can be added to this business record.</p></div></section><section class="sales-tab-panel" data-contact-panel="sales"><div class="erp-contact-tab-grid">${commercialFields}<div class="erp-contact-field"><label>${isVendor ? "Purchase Currency" : "Sales Currency"}</label><input value="BDT · Bangladeshi Taka" disabled></div></div></section><section class="sales-tab-panel" data-contact-panel="accounting"><div class="erp-contact-tab-grid"><div class="erp-contact-field"><label>Tax ID / BIN</label><input name="taxId" placeholder="BIN / TIN"></div><div class="erp-contact-field"><label>${isVendor ? "Payable Account" : "Receivable Account"}</label><input value="${isVendor ? "2000 · Accounts Payable" : "1100 · Accounts Receivable"}" disabled></div><p class="erp-contact-help">Posted bills, invoices, payments and balances are linked to this contact in Accounting.</p></div></section><section class="sales-tab-panel" data-contact-panel="notes"><div class="erp-contact-field"><label>Internal Notes</label><textarea name="notes" placeholder="Notes for your team..."></textarea></div></section><footer class="sales-document-footer"><span class="sales-document-note">This contact is shared across Sales, Purchase, Invoicing and Accounting.</span><div class="sales-document-buttons"><button type="button" class="action-button secondary" data-contact-editor-action="discard">Discard</button><button type="submit" form="${formId}" class="action-button">Save</button></div></footer></article></form></main><aside class="erp-finance-chatter">${renderChatterActions()}<div class="erp-chatter-entry"><span>${escapeHtml(initials(state.userProfile.name))}</span><div><strong>${escapeHtml(state.userProfile.name)}</strong><p>Creating a new ${isVendor ? "supplier" : "customer"}...</p></div></div><p class="erp-chatter-note">Messages, internal notes and scheduled activities for this contact appear here.</p></aside></div></section>`;
 }
 
 function openSalesProductModal(productId = null) {
   state.salesProductEditor = {
     id: productId ? Number(productId) : null,
-    returnPage: state.module === "inventory" ? "inventory-products" : (state.page || "sales-products"),
+    returnPage: state.page || (state.module === "inventory" ? "inventory-products" : "sales-products"),
     tab: "configuration",
   };
   state.salesProductImageData = null;
   persistLastRoute();
   render();
   if (productId) showToast("Already saved. Save is inactive until you make a change.");
+}
+
+function syncSalesProductCapabilities(form, { persistRoute = false } = {}) {
+  if (!form) return;
+  const capabilities = Object.fromEntries(
+    [...form.querySelectorAll("[data-product-capability-toggle]")].map((input) => [input.dataset.productCapabilityToggle, input.checked]),
+  );
+  const matches = (required = "", any = "") => {
+    const allRequired = String(required).split(",").map((value) => value.trim()).filter(Boolean);
+    const anyRequired = String(any).split(",").map((value) => value.trim()).filter(Boolean);
+    return allRequired.every((key) => capabilities[key] !== false) && (!anyRequired.length || anyRequired.some((key) => capabilities[key]));
+  };
+  form.querySelectorAll("[data-product-capability-field]").forEach((element) => {
+    element.hidden = !matches("", element.dataset.productCapabilityField);
+  });
+  form.querySelectorAll("[data-product-capability-tab], [data-product-capability-tab-any]").forEach((button) => {
+    button.hidden = !matches(button.dataset.productCapabilityTab, button.dataset.productCapabilityTabAny);
+  });
+  form.querySelectorAll("[data-product-capability-panel], [data-product-capability-panel-any]").forEach((panel) => {
+    panel.hidden = !matches(panel.dataset.productCapabilityPanel, panel.dataset.productCapabilityPanelAny);
+  });
+  const activeTab = state.salesProductEditor?.tab || "configuration";
+  const activeButton = form.querySelector(`[data-product-tab="${CSS.escape(activeTab)}"]`);
+  if (activeButton?.hidden) {
+    if (state.salesProductEditor) state.salesProductEditor.tab = "configuration";
+    if (persistRoute) persistLastRoute({ historyMode: "replace" });
+  }
+  const selectedTab = state.salesProductEditor?.tab || "configuration";
+  form.querySelectorAll("[data-product-tab]").forEach((button) => {
+    const active = !button.hidden && button.dataset.productTab === selectedTab;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-selected", String(active));
+  });
+  form.querySelectorAll("[data-product-panel]").forEach((panel) => {
+    const active = !panel.hidden && panel.dataset.productPanel === selectedTab;
+    panel.classList.toggle("is-active", active);
+    panel.hidden = panel.hidden || !matches(panel.dataset.productCapabilityPanel, panel.dataset.productCapabilityPanelAny);
+  });
+  syncSalesProductSaveState(form);
 }
 
 function renderSalesProductForm() {
@@ -11087,6 +13119,12 @@ function renderSalesProductForm() {
   const initialImageMode = state.salesProductImageData || savedManualImage ? "manual" : "auto";
   const image = state.salesProductImageData || savedManualImage || autoSalesProductImage(initialBaseName, initialCategory, productImageVariant);
   const enabledIn = product?.enabledIn || {};
+  const accountingCategory = categories.find((item) => String(item.name || "").toLowerCase() === String(initialCategory || "").toLowerCase());
+  const productAccountCode = (field, fallback) => String(product?.[field] || accountingCategory?.[field] || fallback);
+  const incomeAccountCode = productAccountCode("incomeAccount", "4000");
+  const expenseAccountCode = productAccountCode("expenseAccount", "5000");
+  const stockAccountCode = productAccountCode("stockAccount", "1200");
+  const stockVariationAccountCode = productAccountCode("stockVariationAccount", "5100");
   const vendorNames = [...new Set([
     ...vendors.filter(isSupplierApproved).map((vendor) => vendor.name),
     ...(product?.vendorPrices || []).map((row) => row.vendor),
@@ -11144,6 +13182,12 @@ function renderSalesProductForm() {
   const options = (items, selected) => items.map((item) => `<option value="${escapeHtml(item)}" ${String(item) === String(selected) ? "selected" : ""}>${escapeHtml(item)}</option>`).join("");
   const field = (label, name, value = "", attrs = "", help = "") => `<div class="erp-product-field"><label for="product-${name}">${label}</label><input id="product-${name}" name="${name}" value="${escapeHtml(value)}" ${attrs}>${help ? `<small>${help}</small>` : ""}</div>`;
   const selectField = (label, name, values, selected, attrs = "") => `<div class="erp-product-field"><label for="product-${name}">${label}</label><select id="product-${name}" name="${name}" ${attrs}>${options(values, selected)}</select></div>`;
+  const productAccountField = (name, label, code, capability = "") => {
+    const account = state.accountingAccounts.find((item) => String(item.code) === String(code));
+    const text = account ? `${account.code} · ${account.name}` : code || "Select an account";
+    const capabilityAttribute = capability ? `data-product-capability-field="${capability}"` : "";
+    return `<div class="erp-product-field erp-product-account-field" ${capabilityAttribute}><label>${escapeHtml(label)}</label><input type="hidden" name="${name}" value="${escapeHtml(code)}"><button type="button" class="inventory-category-account-value erp-product-account-picker" data-product-account-field="${name}" aria-label="Select ${escapeHtml(label)}"><span data-product-account-value="${name}">${escapeHtml(text)}</span><span aria-hidden="true">⌕</span></button></div>`;
+  };
   const section = (title, body) => `<section class="erp-product-detail-section"><h3>${title}</h3>${body}</section>`;
   const table = (key, columns, rows = []) => {
     const rowMarkup = (row = {}) => `<tr data-product-row="${key}">${columns.map(([label, name, type = "text", values = null]) => `<td>${values ? `<select data-row-field="${name}" aria-label="${label}">${options(values, row[name] || values[0])}</select>` : `<input data-row-field="${name}" data-last-vendor="${name === "vendor" ? escapeHtml(row[name] || "") : ""}" aria-label="${label}" type="${type}" ${type === "number" ? 'min="0" step="0.001"' : ""} value="${escapeHtml(row[name] ?? "")}" placeholder="${escapeHtml(label)}">`}</td>`).join("")}<td class="erp-product-row-remove"><button type="button" data-product-remove-row aria-label="Remove line">×</button></td></tr>`;
@@ -11160,7 +13204,7 @@ function renderSalesProductForm() {
   };
   const conversionTable = (rows) => `<div class="erp-product-table-wrap"><table class="erp-product-table erp-product-pack-table"><thead><tr><th>Package / Unit</th><th>Base units per package</th><th>Purchase</th><th>Sales</th><th>Purchase price</th><th>Selling price override</th><th>Calculated package and unit price</th><th aria-label="Actions"></th></tr></thead><tbody data-product-rows="unitConversions">${rows.map((row, index) => rowMarkup(row, index === 0)).join("")}</tbody></table><button type="button" class="erp-product-add-line" data-product-add-row="unitConversions">+ Add another package</button><template data-product-row-template="unitConversions">${rowMarkup()}</template></div>`;
   const imagePreview = image ? `<img src="${escapeHtml(image)}" alt="Product image">` : `<span class="erp-product-camera" aria-hidden="true"><svg viewBox="0 0 64 52"><path d="M8 12h12l4-7h16l5 7h11a5 5 0 0 1 5 5v27a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V17a5 5 0 0 1 5-5Z"/><circle cx="32" cy="30" r="12"/><circle class="erp-product-camera-lens" cx="32" cy="30" r="7"/></svg><i>+</i></span>`;
-  const tabButton = (key, title, active = false) => `<button type="button" class="${active ? "is-active" : ""}" data-product-tab="${key}" aria-selected="${active}">${title}</button>`;
+  const tabButton = (key, title, active = false, capability = "", anyCapabilities = "") => `<button type="button" class="${active ? "is-active" : ""}" data-product-tab="${key}" ${capability ? `data-product-capability-tab="${capability}"` : ""} ${anyCapabilities ? `data-product-capability-tab-any="${anyCapabilities}"` : ""} aria-selected="${active}">${title}</button>`;
   const smartQuantity = (value) => Number(value || 0).toLocaleString("en-BD", { maximumFractionDigits: 3 });
   const smartRules = state.inventoryRules.filter((rule) => rule.sku === product?.sku).length;
   const productSmartbar = window.ERPSharedSmartPanel.render({
@@ -11184,22 +13228,22 @@ function renderSalesProductForm() {
   return `<section class="erp-product-page">
     <div class="erp-product-toolbar"><div class="erp-product-header-left"><button type="button" class="action-button erp-product-new-record" data-sales-new-product>New</button><div class="erp-product-record-title"><div class="erp-product-breadcrumbs"><button class="erp-product-breadcrumb" type="button" data-sales-editor-action="discard">Products</button><strong data-product-live-title>${escapeHtml(initialVariantTitle || "New")}</strong></div><div class="erp-product-header-menu-wrap"><button type="button" class="erp-product-header-menu-button" data-product-header-menu aria-label="More" aria-expanded="false" title="More">⋮</button></div><button type="submit" form="sales-product-form" class="erp-product-cloud" title="Save product" aria-label="Save product">☁</button></div><button class="erp-product-close" type="button" data-sales-editor-action="discard" aria-label="Close">×</button></div>${productSmartbar}</div>
     <div class="erp-product-layout"><main><form id="sales-product-form" data-id="${product?.id || ""}" data-return-page="${escapeHtml(state.salesProductEditor?.returnPage || "inventory-products")}" data-image-mode="${initialImageMode}" data-image-variant="${productImageVariant}" data-product-title-size="${escapeHtml(salesProductTitleSizeText(initialNetContentValue, initialNetContentUnit))}" novalidate><article class="erp-product-card">
-      <header class="erp-product-identity"><button type="button" class="erp-product-favorite ${product?.favorite ? "is-favorite" : ""}" data-product-favorite aria-label="Toggle favorite">${product?.favorite ? "★" : "☆"}</button><div class="erp-product-identity-main"><input name="name" class="erp-product-name-input" data-product-name required value="${escapeHtml(initialVariantTitle)}" placeholder="e.g. Boss Mega Mosquito Coil · 100 g" aria-label="Product Title"><small class="erp-product-name-help">Product title combines product name, variant/model and category. Package size is included automatically.</small><div class="erp-product-app-flags"><label><input type="checkbox" name="salesEnabled" ${enabledIn.sales !== false ? "checked" : ""}> Sales</label><label><input type="checkbox" name="purchaseEnabled" ${enabledIn.purchase !== false ? "checked" : ""}> Purchase</label><label><input type="checkbox" name="subscriptionsEnabled" ${enabledIn.subscriptions ? "checked" : ""}> Subscriptions</label><label><input type="checkbox" name="expensesEnabled" ${enabledIn.expenses ? "checked" : ""}> Expenses</label><label><input type="checkbox" name="posEnabled" ${enabledIn.pos ? "checked" : ""}> Point of Sale</label></div></div><div class="erp-product-image-actions"><label class="erp-product-image-box" title="Upload product image"><input type="file" accept="image/*" data-product-image><span data-product-image-preview>${imagePreview}</span><small>Product image</small></label><button type="button" class="product-image-generate" data-product-image-generate title="Generate another automatic product illustration">↻ Auto Image</button></div></header>
-       <nav class="erp-product-tabs" aria-label="Product details">${tabButton("configuration", "General Information", true)}${tabButton("promotional-offer", "Promotional Offer")}${tabButton("purchase", "Purchase")}${tabButton("inventory", "Inventory")}${tabButton("unit-pricing", "Unit & Purchasing Price")}</nav>
+      <header class="erp-product-identity"><button type="button" class="erp-product-favorite ${product?.favorite ? "is-favorite" : ""}" data-product-favorite aria-label="Toggle favorite">${product?.favorite ? "★" : "☆"}</button><div class="erp-product-identity-main"><input name="name" class="erp-product-name-input" data-product-name required value="${escapeHtml(initialVariantTitle)}" placeholder="e.g. Boss Mega Mosquito Coil · 100 g" aria-label="Product Title"><small class="erp-product-name-help">Product title combines product name, variant/model and category. Package size is included automatically.</small><div class="erp-product-app-flags"><label><input type="checkbox" name="salesEnabled" data-product-capability-toggle="sales" ${enabledIn.sales !== false ? "checked" : ""}> Sales</label><label><input type="checkbox" name="purchaseEnabled" data-product-capability-toggle="purchase" ${enabledIn.purchase !== false ? "checked" : ""}> Purchase</label><label><input type="checkbox" name="subscriptionsEnabled" data-product-capability-toggle="subscriptions" ${enabledIn.subscriptions ? "checked" : ""}> Subscriptions</label><label><input type="checkbox" name="expensesEnabled" data-product-capability-toggle="expenses" ${enabledIn.expenses ? "checked" : ""}> Expenses</label><label><input type="checkbox" name="posEnabled" data-product-capability-toggle="pos" ${enabledIn.pos ? "checked" : ""}> Point of Sale</label></div></div><div class="erp-product-image-actions"><label class="erp-product-image-box" title="Upload product image"><input type="file" accept="image/*" data-product-image><span data-product-image-preview>${imagePreview}</span><small>Product image</small></label><button type="button" class="product-image-generate" data-product-image-generate title="Generate another automatic product illustration">↻ Auto Image</button></div></header>
+       <nav class="erp-product-tabs" aria-label="Product details">${tabButton("configuration", "General Information", true)}${tabButton("promotional-offer", "Promotional Offer", false, "sales")}${tabButton("purchase", "Purchase", false, "purchase")}${tabButton("subscriptions", "Subscriptions", false, "subscriptions")}${tabButton("point-of-sale", "Point of Sale", false, "pos")}${tabButton("expenses", "Expenses", false, "expenses")}${tabButton("accounting", "Accounting")}${tabButton("inventory", "Inventory")}${tabButton("unit-pricing", "Unit & Purchasing Price", false, "", "sales,purchase")}</nav>
       <section class="erp-product-panel is-active" data-product-panel="configuration">
         <section class="product-general-information">
           <div class="product-general-grid">
             <div class="product-general-column">
               <fieldset class="product-general-type"><legend>Product Type</legend><div class="product-general-type-options"><label><input type="radio" name="productType" value="goods" required ${inventoryProductTypeValue(product) === "goods" ? "checked" : ""}><span>Goods</span></label><label><input type="radio" name="productType" value="service" ${inventoryProductTypeValue(product) === "service" ? "checked" : ""}><span>Service</span></label><label><input type="radio" name="productType" value="combo" ${inventoryProductTypeValue(product) === "combo" ? "checked" : ""}><span>Combo</span></label></div></fieldset>
-              <div class="erp-product-field"><label for="product-invoicePolicy">Invoicing Policy</label><select id="product-invoicePolicy" name="invoicePolicy"><option value="Ordered quantities" ${(product?.invoicePolicy || state.salesSettings.invoicePolicy || "Ordered quantities") === "Ordered quantities" ? "selected" : ""}>Ordered quantities</option><option value="Delivered quantities" ${(product?.invoicePolicy || state.salesSettings.invoicePolicy) === "Delivered quantities" ? "selected" : ""}>Delivered quantities</option></select></div>
+               <div class="erp-product-field" data-product-capability-field="sales"><label for="product-invoicePolicy">Invoicing Policy</label><select id="product-invoicePolicy" name="invoicePolicy"><option value="Ordered quantities" ${(product?.invoicePolicy || state.salesSettings.invoicePolicy || "Ordered quantities") === "Ordered quantities" ? "selected" : ""}>Ordered quantities</option><option value="Delivered quantities" ${(product?.invoicePolicy || state.salesSettings.invoicePolicy) === "Delivered quantities" ? "selected" : ""}>Delivered quantities</option></select></div>
               <div class="product-general-tracking-row"><span class="product-general-tracking-label">Track Inventory <i>?</i></span><label class="product-general-tracking-mode"><input type="checkbox" name="inventoryEnabled" ${product?.inventoryEnabled !== false ? "checked" : ""}><select id="product-tracking" name="tracking" aria-label="Inventory tracking method" ${product?.inventoryEnabled === false ? "disabled" : ""}>${[["By Quantity", "By Quantity"], ["By Lots", "By Lots"], ["By Unique Serial Number", "By Unique Serial Number"]].map(([value, label]) => `<option value="${value}" ${(product?.tracking || "By Quantity") === value ? "selected" : ""}>${label}</option>`).join("")}</select></label></div>
             </div>
             <div class="product-general-column product-general-commercial-fields">
-              <div class="erp-product-field"><label for="product-general-sales-price">Sales Price <small data-general-sales-price-unit>per ${escapeHtml(stockUnit)}</small></label><div class="product-general-money"><span>৳</span><input id="product-general-sales-price" data-general-sales-price type="number" min="0" step="0.01" value="${escapeHtml(roundAccounting(Number(purchaseQuantity) > 0 && salePackagePrice !== "" ? Number(salePackagePrice) / Number(purchaseQuantity) : Number(baseSalesPrice || 0)))}"></div></div>
-              <div class="erp-product-field"><label for="product-salesTaxId">Sales Taxes</label><select id="product-salesTaxId" name="salesTaxId">${invoiceTaxOptions("out_invoice", product?.salesTaxId)}</select></div>
+               <div class="erp-product-field" data-product-capability-field="sales"><label for="product-general-sales-price">Sales Price <small data-general-sales-price-unit>per ${escapeHtml(stockUnit)}</small></label><div class="product-general-money"><span>৳</span><input id="product-general-sales-price" data-general-sales-price type="number" min="0" step="0.01" value="${escapeHtml(roundAccounting(Number(purchaseQuantity) > 0 && salePackagePrice !== "" ? Number(salePackagePrice) / Number(purchaseQuantity) : Number(baseSalesPrice || 0)))}"></div></div>
+               <div class="erp-product-field" data-product-capability-field="sales"><label for="product-salesTaxId">Sales Taxes</label><select id="product-salesTaxId" name="salesTaxId">${invoiceTaxOptions("out_invoice", product?.salesTaxId)}</select></div>
               <div class="erp-product-field"><label for="product-avataxCategory">Avatax Category</label><input id="product-avataxCategory" name="avataxCategory" value="${escapeHtml(product?.avataxCategory || "")}" placeholder="Optional external tax category"></div>
-              <div class="erp-product-field"><label>Cost <small>per ${escapeHtml(stockUnit)}</small></label><output class="product-general-readonly" data-general-cost>${basePurchasePrice !== "" ? salesCurrency(basePurchasePrice) : salesCurrency(0)}</output></div>
-              <div class="erp-product-field"><label for="product-purchaseTaxId">Purchase Taxes</label><select id="product-purchaseTaxId" name="purchaseTaxId">${invoiceTaxOptions("in_invoice", product?.purchaseTaxId)}</select></div>
+               <div class="erp-product-field" data-product-capability-field="purchase"><label>Cost <small>per ${escapeHtml(stockUnit)}</small></label><output class="product-general-readonly" data-general-cost>${basePurchasePrice !== "" ? salesCurrency(basePurchasePrice) : salesCurrency(0)}</output></div>
+               <div class="erp-product-field" data-product-capability-field="purchase"><label for="product-purchaseTaxId">Purchase Taxes</label><select id="product-purchaseTaxId" name="purchaseTaxId">${invoiceTaxOptions("in_invoice", product?.purchaseTaxId)}</select></div>
                <div class="erp-product-field product-category-title-field"><label for="product-category">Category</label><div class="product-category-title-control"><select id="product-category" name="category" data-product-category data-last-category="${escapeHtml(initialCategory)}"><option value="">Select a product category</option>${productCategoryOptions.map((category) => `<option value="${escapeHtml(category)}" ${category === initialCategory ? "selected" : ""}>${escapeHtml(category)}</option>`).join("")}</select><label class="product-category-title-toggle" title="Include the selected category in the product and invoice title"><input type="checkbox" name="includeCategoryInTitle" data-product-include-category ${includeCategoryInTitle ? "checked" : ""}><span>Include category in title</span></label></div></div>
               <div class="erp-product-field"><label for="product-variantLabel">Variant / Model</label><input id="product-variantLabel" name="variantLabel" data-last-variant="${escapeHtml(product?.variantLabel || "")}" value="${escapeHtml(product?.variantLabel || "")}" placeholder="e.g. Mega, Red, Green" autocomplete="off"><small>Added after the product name; category visibility follows the checkbox above.</small></div>
               <div class="erp-product-field"><label for="product-sku-display">Reference</label><input id="product-sku-display" name="sku" class="product-general-reference-output" data-product-sku-display value="${escapeHtml(initialSku)}" data-sku-generated="${initialSkuGenerated ? "true" : "false"}" autocomplete="off"></div>
@@ -11210,16 +13254,20 @@ function renderSalesProductForm() {
           <section class="product-general-notes"><h3>INTERNAL NOTES</h3><textarea class="erp-product-description" name="description" placeholder="This note is only for internal purposes.">${escapeHtml(product?.description || "")}</textarea></section>
         </section>
       </section>
-      <section class="erp-product-panel" data-product-panel="promotional-offer">
+      <section class="erp-product-panel" data-product-panel="promotional-offer" data-product-capability-panel="sales">
         <div class="erp-product-panel-title"><h2>Promotional Offer</h2><span>Set the offer type and gift for this product size.</span></div>
         <div class="product-promotion-layout">
           <section class="product-promotion-type-panel"><h3>Promotion Type</h3><fieldset class="promotional-offer-choice-group product-promotion-type-choices"><legend>Promotion Type</legend><label><input type="radio" name="promotionType" value="cp" ${initialPromotionType === "cp" ? "checked" : ""}><span><strong>CP</strong><small>Gift offer</small></span></label><label><input type="radio" name="promotionType" value="non-cp" ${initialPromotionType === "non-cp" ? "checked" : ""}><span><strong>Non-CP</strong><small>No gift offer</small></span></label></fieldset></section>
           <section class="gift-offer-configuration-card"><header><div><h3>Gift Offer Configuration</h3><p>Set a price for each offer and select its linked gift products.</p></div></header><p class="gift-offer-non-cp-message" data-promotion-noncp-help ${initialPromotionType === "cp" ? "hidden" : ""}>Non-CP offers keep their consumer price and do not include a gift.</p><div class="inventory-consumer-offers-list" data-consumer-offers-list>${consumerOfferRowsMarkup}</div><button type="button" class="action-button secondary inventory-consumer-offer-add" data-consumer-offer-add>+ Add consumer offer</button></section>
         </div>
       </section>
-      <section class="erp-product-panel" data-product-panel="purchase"><div class="erp-product-panel-title"><h2>Purchase</h2><span>Supplier prices are linked to the shared supplier register.</span></div><div class="product-purchase-supplier-field"><div class="erp-product-field"><label class="product-identity-section-title" for="product-supplierName">Supplier Name <span aria-hidden="true">*</span></label><input id="product-supplierName" name="supplierName" aria-required="true" value="${escapeHtml(supplierMasterName)}" data-last-supplier="${escapeHtml(supplierMasterName)}" list="product-supplier-list" data-approved-supplier placeholder="Choose an approved supplier" autocomplete="off"><datalist id="product-supplier-list">${vendorNames.map((vendor) => `<option value="${escapeHtml(vendor)}">`).join("")}</datalist><small class="product-supplier-required-hint">Required · select an approved supplier.</small></div></div>${table("vendors", [["Supplier Name", "vendor"], ["Minimum Quantity", "quantity", "number"], ["Purchase Unit", "unit", "text", purchaseUnitOptions], ["Unit Price", "unitPrice", "number"], ["Lead Time (days)", "leadTime", "number"]], purchaseRows)}<div class="erp-product-columns">${section("VENDOR BILL CONTROL", `<div class="erp-product-radios"><label><input type="radio" name="vendorBillControl" value="ordered" ${product?.vendorBillControl === "ordered" ? "checked" : ""}> On ordered quantities</label><label><input type="radio" name="vendorBillControl" value="received" ${!product || product.vendorBillControl !== "ordered" ? "checked" : ""}> On received quantities</label></div>`)}${section("PURCHASE DESCRIPTION", `<textarea class="erp-product-description" name="purchaseDescription" placeholder="Notes shown on purchase orders">${escapeHtml(product?.purchaseDescription || "")}</textarea>`)}</div></section>
+      <section class="erp-product-panel" data-product-panel="purchase" data-product-capability-panel="purchase"><div class="erp-product-panel-title"><h2>Purchase</h2><span>Supplier prices are linked to the shared supplier register.</span></div><div class="product-purchase-supplier-field"><div class="erp-product-field"><label class="product-identity-section-title" for="product-supplierName">Supplier Name <span aria-hidden="true">*</span></label><input id="product-supplierName" name="supplierName" aria-required="true" value="${escapeHtml(supplierMasterName)}" data-last-supplier="${escapeHtml(supplierMasterName)}" list="product-supplier-list" data-approved-supplier placeholder="Choose an approved supplier" autocomplete="off"><datalist id="product-supplier-list">${vendorNames.map((vendor) => `<option value="${escapeHtml(vendor)}">`).join("")}</datalist><small class="product-supplier-required-hint">Required · select an approved supplier.</small></div></div>${table("vendors", [["Supplier Name", "vendor"], ["Minimum Quantity", "quantity", "number"], ["Purchase Unit", "unit", "text", purchaseUnitOptions], ["Unit Price", "unitPrice", "number"], ["Lead Time (days)", "leadTime", "number"]], purchaseRows)}<div class="erp-product-columns">${section("VENDOR BILL CONTROL", `<div class="erp-product-radios"><label><input type="radio" name="vendorBillControl" value="ordered" ${product?.vendorBillControl === "ordered" ? "checked" : ""}> On ordered quantities</label><label><input type="radio" name="vendorBillControl" value="received" ${!product || product.vendorBillControl !== "ordered" ? "checked" : ""}> On received quantities</label></div>`)}${section("PURCHASE DESCRIPTION", `<textarea class="erp-product-description" name="purchaseDescription" placeholder="Notes shown on purchase orders">${escapeHtml(product?.purchaseDescription || "")}</textarea>`)}</div></section>
+       <section class="erp-product-panel" data-product-panel="subscriptions" data-product-capability-panel="subscriptions"><div class="erp-product-panel-title"><h2>Subscriptions</h2><span>Recurring billing settings for subscription products.</span></div><div class="erp-product-columns">${section("RECURRING BILLING", `${field("Billing Interval", "subscriptionInterval", product?.subscriptionInterval ?? 1, 'type="number" min="1" step="1"')}${selectField("Interval Unit", "subscriptionIntervalUnit", ["Week", "Month", "Year"], product?.subscriptionIntervalUnit || "Month")}`)}${section("INVOICE POLICY", `<p class="erp-product-tab-help">Subscription invoices follow the product invoicing policy: ${escapeHtml(product?.invoicePolicy || state.salesSettings.invoicePolicy || "Ordered quantities")}.</p>`)}</div></section>
+       <section class="erp-product-panel" data-product-panel="point-of-sale" data-product-capability-panel="pos"><div class="erp-product-panel-title"><h2>Point of Sale</h2><span>Keep the POS setup light for counter sales.</span></div><div class="erp-product-columns">${section("POS DETAILS", `${field("POS Category", "posCategory", product?.posCategory || "", 'placeholder="e.g. General"')}${field("POS Display Name", "posDisplayName", product?.posDisplayName || initialVariantTitle, 'placeholder="Product name shown at checkout"')}`)}</div></section>
+       <section class="erp-product-panel" data-product-panel="expenses" data-product-capability-panel="expenses"><div class="erp-product-panel-title"><h2>Expenses</h2><span>Use this only when this product is billed as a reimbursable expense.</span></div><div class="erp-product-columns">${section("REINVOICING", `<div class="erp-product-field"><label for="product-reinvoiceCosts">Re-invoice Costs</label><select id="product-reinvoiceCosts" name="reinvoiceCosts"><option value="no" ${!product?.reinvoiceCosts || product.reinvoiceCosts === "no" ? "selected" : ""}>Do not re-invoice</option><option value="cost" ${product?.reinvoiceCosts === "cost" ? "selected" : ""}>At cost</option><option value="sale" ${product?.reinvoiceCosts === "sale" ? "selected" : ""}>At sales price</option></select></div>${field("Expense Reference", "expenseReference", product?.expenseReference || "", 'placeholder="Optional note for supplier bills"')}`)}</div></section>
+       <section class="erp-product-panel" data-product-panel="accounting"><div class="erp-product-panel-title"><h2>Accounting</h2><span>Category defaults are applied for this product; choose another account only when needed.</span></div><div class="erp-product-columns"><div>${section("COST &amp; REVENUE", `${productAccountField("incomeAccount", "Income Account", incomeAccountCode, "sales")}${productAccountField("expenseAccount", "Expense Account", expenseAccountCode, "purchase,expenses")}`)}${section("INVOICING", `<p class="erp-product-tab-help">Default policy: ${escapeHtml(product?.invoicePolicy || state.salesSettings.invoicePolicy || "Ordered quantities")}.</p><p class="erp-product-tab-help">Product category: ${escapeHtml(initialCategory || "Uncategorized")}</p>`)}</div><div>${section("INVENTORY VALUATION", `${productAccountField("stockAccount", "Stock Account", stockAccountCode)}${productAccountField("stockVariationAccount", "Stock Variation", stockVariationAccountCode)}`)}${section("SMALL DEPO OPERATING EXPENSES", `<p class="erp-product-tab-help">The chart includes practical Rent and Electricity accounts for supplier bills and operating expenses.</p>`)}</div></div></section>
        <section class="erp-product-panel" data-product-panel="inventory"><div class="erp-product-columns"><div>${section("OPERATIONS", `<label class="erp-product-check"><input type="checkbox" name="routeDropship" ${product?.routeDropship ? "checked" : ""}> Dropship</label>${field("Responsible", "inventoryResponsible", product?.inventoryResponsible || "", 'placeholder="Responsible user"')}`)}</div>${section("LOGISTICS", `${field("Weight", "weight", product?.weight ?? 0, 'type="number" min="0" step="0.001"')}<span class="erp-product-unit-hint">kg</span>${field("Volume", "volume", product?.volume ?? 0, 'type="number" min="0" step="0.001"')}<span class="erp-product-unit-hint">m³</span>${field("Delivery Time", "deliveryTime", product?.deliveryTime ?? 0, 'type="number" min="0" step="1"')}<span class="erp-product-unit-hint">days</span>`)}</div><div class="erp-product-columns">${section("DESCRIPTION FOR RECEIPTS", `<textarea class="erp-product-description" name="receiptDescription" placeholder="Storage instructions">${escapeHtml(product?.receiptDescription || "")}</textarea>`)}${section("DESCRIPTION FOR DELIVERY", `<textarea class="erp-product-description" name="deliveryDescription" placeholder="Delivery instructions">${escapeHtml(product?.deliveryDescription || "")}</textarea>`)}</div>${section("DESCRIPTION FOR INTERNAL TRANSFERS", `<textarea class="erp-product-description" name="transferDescription" placeholder="Picking instructions">${escapeHtml(product?.transferDescription || "")}</textarea>`)}</section>
-      <section class="erp-product-panel inventory-config-panel" data-product-panel="unit-pricing"><div class="erp-product-field product-configuration-selector"><label for="product-productConfigurationId">Saved Product Configuration</label><select id="product-productConfigurationId" name="productConfigurationId" data-product-configuration><option value="">Create from current setup when saved</option>${configurationOptions}</select><small>Select a saved setup to fill these fields, or edit the package details below.</small></div><div class="inventory-config-editor-grid product-config-advanced-fields">
+      <section class="erp-product-panel inventory-config-panel" data-product-panel="unit-pricing" data-product-capability-panel-any="sales,purchase"><div class="erp-product-field product-configuration-selector"><label for="product-productConfigurationId">Saved Product Configuration</label><select id="product-productConfigurationId" name="productConfigurationId" data-product-configuration><option value="">Create from current setup when saved</option>${configurationOptions}</select><small>Select a saved setup to fill these fields, or edit the package details below.</small></div><div class="inventory-config-editor-grid product-config-advanced-fields">
         <section class="inventory-config-editor-section">
           <h2>SIZE &amp; PACKAGING</h2><h3>UNIT OF MEASURE</h3>
           <div class="erp-product-field"><label for="product-config-purchase-uom">Unit of Measurement</label><div class="product-category-select-actions"><select id="product-config-purchase-uom" name="configPurchaseUom" data-product-config-purchase-uom>${purchaseUnitOptions.map((unit) => `<option value="${escapeHtml(unit)}" ${unit === purchaseUom ? "selected" : ""}>${escapeHtml(unit)}</option>`).join("")}</select><button type="button" class="action-button secondary product-category-new" data-product-uom-add>+ Add Unit</button></div></div>
@@ -11232,11 +13280,11 @@ function renderSalesProductForm() {
         </section>
         <section class="inventory-config-editor-section">
           <h2 class="product-pricing-title">PRICING <span data-pricing-context>${escapeHtml(salesProductPricingContext(purchaseUom, purchaseQuantity, stockUnit, initialNetContentValue, initialNetContentUnit))}</span></h2>
-          <div class="inventory-config-pricing-group"><h3>PURCHASE</h3><div class="inventory-config-pricing-fields">
+           <div class="inventory-config-pricing-group" data-product-capability-field="purchase"><h3>PURCHASE</h3><div class="inventory-config-pricing-fields">
             <div class="erp-product-field"><label class="product-pricing-line-label" for="product-config-purchase-price">Purchase price per <span data-config-purchase-unit-label>${escapeHtml(purchaseUom)}</span><small data-package-price-context>${Number(purchaseQuantity).toLocaleString("en-BD", { maximumFractionDigits: 3 })} ${escapeHtml(stockUnit)} per ${escapeHtml(purchaseUom)}</small></label><div class="inventory-config-money-field"><span>৳</span><input id="product-config-purchase-price" name="configPurchaseUnitPrice" data-product-config-purchase-price type="number" min="0" step="0.01" value="${escapeHtml(purchaseUnitPrice)}"></div></div>
             <div class="erp-product-field"><label class="product-pricing-line-label">Calculated cost per <span data-config-stock-unit-label>${escapeHtml(stockUnit)}</span><small data-net-content-context>${initialNetContentValue !== "" ? `${escapeHtml(initialNetContentValue)} ${escapeHtml(initialNetContentUnit)} per ${escapeHtml(stockUnit)}` : `Set net content per ${escapeHtml(stockUnit)}`}</small></label><div class="inventory-config-calculated-field"><strong data-config-calculated-cost>${purchaseUnitPrice !== "" && Number(purchaseQuantity) > 0 ? salesCurrency(Number(purchaseUnitPrice) / Number(purchaseQuantity)) : "—"}</strong></div></div>
           </div></div>
-          <div class="inventory-config-pricing-group inventory-config-sales-pricing"><h3>SALES</h3><div class="inventory-config-pricing-fields">
+           <div class="inventory-config-pricing-group inventory-config-sales-pricing" data-product-capability-field="sales"><h3>SALES</h3><div class="inventory-config-pricing-fields">
             <div class="erp-product-field"><label class="product-pricing-line-label" for="product-config-sales-package-price">Selling price per <span data-config-purchase-unit-label>${escapeHtml(purchaseUom)}</span><small data-package-price-context>${Number(purchaseQuantity).toLocaleString("en-BD", { maximumFractionDigits: 3 })} ${escapeHtml(stockUnit)} per ${escapeHtml(purchaseUom)}</small></label><div class="inventory-config-money-field"><span>৳</span><input id="product-config-sales-package-price" name="configMainSalePrice" data-product-config-package-sale-price type="number" min="0" step="0.01" value="${escapeHtml(salePackagePrice)}"></div></div>
             <div class="erp-product-field"><label class="product-pricing-line-label">Calculated selling price per <span data-config-stock-unit-label>${escapeHtml(stockUnit)}</span><small data-net-content-context>${initialNetContentValue !== "" ? `${escapeHtml(initialNetContentValue)} ${escapeHtml(initialNetContentUnit)} per ${escapeHtml(stockUnit)}` : `Set net content per ${escapeHtml(stockUnit)}`}</small></label><div class="inventory-config-calculated-field"><strong data-config-calculated-sales>${salePackagePrice !== "" && Number(purchaseQuantity) > 0 ? salesCurrency(Number(salePackagePrice) / Number(purchaseQuantity)) : "—"}</strong></div><input type="hidden" name="configPrice" data-product-config-base-sale-price value="${escapeHtml(baseSalesPrice)}"></div>
           </div></div><p class="inventory-config-tax-note">Taxes are not used for this product setup.</p>
@@ -11403,22 +13451,26 @@ function invoiceLineMarkup(line = {}, kind = "out_invoice") {
   const flow = kind.startsWith("in_") ? "purchase" : "sales";
   const selectedProduct = salesProducts.find((product) => product.sku === line.sku || product.name === line.product) || selectableProductRecords(null, flow)[0] || salesProducts[0];
   const selectableProducts = selectableProductRecords(selectedProduct, flow);
-  const selectedUom = line.uom || selectedProduct.stockUom;
-  const units = kind.startsWith("in_") ? [...new Set([...purchaseUnits(selectedProduct), selectedUom])] : [...new Set([...(selectedProduct.saleUnits || [selectedProduct.stockUom]), selectedUom])];
+  const selectedUom = line.uom || productDefaultUnit(selectedProduct, flow);
+  const units = [...new Set([...productUnits(selectedProduct, flow), selectedUom])];
   const allowsFraction = kind.startsWith("in_") ? purchaseUnitAllowsFraction(selectedUom, selectedProduct) : salesUnitAllowsFraction(selectedProduct, selectedUom);
-  const stockFactor = purchaseUnitFactor(selectedProduct, selectedUom) || 1;
-  const unitPrice = line.price ?? (kind.startsWith("in_") ? Number(selectedProduct.purchasePrice ?? selectedProduct.cost ?? 0) * stockFactor : productSalesUnitPrice(selectedProduct, selectedUom));
+  const configuredUnitPrice = productUnitPrice(selectedProduct, selectedUom, kind.startsWith("in_") ? "purchase" : "sale");
+  const savedUnitPrice = line.price == null ? null : Number(line.price);
+  const savedInvoice = state.invoices.find((invoice) => Number(invoice.id) === Number(state.invoiceEditor?.id));
+  const invoiceEditable = !savedInvoice || savedInvoice.status === "Draft";
+  const disabled = invoiceEditable ? "" : "disabled";
+  const unitPrice = savedUnitPrice === null || (invoiceEditable && !line.priceManuallySet && savedUnitPrice === 0 && configuredUnitPrice > 0) ? configuredUnitPrice : savedUnitPrice;
   const category = categories.find((item) => String(item.name || "").toLowerCase() === String(selectedProduct.category || "").toLowerCase());
   const accountCode = line.accountCode || (kind.startsWith("in_") ? category?.expenseAccount || "5000" : category?.incomeAccount || accountingUsableJournals().find((item) => item.type === "sales")?.accountCode || "4000");
-  const productCell = `<td><select data-invoice-product aria-label="Invoice product">${selectableProducts.map((product) => `<option value="${product.id}" ${product.id === selectedProduct.id ? "selected" : ""}>${escapeHtml(product.name)} · ${escapeHtml(product.sku)}</option>`).join("")}</select><small class="invoice-line-note">${escapeHtml(line.description || selectedProduct.packNote || "")}</small>${line.consumerOfferName ? `<small class="invoice-preview-offer">Consumer offer · ${escapeHtml(line.consumerOfferName)}</small>` : ""}${line.promotionGift ? `<small class="invoice-preview-gift">Promotional gift · ${escapeHtml(line.promotionGift)}</small>` : ""}</td>`;
+  const productCell = `<td><select data-invoice-product aria-label="Invoice product" ${disabled}>${selectableProducts.map((product) => `<option value="${product.id}" ${product.id === selectedProduct.id ? "selected" : ""}>${escapeHtml(product.name)} · ${escapeHtml(product.sku)}</option>`).join("")}</select><small class="invoice-line-note">${escapeHtml(line.description || selectedProduct.packNote || "")}</small>${line.consumerOfferName ? `<small class="invoice-preview-offer">Consumer offer · ${escapeHtml(line.consumerOfferName)}</small>` : ""}${line.promotionGift ? `<small class="invoice-preview-gift">Promotional gift · ${escapeHtml(line.promotionGift)}</small>` : ""}</td>`;
   const accountCell = `<td><span class="invoice-account-reference">${escapeHtml(accountCode)} ${escapeHtml(accountingAccountName(accountCode))}</span></td>`;
-  const analyticCell = `<td><input data-invoice-analytic value="${escapeHtml(line.analytic || "")}" placeholder="Analytic Distribution" aria-label="Analytic Distribution"></td>`;
-  const quantityCell = `<td><input data-invoice-qty type="number" min="${allowsFraction ? "0.001" : "1"}" step="${allowsFraction ? "0.001" : "1"}" value="${escapeHtml(line.qty ?? 1)}" aria-label="Invoice quantity"></td>`;
-  const unitCell = `<td><select data-invoice-uom data-current-unit="${escapeHtml(selectedUom)}" aria-label="Unit of measure">${units.map((unit) => { const factor = purchaseUnitFactor(selectedProduct, unit); return `<option value="${escapeHtml(unit)}" ${unit === selectedUom ? "selected" : ""} ${factor ? "" : "disabled"}>${escapeHtml(unit)}</option>`; }).join("")}</select>${kind.startsWith("in_") ? "" : `<small class="invoice-line-conversion" data-invoice-conversion-preview>${escapeHtml(productUnitConversionPreview(selectedProduct, Number(line.qty ?? 1), selectedUom))}</small>`}</td>`;
-  const priceCell = `<td><input data-invoice-price type="number" min="0" step="any" value="${escapeHtml(unitPrice)}" aria-label="Unit price in BDT"></td>`;
-  const taxCell = `<td><select data-invoice-tax aria-label="Tax">${invoiceTaxOptions(kind, line.taxId)}</select></td>`;
-  const removeCell = `<td><button type="button" class="soft-icon-button" data-action="remove-invoice-line" aria-label="Remove line">×</button></td>`;
-  return `<tr class="invoice-line" data-consumer-offer-id="${escapeHtml(line.consumerOfferId || "")}" data-consumer-offer-name="${escapeHtml(line.consumerOfferName || "")}" data-promotion-gift="${escapeHtml(line.promotionGift || "")}">${productCell}${accountCell}${analyticCell}${quantityCell}${unitCell}${priceCell}${taxCell}<td class="invoice-line-subtotal">${salesCurrency(line.subtotal || 0)}</td>${removeCell}</tr>`;
+  const analyticCell = `<td><input data-invoice-analytic value="${escapeHtml(line.analytic || "")}" placeholder="Analytic Distribution" aria-label="Analytic Distribution" ${disabled}></td>`;
+  const quantityCell = `<td><input data-invoice-qty type="number" min="${allowsFraction ? "0.001" : "1"}" step="${allowsFraction ? "0.001" : "1"}" value="${escapeHtml(line.qty ?? 1)}" aria-label="Invoice quantity" ${disabled}></td>`;
+  const unitCell = `<td><select data-invoice-uom data-current-unit="${escapeHtml(selectedUom)}" aria-label="Unit of measure" ${disabled}>${units.map((unit) => { const factor = purchaseUnitFactor(selectedProduct, unit); return `<option value="${escapeHtml(unit)}" ${unit === selectedUom ? "selected" : ""} ${factor ? "" : "disabled"}>${escapeHtml(productUnitDisplayLabel(unit))}</option>`; }).join("")}</select>${kind.startsWith("in_") ? "" : `<small class="invoice-line-conversion" data-invoice-conversion-preview>${escapeHtml(productUnitConversionPreview(selectedProduct, Number(line.qty ?? 1), selectedUom))}</small>`}</td>`;
+  const priceCell = `<td><input data-invoice-price data-price-manually-set="${line.priceManuallySet ? "true" : "false"}" type="number" min="0" step="any" value="${escapeHtml(unitPrice)}" aria-label="Unit price in BDT" ${disabled}></td>`;
+  const taxCell = `<td><select data-invoice-tax aria-label="Tax" ${disabled}>${invoiceTaxOptions(kind, line.taxId)}</select></td>`;
+  const removeCell = `<td class="sale-action-cell shared-line-action-cell">${invoiceEditable ? `<button type="button" class="soft-icon-button shared-order-line-delete" data-action="remove-invoice-line" aria-label="Remove line" title="Remove line"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 5h9M6 5V3.5h4V5m-5.5 0 .6 8h5.8l.6-8M6.7 7.2v3.9m2.6-3.9v3.9"/></svg></button>` : ""}</td>`;
+  return `<tr class="invoice-line ${invoiceEditable ? "" : "is-locked"}" data-consumer-offer-id="${escapeHtml(line.consumerOfferId || "")}" data-consumer-offer-name="${escapeHtml(line.consumerOfferName || "")}" data-promotion-gift="${escapeHtml(line.promotionGift || "")}">${productCell}${accountCell}${analyticCell}${quantityCell}${unitCell}${priceCell}${taxCell}<td class="invoice-line-subtotal">${salesCurrency(line.subtotal || 0)}</td>${removeCell}</tr>`;
 }
 function creditNoteInvoiceLineMarkup(line = {}, index = 0) {
   const product = salesProducts.find((item) => item.sku === line.sku || item.name === line.product) || null;
@@ -11427,12 +13479,12 @@ function creditNoteInvoiceLineMarkup(line = {}, index = 0) {
   const unit = line.uom || product?.stockUom || "Units";
   const salesAccountCode = line.accountCode || defaultCreditNoteAccountCode();
   const tax = line.taxId || defaultInvoiceTax("out_refund")?.id || "";
-  return `<tr class="invoice-line credit-note-invoice-line" data-credit-row-index="${index}"><td><select data-invoice-product aria-label="Product"><option value="">Select a product or enter an account line</option>${productOptions.map((item) => `<option value="${item.id}" ${product?.id === item.id ? "selected" : ""}>${escapeHtml(item.name)} · ${escapeHtml(item.sku)}</option>`).join("")}</select><small class="invoice-line-note">${escapeHtml(line.description || product?.packNote || "")}</small></td><td><button type="button" class="credit-note-account-link" data-credit-account-picker="line" data-line-index="${index}" aria-label="Select account">${escapeHtml(creditNoteAccountLabel(salesAccountCode))}</button><input type="hidden" data-credit-account-code value="${escapeHtml(salesAccountCode)}"></td><td><input data-credit-analytic value="${escapeHtml(line.analytic || "")}" placeholder="Analytic distribution" aria-label="Analytic distribution"></td><td><input data-invoice-qty type="number" min="0.001" step="any" value="${escapeHtml(line.qty ?? 1)}" aria-label="Quantity"></td><td><select data-invoice-uom data-current-unit="${escapeHtml(unit)}" aria-label="Unit of measure">${units.map((value) => `<option value="${escapeHtml(value)}" ${unit === value ? "selected" : ""}>${escapeHtml(value)}</option>`).join("")}</select></td><td><input data-invoice-price type="number" min="0" step="any" value="${escapeHtml(line.price ?? 0)}" aria-label="Unit price in BDT"></td><td><select data-invoice-tax aria-label="Tax">${invoiceTaxOptions("out_refund", tax)}</select></td><td class="invoice-line-subtotal">${salesCurrency(line.subtotal || 0)}</td><td><button type="button" class="soft-icon-button credit-note-remove-line" data-action="remove-invoice-line" aria-label="Remove line"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15M9 7V4.5h6V7m-8.5 0 1 13h9l1-13M10 10.5v6m4-6v6"/></svg></button></td></tr>`;
+  return `<tr class="invoice-line credit-note-invoice-line" data-credit-row-index="${index}"><td><select data-invoice-product aria-label="Product"><option value="">Select a product or enter an account line</option>${productOptions.map((item) => `<option value="${item.id}" ${product?.id === item.id ? "selected" : ""}>${escapeHtml(item.name)} · ${escapeHtml(item.sku)}</option>`).join("")}</select><small class="invoice-line-note">${escapeHtml(line.description || product?.packNote || "")}</small></td><td><button type="button" class="credit-note-account-link" data-credit-account-picker="line" data-line-index="${index}" aria-label="Select account">${escapeHtml(creditNoteAccountLabel(salesAccountCode))}</button><input type="hidden" data-credit-account-code value="${escapeHtml(salesAccountCode)}"></td><td><input data-credit-analytic value="${escapeHtml(line.analytic || "")}" placeholder="Analytic distribution" aria-label="Analytic distribution"></td><td><input data-invoice-qty type="number" min="0.001" step="any" value="${escapeHtml(line.qty ?? 1)}" aria-label="Quantity"></td><td><select data-invoice-uom data-current-unit="${escapeHtml(unit)}" aria-label="Unit of measure">${units.map((value) => `<option value="${escapeHtml(value)}" ${unit === value ? "selected" : ""}>${escapeHtml(productUnitDisplayLabel(value))}</option>`).join("")}</select></td><td><input data-invoice-price type="number" min="0" step="any" value="${escapeHtml(line.price ?? 0)}" aria-label="Unit price in BDT"></td><td><select data-invoice-tax aria-label="Tax">${invoiceTaxOptions("out_refund", tax)}</select></td><td class="invoice-line-subtotal">${salesCurrency(line.subtotal || 0)}</td><td class="sale-action-cell shared-line-action-cell"><button type="button" class="soft-icon-button shared-order-line-delete credit-note-remove-line" data-action="remove-invoice-line" aria-label="Remove line" title="Remove line"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15M9 7V4.5h6V7m-8.5 0 1 13h9l1-13M10 10.5v6m4-6v6"/></svg></button></td></tr>`;
 }
 
 function creditNoteSpecialLineMarkup(type, index) {
   const label = type === "section" ? "Section title" : "Add a note";
-  return `<tr class="invoice-special-line ${type === "section" ? "invoice-section-line" : "invoice-note-line"}" data-credit-special-type="${type}" data-credit-row-index="${index}"><td colspan="9"><input data-credit-special-description aria-label="${label}" placeholder="${label}"><button type="button" class="soft-icon-button credit-note-remove-line" data-action="remove-invoice-line" aria-label="Remove line"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15M9 7V4.5h6V7m-8.5 0 1 13h9l1-13M10 10.5v6m4-6v6"/></svg></button></td></tr>`;
+  return `<tr class="invoice-special-line ${type === "section" ? "invoice-section-line" : "invoice-note-line"}" data-credit-special-type="${type}" data-credit-row-index="${index}"><td colspan="8"><input data-credit-special-description aria-label="${label}" placeholder="${label}"></td><td class="sale-action-cell shared-line-action-cell"><button type="button" class="soft-icon-button shared-order-line-delete credit-note-remove-line" data-action="remove-invoice-line" aria-label="Remove line" title="Remove line"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 5h9M6 5V3.5h4V5m-5.5 0 .6 8h5.8l.6-8M6.7 7.2v3.9m2.6-3.9v3.9"/></svg></button></td></tr>`;
 }
 
 function readInvoiceEditorLines(form) {
@@ -11454,7 +13506,7 @@ function readInvoiceEditorLines(form) {
       if (!product && !accountCode) return null;
       return { type: "product", ...(product ? { product: product.name, sku: product.sku } : {}), description: String(line.querySelector(".invoice-line-note")?.textContent || product?.name || "Credit note line").trim(), uom, qty, price, accountCode, analytic: String(line.querySelector("[data-credit-analytic]")?.value || "").trim(), stockFactor, taxId: tax?.id || null, taxRate, subtotal: amounts.subtotal, taxAmount: amounts.taxAmount };
     }
-    return product ? { type: "product", product: product.name, sku: product.sku, description: product.name, accountCode: String(line.querySelector(".invoice-account-reference")?.textContent || "").trim().split(" ")[0], analytic: String(line.querySelector("[data-invoice-analytic]")?.value || "").trim(), uom, qty, price, consumerOfferId: line.dataset.consumerOfferId || "", consumerOfferName: line.dataset.consumerOfferName || "", promotionGift: line.dataset.promotionGift || "", stockFactor, taxId: tax?.id || null, taxRate, subtotal: amounts.subtotal, taxAmount: amounts.taxAmount } : null;
+    return product ? { type: "product", product: product.name, sku: product.sku, description: product.name, accountCode: String(line.querySelector(".invoice-account-reference")?.textContent || "").trim().split(" ")[0], analytic: String(line.querySelector("[data-invoice-analytic]")?.value || "").trim(), uom, qty, price, priceManuallySet: line.querySelector("[data-invoice-price]")?.dataset.priceManuallySet === "true", consumerOfferId: line.dataset.consumerOfferId || "", consumerOfferName: line.dataset.consumerOfferName || "", promotionGift: line.dataset.promotionGift || "", stockFactor, taxId: tax?.id || null, taxRate, subtotal: amounts.subtotal, taxAmount: amounts.taxAmount } : null;
   }).filter(Boolean);
 }
 
@@ -11513,6 +13565,7 @@ function openCreditNoteAccountCreate(context = "line", index = 0) {
 }
 
 function updateInvoiceTotal({ updateJournal = true } = {}) {
+  applySharedOrderLineLayout(pageContent);
   let subtotal = 0;
   let taxTotal = 0;
   const form = document.querySelector("#invoice-form");
@@ -11543,12 +13596,15 @@ function updateInvoiceTotal({ updateJournal = true } = {}) {
       subtotal: amounts.subtotal,
     });
   });
-  const subtotalNode = form?.querySelector("#invoice-subtotal");
-  const taxNode = form?.querySelector("#invoice-tax-total");
   const totalNode = form?.querySelector("#invoice-total");
-  if (subtotalNode) subtotalNode.textContent = salesCurrency(subtotal);
-  if (taxNode) taxNode.textContent = salesCurrency(taxTotal);
+  const amountInWordsNode = form?.querySelector("#invoice-total-in-words");
   if (totalNode) totalNode.textContent = salesCurrency(subtotal + taxTotal);
+  if (amountInWordsNode) amountInWordsNode.textContent = salesAmountInWords(subtotal + taxTotal);
+  if (form?.dataset.kind === "in_invoice" && form.dataset.purchaseOrder) {
+    const matchButton = document.querySelector("[data-purchase-bill-matching] strong");
+    const matchedOrder = purchaseOrders.find((order) => Number(order.id) === Number(form.dataset.purchaseOrder));
+    if (matchButton && matchedOrder) matchButton.textContent = `${purchaseBillMatchPercent(matchedOrder, readInvoiceEditorLines(form))}%`;
+  }
   const journalPreview = form?.querySelector("#invoice-journal-preview");
   if (updateJournal && journalPreview && form?.dataset.kind === "out_refund") {
     journalPreview.innerHTML = creditNoteJournalRowsMarkup(journalLines, taxTotal, subtotal + taxTotal, form.querySelector("[name='partner']")?.value || "", form.querySelector("[name='ref']")?.value || "Draft");
@@ -11560,9 +13616,19 @@ function updateInvoiceTotal({ updateJournal = true } = {}) {
 }
 
 function renderInvoiceHeaderPreview(invoice, compact = false) {
-  const layout = state.invoiceLayout;
-  const lines = invoice.lines || [];
-  return `<article class="invoice-paper ${compact ? "compact" : ""}"><header class="invoice-paper-header"><div class="invoice-company-mark">${escapeHtml(initials(layout.companyName || "BD"))}</div><div class="invoice-company-details"><h2>${escapeHtml(layout.companyName || "Company name not set")}</h2><span>${escapeHtml(layout.address || "Company address not set")}</span><span>${escapeHtml(layout.phone || "")}${layout.email ? ` · ${escapeHtml(layout.email)}` : ""}</span>${layout.bin ? `<span>BIN: ${escapeHtml(layout.bin)}</span>` : ""}</div><div class="invoice-paper-meta"><strong>${escapeHtml(invoiceLabel(invoice.kind || "out_invoice"))}</strong><span>${escapeHtml(invoice.ref || "Draft")}</span><span>Invoice date · ${invoiceDateText(invoice.invoiceDate)}</span><span>Due date · ${invoiceDateText(invoice.dueDate)}</span></div></header><section class="invoice-bill-to"><span>Bill To</span><strong>${escapeHtml(invoice.partner || "Customer / vendor")}</strong>${invoice.origin ? `<small>Source · ${escapeHtml(invoice.origin)}</small>` : ""}</section><div class="invoice-preview-table-wrap"><table class="invoice-preview-table"><thead><tr><th>Product / Description</th><th>Qty</th><th>Unit</th><th>Unit Price</th><th>Tax</th><th class="money-cell">Amount</th></tr></thead><tbody>${lines.length ? lines.map((line) => `<tr><td>${escapeHtml(line.description || line.product || line.sku || "Item")}${line.sku ? `<small>${escapeHtml(line.sku)}</small>` : ""}</td><td>${escapeHtml(line.qty)}</td><td>${escapeHtml(line.uom)}</td><td>${salesCurrency(line.price)}</td><td>${Number(line.taxRate || 0).toFixed(3)}%</td><td class="money-cell">${salesCurrency(Number(line.subtotal || 0) + Number(line.taxAmount || 0))}</td></tr>`).join("") : `<tr><td colspan="6" class="invoice-preview-empty">Invoice lines preview</td></tr>`}</tbody></table></div><div class="invoice-total-panel"><div><span>Tax Excluded</span><strong>${salesCurrency(invoice.taxExcluded || 0)}</strong></div><div><span>Tax</span><strong>${salesCurrency(invoice.taxAmount || 0)}</strong></div><div class="grand-total"><span>Total · BDT</span><strong>${salesCurrency(invoice.total || 0)}</strong></div>${invoice.amountDue !== undefined ? `<div><span>Amount Due</span><strong>${salesCurrency(invoice.amountDue)}</strong></div>` : ""}</div><footer class="invoice-paper-footer">${escapeHtml(layout.footerNote || "Payment and delivery terms are as agreed in the sales document.")}</footer></article>`;
+  const supplier = String(invoice.kind || "").startsWith("in_");
+  const lines = (invoice.lines || []).map((line) => ({
+    ...line,
+    amount: Number(line.amount ?? (Number(line.subtotal || 0) + Number(line.taxAmount || 0))),
+  }));
+  return renderSharedBusinessDocument({
+    kind: invoice.kind || "out_invoice", ref: invoice.ref || "Draft", supplier, partner: invoice.partner || "",
+    contactId: invoice.contactId || "", partnerRef: invoice.origin || "", address: invoice.deliveryAddress || "",
+    deliveryAddress: invoice.deliveryAddress || "", phone: invoice.phone || "", receiver: invoice.receiverName || invoice.receivedBy || "",
+    issueDate: invoice.invoiceDate, dueDate: invoice.dueDate, issuedBy: invoice.issuedBy || state.userProfile?.name,
+    createdAt: invoice.createdAt, lines, taxExcluded: invoice.taxExcluded || 0, taxAmount: invoice.taxAmount || 0,
+    total: invoice.total || 0, invoiceRecord: invoice,
+  }, compact);
 }
 
 function createInvoiceFromSaleOrder(order) {
@@ -11660,8 +13726,8 @@ function syncInvoiceOtherInfoForm() {
   const paymentMethod = record?.paymentMethod || (kind.startsWith('in_') ? contact?.vendorPaymentMethod : '') || 'Manual';
   const displayStatus = record ? invoiceDisplayStatus(record) : 'Draft';
   const due = record?.amountDue ?? record?.total ?? 0;
-  const sourceDocument = purchaseOrder?.ref || record?.origin || editor.origin || salesOrder?.ref || '—';
-  const linkedSource = purchaseOrder?.ref || salesOrder?.ref || (record?.sourceId ? state.invoices.find((item) => item.id === record.sourceId)?.ref : '') || '—';
+  const sourceDocument = purchaseOrder ? purchaseOrderDisplayRef(purchaseOrder) : record?.origin || editor.origin || salesOrder?.ref || '—';
+  const linkedSource = purchaseOrder ? purchaseOrderDisplayRef(purchaseOrder) : salesOrder?.ref || (record?.sourceId ? state.invoices.find((item) => item.id === record.sourceId)?.ref : '') || '—';
   const company = record?.company || state.settings.companyName || 'Arafat Chemica';
   const referrer = record?.referrer ?? salesOrder?.referrer ?? '';
   const journal = accountingUsableJournals().find((item) => item.type === (kind.startsWith('out_') ? 'sales' : 'purchase'));
@@ -11681,8 +13747,7 @@ function syncInvoiceOtherInfoForm() {
     field('Customer Reference', input('customerReference', customerReference, 'text', !editable)) +
     field('Salesperson', salesPersonControl) +
     field('Sales Team', teamControl) +
-    field('Recipient Bank', bankControl) +
-    field('Payment Reference', input('paymentReference', paymentReference, 'text', !editable)) +
+    (kind.startsWith('in_') ? '' : field('Recipient Bank', bankControl) + field('Payment Reference', input('paymentReference', paymentReference, 'text', !editable))) +
     field('Delivery Date', input('deliveryDate', deliveryDate, 'date', !editable)) +
     field('Referrer', input('referrer', referrer, 'text', !editable)) +
     '</section><section><h3>Accounting</h3>' +
@@ -11695,7 +13760,7 @@ function syncInvoiceOtherInfoForm() {
     field('Source Document', '<input value="' + escapeHtml(sourceDocument) + '" readonly>') +
     field('Linked Source', '<input value="' + escapeHtml(linkedSource) + '" readonly>') +
     field('Payment Status', '<input value="' + escapeHtml(displayStatus + ' · ' + salesCurrency(due) + ' due') + '" readonly>') +
-    field('Accounting Date', '<input value="' + escapeHtml(record?.postedDate || record?.invoiceDate || inputLocalDate()) + '" readonly>') +
+    field('Accounting Date', '<input value="' + escapeHtml(record?.accountingDate || record?.postedDate || record?.invoiceDate || inputLocalDate()) + '" readonly>') +
     field('Journal', '<input value="' + escapeHtml(journal?.name || 'No journal configured') + '" disabled>') +
     field('Currency', '<input value="' + escapeHtml(record?.currency || 'BDT') + '" disabled>') +
     '</section>';
@@ -11745,7 +13810,7 @@ function renderCreditNoteDocumentForm(record, editor) {
   const saveDraft = editable ? `<button class="credit-note-cloud-save" type="button" data-save-invoice="Draft" aria-label="Save" title="Save"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 18.5h10a4 4 0 0 0 .4-8 6 6 0 0 0-11.3-1.3A4.4 4.4 0 0 0 7.5 18.5Z"/><path d="m8.5 12.5 3.5 3.5 3.5-3.5M12 16v-7"/></svg></button>` : "";
   const actionButtons = editable ? `<button class="action-button" type="button" data-save-invoice="Posted">Confirm</button><button class="action-button secondary" type="button" data-invoice-editor-action="discard">Cancel</button>` : `<button class="action-button secondary" type="button" data-action="print-invoice">Print</button>`;
   const statusbar = `<div class="sales-statusbar invoice-statusbar" aria-label="Credit note status"><span class="${status === "Draft" ? "is-current" : "is-done"}">Draft</span><span class="${status === "Posted" ? "is-current" : ""}">Posted</span></div>`;
-  return `<section class="sales-document-page erp-finance-record-page erp-credit-note-page"><div class="sales-document-toolbar"><div class="sales-document-title"><button type="button" class="action-button">New <span class="credit-note-caret">▾</span></button><div><button type="button" class="sales-breadcrumb" data-invoice-editor-action="discard">Credit Notes</button><h1>${escapeHtml(record?.ref || "New")}</h1><small>Draft Credit Note${partner ? ` · ${escapeHtml(partner)}` : ""}</small></div>${saveDraft}<button type="button" class="soft-icon-button" data-invoice-editor-action="discard" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><div class="sales-document-toolbar-right">${original ? `<button type="button" class="credit-note-smart-link" data-open-invoice="${original.id}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h7l4 4v13H7zM14 3.5v4h4M9.5 12h6M9.5 15.5h6"/></svg>Draft Invoice <strong>${escapeHtml(original.ref)}</strong></button>` : ""}<button type="button" class="credit-note-smart-link" data-credit-journal-tab><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h14M2.5 6h.01M2.5 12h.01M2.5 18h.01"/></svg>Journal Items</button></div></div><div class="sales-document-actionbar"><div class="sales-document-buttons">${actionButtons}</div>${statusbar}</div><div class="erp-finance-form-layout"><main><form id="invoice-form" ${editable ? "" : "inert"} data-id="${record?.id || ""}" data-kind="out_refund" data-source="${record?.sourceId || editor.sourceId || ""}" data-return-page="${escapeHtml(editor.returnPage || state.page)}"><article class="sales-document-card"><header class="sales-document-heading"><div><span class="settings-eyebrow">CUSTOMER CREDIT NOTE</span><h2>Draft Credit Note</h2><small class="sales-document-ref">${escapeHtml(ref)}</small></div><span class="sales-currency-tag">Bangladesh · BDT ৳</span></header><section class="sales-document-fields credit-note-header-fields"><div class="sales-field-main"><div class="field sales-partner-field"><label>Customer</label><input name="partner" list="invoice-partner-options" value="${escapeHtml(partner)}" required ${editable ? "" : "disabled"} placeholder="Name, Tax ID, Email, or Reference"><datalist id="invoice-partner-options">${state.salesCustomers.map((customer) => `<option value="${escapeHtml(customer.name)}">`).join("")}</datalist></div><div class="field credit-note-delivery-field"><label>Delivery Address</label><input name="deliveryAddress" value="${escapeHtml(deliveryAddress)}" ${editable ? "" : "disabled"} placeholder="Delivery address"></div></div><div class="sales-field-side"><div class="field"><label>Invoice Date</label><input name="invoiceDate" type="date" value="${escapeHtml(date)}" required ${editable ? "" : "disabled"}></div><div class="field"><label>Due Date</label><input name="dueDate" type="date" value="${escapeHtml(record?.dueDate || invoiceDueDate(date, termsValue))}" ${editable ? "" : "disabled"}></div><div class="field credit-note-terms-field"><label>Payment Terms</label><select name="paymentTerms" ${editable ? "" : "disabled"}>${terms.map((term) => `<option ${term === termsValue ? "selected" : ""}>${escapeHtml(term)}</option>`).join("")}</select></div><div class="field"><label>Journal</label><select name="journal" ${editable ? "" : "disabled"}>${journalOptions || `<option>${escapeHtml(journal?.name || "No sales journal")}</option>`}</select></div><div class="field"><label>Currency</label><input value="${escapeHtml(record?.currency || "BDT")}" disabled></div></div></section><nav class="sales-document-tabs erp-finance-tabs" aria-label="Credit note details"><button type="button" data-invoice-tab="invoice-lines" class="${state.invoiceTab === "invoice-lines" ? "is-active" : ""}">Invoice Lines</button><button type="button" data-invoice-tab="journal-items" class="${state.invoiceTab === "journal-items" ? "is-active" : ""}">Journal Items</button><button type="button" data-invoice-tab="other-info" class="${state.invoiceTab === "other-info" ? "is-active" : ""}">Other Info</button></nav><section class="sales-tab-panel ${state.invoiceTab === "invoice-lines" ? "is-active" : ""}" data-invoice-panel="invoice-lines"><div class="sales-lines-toolbar"><div><strong>Invoice Lines</strong><small>Choose the account and product or enter the credit directly.</small></div><div class="sales-tax-switch"><button type="button" class="is-active" disabled>Tax Excl.</button><button type="button" disabled>Tax Incl.</button></div></div><div class="sale-lines-scroll"><table class="order-lines invoice-entry-lines credit-note-lines"><thead><tr><th>Product</th><th>Account</th><th>Analytic Distribution</th><th>Quantity</th><th>Unit</th><th>Price</th><th>Taxes</th><th class="money-cell">Amount</th><th></th></tr></thead><tbody id="invoice-line-items">${lines}</tbody></table></div>${editable ? `<div class="sales-line-actions"><button type="button" data-action="add-invoice-line">Add a line</button><button type="button" data-action="add-credit-section">Add a section</button><button type="button" data-action="add-credit-note">Add a note</button><button type="button" data-action="invoice-catalog">Catalog</button></div>` : ""}<div class="invoice-totals-edit"><span>Untaxed Amount<strong id="invoice-subtotal">${salesCurrency(taxExcluded)}</strong></span><span>Tax<strong id="invoice-tax-total">${salesCurrency(taxAmount)}</strong></span><span>Total<strong id="invoice-total">${salesCurrency(total)}</strong></span></div></section><section class="sales-tab-panel ${state.invoiceTab === "journal-items" ? "is-active" : ""}" data-invoice-panel="journal-items"><div class="sales-lines-toolbar"><div><strong>Journal Items</strong><small>Review the balanced accounting entries created by this credit note.</small></div><button type="button" class="action-button secondary" data-credit-add-journal-line>Add a line</button></div><div class="sale-lines-scroll"><table class="order-lines erp-journal-preview credit-note-journal-items"><thead><tr><th>Account</th><th>Label</th><th>Analytic Distribution</th><th class="money-cell">Debit</th><th class="money-cell">Credit</th><th>Tax Grids</th><th></th></tr></thead><tbody id="invoice-journal-preview">${defaultJournalRows}</tbody></table></div></section><section class="sales-tab-panel ${state.invoiceTab === "other-info" ? "is-active" : ""}" data-invoice-panel="other-info"><div class="sales-other-info-grid"><section><h3>Invoice</h3><div class="field"><label>Source Document</label><input value="${escapeHtml(original?.ref || record?.origin || editor.origin || "—")}" readonly></div><div class="field"><label>Payment Terms</label><input value="${escapeHtml(termsValue)}" readonly></div></section><section><h3>Accounting</h3><div class="field"><label>Journal</label><input value="${escapeHtml(record?.journal || journal?.name || "No sales journal configured")}" readonly></div><div class="field"><label>Currency</label><input value="${escapeHtml(record?.currency || "BDT")}" readonly></div><div class="field"><label>Accounting Date</label><input value="${escapeHtml(record?.postedDate || date)}" readonly></div></section></div></section><footer class="sales-document-footer"><div class="sales-document-note">Terms &amp; Conditions: <a href="#" data-action="toast" data-message="Configure company terms in Accounting settings.">Configure terms</a></div><div class="invoice-totals-edit"><span>Untaxed Amount<strong>${salesCurrency(taxExcluded)}</strong></span><span>Total<strong>${salesCurrency(total)}</strong></span></div></footer></article></form></main><aside class="erp-finance-chatter"><div class="erp-chatter-actions"><button type="button" class="action-button">Send message</button><button type="button" class="action-button secondary">Log note</button><button type="button" class="action-button secondary"><svg class="credit-note-whatsapp-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.7a8.3 8.3 0 0 1-12.2 7.4L4 20l.9-3.5A8.3 8.3 0 1 1 20 11.7Z"/><path d="M9 8.3c.3-.5.6-.5.9-.5l.6 1.5c.1.2.1.4-.1.6l-.5.5c.5 1 1.3 1.8 2.3 2.3l.6-.5c.2-.2.4-.2.6-.1l1.5.7c.2.1.3.3.2.6-.1.5-.5 1-1 1.2-.6.2-1.5.1-2.8-.6-1.4-.7-2.8-2.1-3.5-3.5-.6-1.3-.7-2.2-.4-2.7Z"/></svg>WhatsApp</button><button type="button" class="action-button secondary">Activity</button></div><div class="erp-chatter-entry"><span>${escapeHtml(initials(state.userProfile.name))}</span><div><strong>${escapeHtml(state.userProfile.name)}</strong><p>${record ? `${escapeHtml(status)} · ${escapeHtml(record.ref)}` : "Creating a new record..."}</p></div></div></aside></div></section>`;
+  return `<section class="sales-document-page erp-finance-record-page erp-credit-note-page"><div class="sales-document-toolbar"><div class="sales-document-title"><button type="button" class="action-button">New <span class="credit-note-caret">▾</span></button><div><button type="button" class="sales-breadcrumb" data-invoice-editor-action="discard">Credit Notes</button><h1>${escapeHtml(record?.ref || "New")}</h1><small>Draft Credit Note${partner ? ` · ${escapeHtml(partner)}` : ""}</small></div>${saveDraft}<button type="button" class="soft-icon-button" data-invoice-editor-action="discard" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><div class="sales-document-toolbar-right">${original ? `<button type="button" class="credit-note-smart-link" data-open-invoice="${original.id}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h7l4 4v13H7zM14 3.5v4h4M9.5 12h6M9.5 15.5h6"/></svg>Draft Invoice <strong>${escapeHtml(original.ref)}</strong></button>` : ""}<button type="button" class="credit-note-smart-link" data-credit-journal-tab><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h14M2.5 6h.01M2.5 12h.01M2.5 18h.01"/></svg>Journal Items</button></div></div><div class="sales-document-actionbar"><div class="sales-document-buttons">${actionButtons}</div>${statusbar}</div><div class="erp-finance-form-layout"><main><form id="invoice-form" ${editable ? "" : "inert"} data-id="${record?.id || ""}" data-kind="out_refund" data-source="${record?.sourceId || editor.sourceId || ""}" data-return-page="${escapeHtml(editor.returnPage || state.page)}"><article class="sales-document-card"><header class="sales-document-heading"><div><span class="settings-eyebrow">CUSTOMER CREDIT NOTE</span><h2>Draft Credit Note</h2><small class="sales-document-ref">${escapeHtml(ref)}</small></div><span class="sales-currency-tag">Bangladesh · BDT ৳</span></header><section class="sales-document-fields credit-note-header-fields"><div class="sales-field-main"><div class="field sales-partner-field"><label>Customer</label><input name="partner" list="invoice-partner-options" value="${escapeHtml(partner)}" required ${editable ? "" : "disabled"} placeholder="Name, Tax ID, Email, or Reference"><datalist id="invoice-partner-options">${state.salesCustomers.map((customer) => `<option value="${escapeHtml(customer.name)}">`).join("")}</datalist></div><div class="field credit-note-delivery-field"><label>Delivery Address</label><input name="deliveryAddress" value="${escapeHtml(deliveryAddress)}" ${editable ? "" : "disabled"} placeholder="Delivery address"></div></div><div class="sales-field-side"><div class="field"><label>Invoice Date</label><input name="invoiceDate" type="date" value="${escapeHtml(date)}" required ${editable ? "" : "disabled"}></div><div class="field"><label>Due Date</label><input name="dueDate" type="date" value="${escapeHtml(record?.dueDate || invoiceDueDate(date, termsValue))}" ${editable ? "" : "disabled"}></div><div class="field credit-note-terms-field"><label>Payment Terms</label><select name="paymentTerms" ${editable ? "" : "disabled"}>${terms.map((term) => `<option ${term === termsValue ? "selected" : ""}>${escapeHtml(term)}</option>`).join("")}</select></div><div class="field"><label>Journal</label><select name="journal" ${editable ? "" : "disabled"}>${journalOptions || `<option>${escapeHtml(journal?.name || "No sales journal")}</option>`}</select></div><div class="field"><label>Currency</label><input value="${escapeHtml(record?.currency || "BDT")}" disabled></div></div></section><nav class="sales-document-tabs erp-finance-tabs" aria-label="Credit note details"><button type="button" data-invoice-tab="invoice-lines" class="${state.invoiceTab === "invoice-lines" ? "is-active" : ""}">Invoice Lines</button><button type="button" data-invoice-tab="journal-items" class="${state.invoiceTab === "journal-items" ? "is-active" : ""}">Journal Items</button><button type="button" data-invoice-tab="other-info" class="${state.invoiceTab === "other-info" ? "is-active" : ""}">Other Info</button></nav><section class="sales-tab-panel ${state.invoiceTab === "invoice-lines" ? "is-active" : ""}" data-invoice-panel="invoice-lines"><div class="sales-lines-toolbar"><div><strong>Invoice Lines</strong><small>Choose the account and product or enter the credit directly.</small></div><div class="sales-tax-switch"><button type="button" class="is-active" disabled>Tax Excl.</button><button type="button" disabled>Tax Incl.</button></div></div><div class="sale-lines-scroll"><table class="order-lines shared-line-item-table invoice-entry-lines credit-note-lines"><thead><tr><th>Product</th><th>Account</th><th>Analytic Distribution</th><th>Quantity</th><th>Unit</th><th>Price</th><th>Taxes</th><th class="money-cell">Amount</th><th class="sale-col-actions" aria-label="Actions"></th></tr></thead><tbody id="invoice-line-items">${lines}</tbody></table></div>${editable ? `<div class="sales-line-actions"><button type="button" data-action="add-invoice-line">Add a line</button><button type="button" data-action="add-credit-section">Add a section</button><button type="button" data-action="add-credit-note">Add a note</button><button type="button" data-action="invoice-catalog">Catalog</button></div>` : ""}<div class="invoice-totals-edit invoice-totals-with-words"><div class="invoice-total-words"><span>In Words:</span><strong id="invoice-total-in-words">${escapeHtml(salesAmountInWords(total))}</strong></div><span>Total<strong id="invoice-total">${salesCurrency(total)}</strong></span></div></section><section class="sales-tab-panel ${state.invoiceTab === "journal-items" ? "is-active" : ""}" data-invoice-panel="journal-items"><div class="sales-lines-toolbar"><div><strong>Journal Items</strong><small>Review the balanced accounting entries created by this credit note.</small></div><button type="button" class="action-button secondary" data-credit-add-journal-line>Add a line</button></div><div class="sale-lines-scroll"><table class="order-lines erp-journal-preview credit-note-journal-items"><thead><tr><th>Account</th><th>Label</th><th>Analytic Distribution</th><th class="money-cell">Debit</th><th class="money-cell">Credit</th><th>Tax Grids</th><th></th></tr></thead><tbody id="invoice-journal-preview">${defaultJournalRows}</tbody></table></div></section><section class="sales-tab-panel ${state.invoiceTab === "other-info" ? "is-active" : ""}" data-invoice-panel="other-info"><div class="sales-other-info-grid"><section><h3>Invoice</h3><div class="field"><label>Source Document</label><input value="${escapeHtml(original?.ref || record?.origin || editor.origin || "—")}" readonly></div><div class="field"><label>Payment Terms</label><input value="${escapeHtml(termsValue)}" readonly></div></section><section><h3>Accounting</h3><div class="field"><label>Journal</label><input value="${escapeHtml(record?.journal || journal?.name || "No sales journal configured")}" readonly></div><div class="field"><label>Currency</label><input value="${escapeHtml(record?.currency || "BDT")}" readonly></div><div class="field"><label>Accounting Date</label><input value="${escapeHtml(record?.postedDate || date)}" readonly></div></section></div></section><footer class="sales-document-footer"><div class="sales-document-note">Terms &amp; Conditions: <a href="#" data-action="toast" data-message="Configure company terms in Accounting settings.">Configure terms</a></div><div class="invoice-totals-edit"><span>Total<strong>${salesCurrency(total)}</strong></span></div></footer></article></form></main><aside class="erp-finance-chatter"><div class="erp-chatter-actions"><button type="button" class="action-button">Send message</button><button type="button" class="action-button secondary">Log note</button><button type="button" class="action-button secondary"><svg class="credit-note-whatsapp-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.7a8.3 8.3 0 0 1-12.2 7.4L4 20l.9-3.5A8.3 8.3 0 1 1 20 11.7Z"/><path d="M9 8.3c.3-.5.6-.5.9-.5l.6 1.5c.1.2.1.4-.1.6l-.5.5c.5 1 1.3 1.8 2.3 2.3l.6-.5c.2-.2.4-.2.6-.1l1.5.7c.2.1.3.3.2.6-.1.5-.5 1-1 1.2-.6.2-1.5.1-2.8-.6-1.4-.7-2.8-2.1-3.5-3.5-.6-1.3-.7-2.2-.4-2.7Z"/></svg>WhatsApp</button><button type="button" class="action-button secondary">Activity</button></div><div class="erp-chatter-entry"><span>${escapeHtml(initials(state.userProfile.name))}</span><div><strong>${escapeHtml(state.userProfile.name)}</strong><p>${record ? `${escapeHtml(status)} · ${escapeHtml(record.ref)}` : "Creating a new record..."}</p></div></div></aside></div></section>`;
 }
 
 function renderInvoiceDocumentForm() {
@@ -11753,13 +13818,17 @@ function renderInvoiceDocumentForm() {
   const record = state.invoices.find((invoice) => invoice.id === Number(editor.id)) || null;
   const kind = record?.kind || editor.kind || invoiceKindForPage();
   if (kind === "out_refund") return renderCreditNoteDocumentForm(record, editor);
+
+  const isVendorBill = kind === "in_invoice";
   const purchaseOrderId = Number(record?.purchaseOrderId || editor.purchaseOrderId) || null;
   const purchaseOrder = purchaseOrders.find((order) => Number(order.id) === purchaseOrderId) || null;
   const editable = !record || record.status === "Draft";
   const date = record?.invoiceDate || inputLocalDate();
   const defaultPartner = record?.partner || editor.partner || "";
   const linkedPartnerContact = accountingContactForPartner(defaultPartner, record?.contactId || editor.contactId);
-  const defaultTerms = record?.paymentTerms || (kind.startsWith("in_") ? linkedPartnerContact?.purchasePaymentTerms || linkedPartnerContact?.paymentTerms || "Immediate" : linkedPartnerContact?.salesPaymentTerms || linkedPartnerContact?.paymentTerms || state.salesSettings.defaultPaymentTerms || "Due on receipt");
+  const defaultTerms = record?.paymentTerms || (kind.startsWith("in_")
+    ? linkedPartnerContact?.purchasePaymentTerms || linkedPartnerContact?.paymentTerms || "Immediate"
+    : linkedPartnerContact?.salesPaymentTerms || linkedPartnerContact?.paymentTerms || state.salesSettings.defaultPaymentTerms || "Due on receipt");
   const terms = [...new Set([defaultTerms, "Cash on delivery", "Credit · 7 days", "Credit · 15 days", "Credit · 30 days", ...(state.invoiceConfig.collections?.["invoice-payment-terms"] || []).map((term) => term.name)])];
   const partners = kind.startsWith("in_") ? vendors.map((vendor) => vendor.name) : state.salesCustomers.map((customer) => customer.name);
   const ref = record?.ref || nextInvoiceReference(kind);
@@ -11769,46 +13838,290 @@ function renderInvoiceDocumentForm() {
   const taxAmount = record?.taxAmount ?? 0;
   const total = record?.total ?? 0;
   const due = record?.amountDue ?? total;
+  const matchingPercent = purchaseOrder ? purchaseBillMatchPercent(purchaseOrder, currentLines) : null;
+  const selectablePurchaseOrders = isVendorBill ? purchaseOrders.filter((order) => {
+    if (order.status !== "Purchase Order") return false;
+    const activeBill = vendorBillForPurchaseOrder(order.id);
+    return (!activeBill || Number(activeBill.id) === Number(record?.id)) && (!defaultPartner || order.vendor === defaultPartner) || Number(order.id) === Number(purchaseOrderId);
+  }) : [];
   const title = record ? invoiceLabel(kind) : (kind.startsWith("in_") ? "Draft Bill" : "Draft Invoice");
   const displayStatus = record ? invoiceDisplayStatus(record) : "Draft";
-  const statusSteps = ["Draft", "Posted", "Paid"];
-  const activeStep = displayStatus === "Draft" ? 0 : displayStatus === "Paid" ? 2 : 1;
+  const relatedPayments = record ? (state.invoicePayments || []).filter((payment) => Number(payment.invoiceId) === Number(record.id)) : [];
+  const paidAmount = relatedPayments.reduce((sum, payment) => sum + Number(payment.amount || 0), 0) || Math.max(0, Number(total) - Number(due));
+  const isInPayment = paidAmount > 0 && (due > 0 || relatedPayments.some((payment) => !payment.reconciled));
+  const paymentRibbon = record && total > 0 && (isInPayment || due <= 0)
+    ? `<span class="invoice-payment-ribbon ${isInPayment ? "is-in-payment" : "is-paid"}">${isInPayment ? "IN PAYMENT" : "PAID"}</span>`
+    : "";
+  const statusSteps = isVendorBill ? ["Draft", "Posted", "Locked"] : ["Draft", "Posted"];
+  const activeStep = displayStatus === "Draft" ? 0 : isVendorBill ? 2 : 1;
   const statusbar = `<div class="sales-statusbar invoice-statusbar" aria-label="Document status">${statusSteps.map((step, index) => `<span class="${index === activeStep ? "is-current" : index < activeStep ? "is-done" : ""}">${step}</span>`).join("")}</div>`;
+  const sameKindInvoices = state.invoices.filter((invoice) => invoice.kind === kind).sort((a, b) => Number(b.id) - Number(a.id));
+  const recordIndex = record ? sameKindInvoices.findIndex((invoice) => Number(invoice.id) === Number(record.id)) : -1;
+  const previousInvoice = recordIndex > 0 ? sameKindInvoices[recordIndex - 1] : null;
+  const nextInvoice = recordIndex >= 0 && recordIndex < sameKindInvoices.length - 1 ? sameKindInvoices[recordIndex + 1] : null;
+  const relatedPosOrder = record ? state.salesOrders.find((order) => order.salesChannel === "Point of Sale" && (
+    Number(order.id) === Number(record.salesOrderId) || String(order.ref || "") === String(record.posOrderRef || "") || String(order.ref || "") === String(record.origin || "")
+  )) : null;
+  const canCredit = record && ["out_invoice", "in_invoice"].includes(kind) && ["Posted", "Partial", "Paid", "Overdue"].includes(record.status);
+  const canReset = record && record.status !== "Draft" && !relatedPayments.length && !["Cancelled", "Reversed"].includes(record.status);
   const actions = record
-    ? `<button class="action-button secondary" type="button" data-action="print-invoice">Print / PDF</button>${record.status === "Draft" ? `<button class="action-button" type="button" data-invoice-action="post" data-id="${record.id}">Confirm</button>` : ""}${record.amountDue > 0 && ["Posted", "Partial", "Overdue"].includes(displayStatus) ? `<button class="action-button" type="button" data-invoice-action="payment" data-id="${record.id}">${kind.startsWith("in_") ? "Register Payment" : "Register Payment"}</button>` : ""}${["out_invoice", "in_invoice"].includes(kind) && record.status !== "Draft" ? `<button class="action-button secondary" type="button" data-invoice-action="credit" data-id="${record.id}">Create ${kind === "out_invoice" ? "Credit Note" : "Vendor Refund"}</button>` : ""}`
-    : `<button class="action-button secondary" type="button" data-invoice-editor-action="discard">Discard</button><button class="action-button secondary" type="button" data-save-invoice="Draft">Save</button><button class="action-button" type="button" data-save-invoice="Posted">Confirm</button>`;
+    ? record.status === "Draft"
+      ? `${isVendorBill ? `<button class="action-button secondary" type="button" data-action="invoice-upload">Digitize document</button>` : `<button class="action-button secondary" type="button" disabled title="Email delivery is not configured">Send</button>`}<button class="action-button" type="button" data-action="print-invoice" data-invoice-auto-print="true">Print</button>${isVendorBill ? "" : `<button class="action-button secondary" type="button" data-action="print-invoice">Preview</button>`}<button class="action-button secondary" type="button" data-save-invoice="Draft">Save</button><button class="action-button" type="button" data-invoice-action="post" data-id="${record.id}">Confirm</button>`
+      : `${isVendorBill ? "" : `<button class="action-button secondary" type="button" disabled title="Email delivery is not configured">Send</button>`}<button class="action-button" type="button" data-action="print-invoice" data-invoice-auto-print="true">Print</button>${isVendorBill ? `<button class="action-button secondary" type="button" data-invoice-action="payment" data-payment-mode="partial" data-id="${record.id}" ${due > 0.01 ? "" : "disabled"}>Partial Payment</button><button class="action-button ${due > 0 ? "" : "secondary"}" type="button" data-invoice-action="payment" data-payment-mode="standard" data-id="${record.id}" ${due > 0 ? "" : "disabled"}>Payment</button>` : `<button class="action-button ${due > 0 ? "" : "secondary"}" type="button" data-invoice-action="payment" data-id="${record.id}" ${due > 0 ? "" : "disabled"}>Pay</button>`}${isVendorBill ? "" : `<button class="action-button secondary" type="button" data-action="print-invoice">Preview</button>`}${canCredit ? `<button class="action-button secondary" type="button" data-invoice-action="credit" data-id="${record.id}">${kind === "out_invoice" ? "Credit Note" : "Vendor Refund"}</button>` : ""}${isVendorBill ? "" : `<button class="action-button secondary" type="button" disabled title="Debit note workflow is not configured">Debit Note</button><button class="action-button secondary" type="button" data-invoice-action="reset-draft" data-id="${record.id}" ${canReset ? "" : "disabled"} title="${canReset ? "Return this unpaid document to Draft" : "Reverse or remove linked payments before resetting"}">Reset to Draft</button>`}`
+    : `${isVendorBill ? `<button class="action-button secondary" type="button" data-invoice-editor-action="discard">Cancel</button><button class="action-button secondary" type="button" data-action="invoice-upload">Digitize document</button>` : `<button class="action-button secondary" type="button" data-invoice-editor-action="discard">Discard</button>`}<button class="action-button secondary" type="button" data-save-invoice="Draft">Save</button><button class="action-button" type="button" data-save-invoice="Posted">Confirm</button>`;
   const readOnly = editable ? "" : "disabled";
   const journal = accountingUsableJournals().find((item) => item.type === (kind.startsWith("out_") ? "sales" : "purchase"));
-  const sourceInvoice = record?.sourceId ? state.invoices.find((item) => item.id === record.sourceId) : null;
+  const sourceInvoice = record?.sourceId ? state.invoices.find((item) => Number(item.id) === Number(record.sourceId)) : null;
   const initialJournalRows = invoicePostingPreview(record || { kind, partner: editor.partner, ref }, taxExcluded, taxAmount, total);
-  const purchaseOrderLink = purchaseOrder ? window.ERPSharedSmartPanel.render({
-    className: "invoice-source-smart-panel", ariaLabel: "Invoice source smart buttons",
-    items: [{ label: "Purchase Order", value: purchaseOrder.ref, icon: "▰", className: "purchase-smart-button", attributes: { "data-open-purchase-order": purchaseOrder.id } }],
-  }) : "";
-  return `<section class="sales-document-page erp-finance-record-page erp-odoo-invoice-page"><div class="sales-document-toolbar"><div class="sales-document-title"><button type="button" class="action-button" data-invoice-editor-action="discard">${record ? pageLabels[state.page] || "Invoices" : "New"}</button><div><button type="button" class="sales-breadcrumb" data-invoice-editor-action="discard">${escapeHtml(pageLabels[state.page] || "Accounting")}</button><h1>${escapeHtml(record?.ref || title)}</h1><small>${escapeHtml(invoiceLabel(kind))}${record?.partner ? ` · ${escapeHtml(record.partner)}` : ""}</small></div></div><div class="sales-document-toolbar-right">${purchaseOrderLink}<button type="button" class="credit-note-smart-link invoice-journal-smart-link" data-invoice-tab="journal-items"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h14M2.5 6h.01M2.5 12h.01M2.5 18h.01"/></svg>Journal Items</button><button class="soft-icon-button" type="button" data-action="print-invoice" aria-label="Print or download">⇩</button><button class="soft-icon-button" type="button" data-invoice-editor-action="discard" aria-label="Close">×</button></div></div><div class="sales-document-actionbar"><div class="sales-document-buttons">${actions}</div>${statusbar}</div><div class="erp-finance-form-layout"><main><form id="invoice-form" data-id="${record?.id || ""}" data-kind="${kind}" data-source="${record?.sourceId || editor.sourceId || ""}" data-purchase-order="${purchaseOrder?.id || ""}" data-return-page="${escapeHtml(editor.returnPage || state.page)}"><article class="sales-document-card"><header class="sales-document-heading"><div><span class="settings-eyebrow">${kind.startsWith("in_") ? "SUPPLIER BILL" : "CUSTOMER INVOICE"}</span><h2>${record ? escapeHtml(ref) : "Draft"}</h2><small class="sales-document-ref">${escapeHtml(ref)}</small></div><span class="sales-currency-tag">Bangladesh · BDT ৳</span></header><section class="sales-document-fields"><div class="sales-field-main"><div class="field sales-partner-field"><label>${kind.startsWith("in_") ? "Vendor" : "Customer"}</label><input name="partner" list="invoice-partner-options" value="${escapeHtml(record?.partner || editor.partner || "")}" required ${readOnly} placeholder="Search a name or Tax ID..."><datalist id="invoice-partner-options">${partners.map((name) => `<option value="${escapeHtml(name)}">`).join("")}</datalist><small>${kind.startsWith("in_") ? "Supplier account · shared with Purchase" : "Customer / dealer account · shared with Sales"}</small></div><div class="field invoice-reference-field"><label>${kind.startsWith("in_") ? "Bill Reference" : "Customer Reference"}</label><input name="origin" value="${escapeHtml(record?.origin || editor.origin || "")}" ${readOnly} placeholder="Customer or supplier reference"></div><div class="field invoice-delivery-field"><label>Delivery Address</label><input name="deliveryAddress" value="${escapeHtml(record?.deliveryAddress || editor.deliveryAddress || (record?.partner || editor.partner ? salesCustomerAddress(record?.partner || editor.partner) : ""))}" ${readOnly} placeholder="Delivery address"></div></div><div class="sales-field-side"><div class="field"><label>${kind.startsWith("in_") ? "Bill Date" : "Invoice Date"}</label><input name="invoiceDate" type="date" value="${escapeHtml(date)}" required ${readOnly}></div><div class="invoice-due-terms-row"><div class="field"><label>Due Date</label><input name="dueDate" type="date" value="${escapeHtml(record?.dueDate || invoiceDueDate(date, defaultTerms))}" ${readOnly}></div><span class="invoice-or">or</span><div class="field"><label>Payment Terms</label><select name="paymentTerms" ${readOnly}>${terms.map((term) => `<option ${term === defaultTerms ? "selected" : ""}>${escapeHtml(term)}</option>`).join("")}</select></div></div><div class="field"><label>Journal</label><input value="${escapeHtml(journal?.name || "No journal configured")}" disabled></div><div class="field"><label>Currency</label><input value="${escapeHtml(record?.currency || "BDT")}" disabled></div></div></section><nav class="sales-document-tabs erp-finance-tabs" aria-label="Accounting document details"><button type="button" data-invoice-tab="invoice-lines" class="${state.invoiceTab === "invoice-lines" ? "is-active" : ""}">Invoice Lines</button><button type="button" data-invoice-tab="journal-items" class="${state.invoiceTab === "journal-items" ? "is-active" : ""}">Journal Items</button><button type="button" data-invoice-tab="other-info" class="${state.invoiceTab === "other-info" ? "is-active" : ""}">Other Info</button></nav><section class="sales-tab-panel ${state.invoiceTab === "invoice-lines" ? "is-active" : ""}" data-invoice-panel="invoice-lines"><div class="sales-lines-toolbar"><div><strong>Products</strong><small>Choose a SKU and bill in pieces, packets, cartons, bags or kg.</small></div><div class="sales-tax-switch"><button type="button" class="is-active" disabled>Tax Excl.</button><button type="button" disabled>Tax Incl.</button></div></div><div class="sale-lines-scroll"><table class="order-lines invoice-entry-lines"><thead><tr><th>Product</th><th>Account</th><th>Analytic Distribution</th><th>Quantity</th><th>Unit</th><th>Price</th><th>Taxes</th><th class="money-cell">Amount</th><th></th></tr></thead><tbody id="invoice-line-items">${lines}</tbody></table></div>${editable ? `<div class="sales-line-actions"><button type="button" data-action="add-invoice-line">Add a line</button><button type="button" data-action="invoice-catalog">Catalog</button></div>` : ""}${state.invoiceConfig.taxes?.length ? "" : `<div class="sales-tax-note compact"><strong>Tax mapping is not configured</strong><p>Tax remains 0% until verified tax rules are added. Confirm Bangladesh VAT treatment before posting.</p></div>`}<div class="invoice-totals-edit"><span>Untaxed Amount<strong id="invoice-subtotal">${salesCurrency(taxExcluded)}</strong></span><span>Tax<strong id="invoice-tax-total">${salesCurrency(taxAmount)}</strong></span><span>Total<strong id="invoice-total">${salesCurrency(total)}</strong></span><span>Amount Due<strong>${salesCurrency(due)}</strong></span></div></section><section class="sales-tab-panel ${state.invoiceTab === "journal-items" ? "is-active" : ""}" data-invoice-panel="journal-items"><p class="erp-accounting-explainer">These balanced journal lines are generated from this document when it is posted.</p><div class="sale-lines-scroll"><table class="order-lines erp-journal-preview"><thead><tr><th>Account</th><th>Partner</th><th>Label</th><th class="money-cell">Debit · BDT</th><th class="money-cell">Credit · BDT</th></tr></thead><tbody id="invoice-journal-preview">${initialJournalRows}</tbody></table></div></section><section class="sales-tab-panel ${state.invoiceTab === "other-info" ? "is-active" : ""}" data-invoice-panel="other-info"><div class="sales-other-info-grid"><div class="field"><label>Journal</label><input value="${escapeHtml(journal?.name || "No journal configured")}" disabled></div><div class="field"><label>Currency</label><input value="${escapeHtml(record?.currency || "BDT")}" disabled></div><div class="field"><label>Source Document</label><input value="${escapeHtml(purchaseOrder?.ref || record?.origin || editor.origin || "—")}" readonly></div><div class="field"><label>Linked Source</label><input value="${escapeHtml(purchaseOrder?.ref || sourceInvoice?.ref || (record?.salesOrderId ? state.salesOrders.find((order) => order.id === record.salesOrderId)?.ref : "—") || "—")}" readonly></div><div class="field"><label>Payment Status</label><input value="${escapeHtml(displayStatus)} · ${salesCurrency(due)} due" readonly></div><div class="field"><label>Accounting Date</label><input value="${escapeHtml(record?.postedDate || date)}" readonly></div></div></section><footer class="sales-document-footer"><div class="sales-document-note">Posting adds this document to the shared Accounts Receivable/Payable and sales/purchase ledger. Values stay in this browser prototype.</div><div class="sales-document-buttons">${actions}</div></footer></article></form></main><aside class="erp-finance-chatter"><div class="erp-chatter-actions"><button type="button" class="action-button">Send message</button><button type="button" class="action-button secondary">Log note</button><button type="button" class="action-button secondary">Activity</button></div><div class="erp-chatter-entry"><span>${escapeHtml(initials(state.userProfile.name))}</span><div><strong>${escapeHtml(state.userProfile.name)}</strong><p>${record ? `${escapeHtml(displayStatus)} · ${escapeHtml(record.ref)}` : "Creating a new record..."}</p></div></div><p class="erp-chatter-note">Document history and partner communications appear here.</p></aside></div></section>`;
+  const billContact = isVendorBill ? linkedPartnerContact : null;
+  const billBankOptions = (Array.isArray(billContact?.bankAccounts) ? billContact.bankAccounts : []).map((bank) => {
+    const bankName = String(bank?.bank || bank?.name || "Bank account").trim();
+    const account = String(bank?.accountNumber || "").replace(/\s+/g, "");
+    const holder = String(bank?.accountHolder || "").trim();
+    return [bankName, account ? `•••• ${account.slice(-4)}` : "", holder].filter(Boolean).join(" · ");
+  }).filter(Boolean);
+  const billBankSelected = record?.recipientBank || billContact?.defaultRecipientBank || "";
+  const billRecipientBank = `<select name="recipientBank" ${readOnly}><option value="">${billBankOptions.length ? "Select a bank account" : "No bank account configured"}</option>${billBankOptions.map((bank) => `<option value="${escapeHtml(bank)}" ${bank === billBankSelected ? "selected" : ""}>${escapeHtml(bank)}</option>`).join("")}</select>`;
+  const purchaseDocumentSelect = isVendorBill
+    ? `<div class="field purchase-document-autocomplete"><label>Auto-Complete</label><select name="purchaseDocument" data-purchase-document ${readOnly}><option value="">Select a purchase document</option>${selectablePurchaseOrders.map((order) => `<option value="${order.id}" ${Number(order.id) === Number(purchaseOrderId) ? "selected" : ""}>${escapeHtml(purchaseOrderDisplayRef(order))} · ${escapeHtml(order.vendor || "Vendor")}</option>`).join("")}</select></div>`
+    : "";
+  const purchaseOrderLink = purchaseOrder
+    ? `<button type="button" class="credit-note-smart-link" data-open-purchase-order="${purchaseOrder.id}"><span class="invoice-smart-link-icon">▰</span>Purchase Order <strong>${escapeHtml(purchaseOrderDisplayRef(purchaseOrder))}</strong></button>`
+    : "";
+  const purchaseMatchingLink = isVendorBill
+    ? `<button type="button" class="credit-note-smart-link" data-purchase-bill-matching ${purchaseOrder ? `data-order-id="${purchaseOrder.id}"` : "disabled"}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v13H4zM7 9h10M7 12h5M7 15h7"/></svg>PO Matching <strong>${matchingPercent == null ? "—" : `${matchingPercent}%`}</strong></button>`
+    : "";
+  const smartButtons = record
+    ? `<div class="invoice-object-smartbar">${isVendorBill ? purchaseMatchingLink : ""}<button type="button" class="credit-note-smart-link" data-invoice-payment-details="${record.id}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/><circle cx="18" cy="17" r="3"/></svg>Payments <strong>${relatedPayments.length}</strong></button><button type="button" class="credit-note-smart-link" data-invoice-tab="journal-items"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h14M2.5 6h.01M2.5 12h.01M2.5 18h.01"/></svg>Journal Items</button>${relatedPosOrder ? `<button type="button" class="credit-note-smart-link" data-open-sale="${relatedPosOrder.id}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7 8h10M7 12h4M7 16h7"/></svg>POS Orders <strong>1</strong></button>` : ""}${purchaseOrderLink}</div>`
+    : isVendorBill ? `<div class="invoice-object-smartbar">${purchaseMatchingLink}${purchaseOrderLink}</div>` : purchaseOrderLink;
+  const pager = record
+    ? `<div class="invoice-record-pager" aria-label="Invoice record navigation"><span>${recordIndex + 1} / ${sameKindInvoices.length}</span><button type="button" aria-label="Previous invoice" ${previousInvoice ? `data-open-invoice="${previousInvoice.id}"` : "disabled"}>‹</button><button type="button" aria-label="Next invoice" ${nextInvoice ? `data-open-invoice="${nextInvoice.id}"` : "disabled"}>›</button></div>`
+    : "";
+  const returnPage = editor.returnPage || state.page;
+  const recordTitle = record?.ref || title;
+  const paymentDates = relatedPayments.map((payment) => payment.date).filter(Boolean).sort();
+  const paymentDate = paymentDates[paymentDates.length - 1] || "";
+  const amountInWordsMarkup = `<div class="invoice-total-words"><span>Amount In Words:</span><strong id="invoice-total-in-words">${escapeHtml(salesAmountInWords(total))}</strong></div>`;
+   const totalsMarkup = isVendorBill
+     ? `<div class="invoice-totals-edit invoice-totals-with-words invoice-vendor-totals">${amountInWordsMarkup}<div class="invoice-total-summary">${paidAmount > 0 ? `<span>Paid${paymentDate ? ` on ${invoiceDateText(paymentDate)}` : ""}<strong>${salesCurrency(paidAmount)}</strong></span>` : ""}<span class="invoice-total-grand">Total<strong id="invoice-total">${salesCurrency(total)}</strong></span><span>Amount Due<strong>${salesCurrency(due)}</strong></span></div></div>`
+     : `<div class="invoice-totals-edit invoice-totals-with-words">${paidAmount > 0 ? `<span>Paid${paymentDate ? ` on ${invoiceDateText(paymentDate)}` : ""}<strong>${salesCurrency(paidAmount)}</strong></span>` : ""}${amountInWordsMarkup}<span class="invoice-total-grand">Total<strong id="invoice-total">${salesCurrency(total)}</strong></span><span>Amount Due<strong>${salesCurrency(due)}</strong></span></div>`;
+
+  const toolbarMarkup = `<div class="sales-document-toolbar invoice-object-toolbar">
+      <div class="sales-document-title">
+        <button type="button" class="action-button" data-invoice-new-kind="${kind}">New <span aria-hidden="true">⌄</span></button>
+        <div class="invoice-object-reference"><button type="button" class="sales-breadcrumb" data-invoice-editor-action="discard">${escapeHtml(pageLabels[state.page] || "Invoices")}</button><h1>${escapeHtml(recordTitle)}</h1><small>${escapeHtml(invoiceLabel(kind))}${record?.partner ? ` · ${escapeHtml(record.partner)}` : ""}</small></div>
+      </div>
+      <div class="sales-document-toolbar-right">${smartButtons}${pager}<button class="soft-icon-button" type="button" data-action="print-invoice" aria-label="Download invoice">⇩</button><button class="soft-icon-button" type="button" data-invoice-editor-action="discard" aria-label="Close">×</button></div>
+    </div>`;
+  const formMarkup = `<main><form id="invoice-form" data-id="${record?.id || ""}" data-kind="${kind}" data-source="${record?.sourceId || editor.sourceId || ""}" data-purchase-order="${purchaseOrder?.id || ""}" data-return-page="${escapeHtml(returnPage)}">
+      <article class="sales-document-card invoice-record-card">
+        ${paymentRibbon}
+        <header class="sales-document-heading"><div><span class="settings-eyebrow">${kind.startsWith("in_") ? "SUPPLIER BILL" : "CUSTOMER INVOICE"}</span><h2>${escapeHtml(recordTitle)}</h2><small class="sales-document-ref">${escapeHtml(ref)}</small></div><span class="sales-currency-tag">Bangladesh · BDT ৳</span></header>
+        <section class="sales-document-fields">
+          <div class="sales-field-main">
+            <div class="field sales-partner-field"><label>${kind.startsWith("in_") ? "Vendor" : "Customer"}</label><input name="partner" list="invoice-partner-options" value="${escapeHtml(record?.partner || editor.partner || "")}" required ${readOnly} placeholder="Search a name or Tax ID..."><datalist id="invoice-partner-options">${partners.map((name) => `<option value="${escapeHtml(name)}">`).join("")}</datalist><small>${kind.startsWith("in_") ? "Supplier account · shared with Purchase" : "Customer / dealer account · shared with Sales"}</small></div>
+            <div class="field invoice-reference-field"><label>${kind.startsWith("in_") ? "Bill Reference" : "Customer Reference"}</label><input name="origin" value="${escapeHtml(record?.origin || editor.origin || "")}" ${readOnly} placeholder="Customer or supplier reference"></div>
+            ${purchaseDocumentSelect}
+            ${isVendorBill ? "" : `<div class="field invoice-delivery-field"><label>Delivery Address</label><input name="deliveryAddress" value="${escapeHtml(record?.deliveryAddress || editor.deliveryAddress || (record?.partner || editor.partner ? salesCustomerAddress(record?.partner || editor.partner) : ""))}" ${readOnly} placeholder="Delivery address"></div>`}
+          </div>
+          <div class="sales-field-side">
+            <div class="field"><label>${kind.startsWith("in_") ? "Bill Date" : "Invoice Date"}</label><input name="invoiceDate" type="date" value="${escapeHtml(date)}" required ${readOnly}></div>
+            ${isVendorBill ? `<div class="field"><label>Accounting Date</label><input name="accountingDate" type="date" value="${escapeHtml(record?.accountingDate || record?.postedDate || date)}" ${readOnly}></div><div class="field"><label>Payment Reference</label><input name="paymentReference" value="${escapeHtml(record?.paymentReference || record?.ref || ref)}" ${readOnly} placeholder="Bill reference"></div><div class="field"><label>Recipient Bank</label>${billRecipientBank}</div>` : ""}
+            <div class="invoice-due-terms-row"><div class="field"><label>Due Date</label><input name="dueDate" type="date" value="${escapeHtml(record?.dueDate || invoiceDueDate(date, defaultTerms))}" ${readOnly}></div><span class="invoice-or">or</span><div class="field"><label>Payment Terms</label><select name="paymentTerms" ${readOnly}>${terms.map((term) => `<option ${term === defaultTerms ? "selected" : ""}>${escapeHtml(term)}</option>`).join("")}</select></div></div>
+            <div class="field"><label>Journal</label><input value="${escapeHtml(journal?.name || "No journal configured")}" disabled></div>
+            <div class="field"><label>Currency</label><input value="${escapeHtml(record?.currency || "BDT")}" disabled></div>
+          </div>
+        </section>
+        <nav class="sales-document-tabs erp-finance-tabs" aria-label="Accounting document details"><button type="button" data-invoice-tab="invoice-lines" class="${state.invoiceTab === "invoice-lines" ? "is-active" : ""}">Invoice Lines</button><button type="button" data-invoice-tab="journal-items" class="${state.invoiceTab === "journal-items" ? "is-active" : ""}">Journal Items</button><button type="button" data-invoice-tab="other-info" class="${state.invoiceTab === "other-info" ? "is-active" : ""}">Other Info</button></nav>
+        <section class="sales-tab-panel ${state.invoiceTab === "invoice-lines" ? "is-active" : ""}" data-invoice-panel="invoice-lines">
+          <div class="sales-lines-toolbar"><div><strong>Invoice Lines</strong><small>Products and pack units use the shared Inventory catalogue.</small></div><div class="sales-tax-switch"><button type="button" class="is-active" disabled>Tax Excl.</button><button type="button" disabled>Tax Incl.</button></div></div>
+          <div class="sale-lines-scroll"><table class="order-lines shared-line-item-table invoice-entry-lines"><thead><tr><th>Description</th><th>Account</th><th>Analytic</th><th>Quantity</th><th>Unit</th><th>Price</th><th>Taxes</th><th class="money-cell">Amount · BDT</th><th class="sale-col-actions" aria-label="Actions"></th></tr></thead><tbody id="invoice-line-items">${lines}</tbody></table></div>
+          ${editable ? `<div class="sales-line-actions"><button type="button" data-action="add-invoice-line">Add a line</button><button type="button" data-action="invoice-catalog">Catalog</button></div>` : ""}
+          ${totalsMarkup}
+        </section>
+        <section class="sales-tab-panel ${state.invoiceTab === "journal-items" ? "is-active" : ""}" data-invoice-panel="journal-items"><p class="erp-accounting-explainer">These balanced journal lines are generated from this document when it is posted.</p><div class="sale-lines-scroll"><table class="order-lines erp-journal-preview"><thead><tr><th>Account</th><th>Partner</th><th>Label</th><th class="money-cell">Debit · BDT</th><th class="money-cell">Credit · BDT</th></tr></thead><tbody id="invoice-journal-preview">${initialJournalRows}</tbody></table></div></section>
+        <section class="sales-tab-panel ${state.invoiceTab === "other-info" ? "is-active" : ""}" data-invoice-panel="other-info"><div class="sales-other-info-grid"><div class="field"><label>Journal</label><input value="${escapeHtml(journal?.name || "No journal configured")}" disabled></div><div class="field"><label>Currency</label><input value="${escapeHtml(record?.currency || "BDT")}" disabled></div><div class="field"><label>Source Document</label><input value="${escapeHtml(purchaseOrder ? purchaseOrderDisplayRef(purchaseOrder) : record?.origin || editor.origin || "—")}" readonly></div><div class="field"><label>Linked Source</label><input value="${escapeHtml(purchaseOrder ? purchaseOrderDisplayRef(purchaseOrder) : sourceInvoice?.ref || (record?.salesOrderId ? state.salesOrders.find((order) => Number(order.id) === Number(record.salesOrderId))?.ref : "—") || "—")}" readonly></div><div class="field"><label>Payment Status</label><input value="${escapeHtml(displayStatus)} · ${salesCurrency(due)} due" readonly></div><div class="field"><label>Accounting Date</label><input value="${escapeHtml(record?.accountingDate || record?.postedDate || date)}" readonly></div></div></section>
+        <footer class="sales-document-footer"><div class="sales-document-note">${record?.origin ? `Source: ${escapeHtml(record.origin)} · ` : ""}Posting updates the shared Bangladesh BDT accounting ledger. Invoice and payment records remain linked to ${kind.startsWith("in_") ? "Purchase" : "Sales"}.</div></footer>
+      </article>
+    </form></main>`;
+  const chatterMarkup = `<aside class="erp-finance-chatter">${renderChatterActions()}<div class="erp-chatter-entry"><span>${escapeHtml(initials(state.userProfile.name))}</span><div><strong>${escapeHtml(state.userProfile.name)}</strong><p>${record ? `${escapeHtml(displayStatus)} · ${escapeHtml(record.ref)}` : "Creating a new record..."}</p></div></div><p class="erp-chatter-note">Document history and partner communications appear here.</p></aside>`;
+  return renderSharedBusinessRecordTemplate({
+    shellClass: "erp-finance-record-page erp-odoo-invoice-page",
+    pageClass: isVendorBill ? "erp-vendor-bill-page" : "",
+    toolbarMarkup,
+    actionMarkup: actions,
+    statusMarkup: statusbar,
+    formMarkup,
+    chatterMarkup,
+  });
+}
+function openInvoicePaymentsModal(invoiceId) {
+  const invoice = state.invoices.find((row) => Number(row.id) === Number(invoiceId));
+  if (!invoice) return;
+  const payments = (state.invoicePayments || []).filter((payment) => Number(payment.invoiceId) === Number(invoice.id));
+  const rows = payments.map((payment) => `<tr><td>${escapeHtml(payment.ref || "—")}</td><td>${invoiceDateText(payment.date)}</td><td>${escapeHtml(payment.journal || "Cash")}</td><td>${escapeHtml(payment.method || "Manual")}</td><td class="money-cell">${salesCurrency(payment.amount)}</td><td><span class="status-pill ${payment.reconciled ? "purchase" : "approval"}">${payment.reconciled ? "Reconciled" : "In Payment"}</span></td></tr>`).join("");
+  openModal(`<header class="modal-header"><div><h2>Payments</h2><p>${escapeHtml(invoice.ref)} · ${escapeHtml(invoice.partner || "Unassigned")}</p></div><button class="modal-close" type="button" data-action="close-modal" aria-label="Close">×</button></header><div class="modal-body invoice-related-payments">${rows ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Number</th><th>Date</th><th>Journal</th><th>Method</th><th class="money-cell">Amount · BDT</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<div class="empty-state"><h2>No payments linked</h2><p>This invoice has no registered receipts or supplier payments yet.</p></div>`}</div><footer class="modal-footer"><button class="action-button secondary" type="button" data-action="close-modal">Close</button>${Number(invoice.amountDue || 0) > 0 && ["Posted", "Partial", "Overdue"].includes(invoiceDisplayStatus(invoice)) ? `<button class="action-button" type="button" data-invoice-action="payment" data-id="${invoice.id}">Register Payment</button>` : ""}</footer>`);
 }
 
 function clearInvoiceEditorAutosave() {
+  try { localStorage.removeItem(invoiceEditorAutosaveKey); }
+  catch { /* Keep the editor usable when browser storage is unavailable. */ }
   try { sessionStorage.removeItem(invoiceEditorAutosaveKey); }
   catch { /* Keep the editor usable when tab storage is unavailable. */ }
 }
 
+function readNamedEditorFields(form) {
+  const fields = {};
+  [...(form?.elements || [])].filter((control) => control.name).forEach((control) => {
+    const values = fields[control.name] || (fields[control.name] = []);
+    const isCheckable = ["checkbox", "radio"].includes(control.type);
+    values.push({ value: String(control.value ?? ""), ...(isCheckable ? { checked: control.checked } : {}) });
+  });
+  return fields;
+}
+
+function restoreNamedEditorFields(form, fields) {
+  if (!form || !fields) return;
+  Object.entries(fields).forEach(([name, savedControls]) => {
+    const controls = [...form.elements].filter((control) => control.name === name);
+    (Array.isArray(savedControls) ? savedControls : [{ value: savedControls }]).forEach((saved, index) => {
+      const control = controls[index];
+      if (!control) return;
+      const value = String(saved?.value ?? "");
+      if (control.tagName === "SELECT" && value && ![...control.options].some((option) => option.value === value)) control.add(new Option(value, value));
+      control.value = value;
+      if (typeof saved?.checked === "boolean") control.checked = saved.checked;
+    });
+  });
+}
+
+function salesLinePromotionApplies(row, product) {
+  if (!salesProductHasVisibleOffer(product)) return false;
+  const status = row?.querySelector("[data-sale-promotion-status]")?.value;
+  return status ? status === "applicable" : true;
+}
+
+function readSalesOrderEditorLines(form) {
+  return [...(form?.querySelectorAll("#sale-line-items tr") || [])].map((row) => {
+    if (row.classList.contains("sale-special-line")) return { type: row.dataset.lineType, description: String(row.querySelector("[data-sale-description]")?.value || "").trim() };
+    const product = salesProducts.find((item) => item.id === Number(row.querySelector("[data-sale-product]")?.value));
+    if (!product) return null;
+    const uom = row.querySelector("[data-sale-uom]")?.value || product.stockUom || "Piece";
+    const qty = Number(row.querySelector("[data-sale-qty]")?.value || 0);
+    const price = Number(row.querySelector("[data-sale-price]")?.value || 0);
+    const discount = Math.min(100, Math.max(0, Number(row.querySelector("[data-sale-discount]")?.value || 0)));
+    const taxId = Number(row.querySelector("[data-sale-tax]")?.value || 0) || null;
+    const tax = (state.invoiceConfig.taxes || []).find((item) => item.id === taxId && item.active);
+    const amounts = calculateInvoiceLineAmounts(qty, price * (1 - discount / 100), tax);
+    const promotionApplicable = salesLinePromotionApplies(row, product);
+    const offer = promotionApplicable ? salesProductOffer(product, String(row.querySelector("[data-sale-consumer-offer]")?.value || "")) : null;
+    return { type: "product", product: product.name, description: product.name, sku: product.sku, uom, qty, price, priceManuallySet: row.querySelector("[data-sale-price]")?.dataset.priceManuallySet === "true", discount, promotionApplicable, consumerOfferId: offer?.id || "", consumerOfferName: offer?.name || "", promotionGift: promotionApplicable ? String(row.querySelector("[data-sale-promotion-gift]")?.value || "") : "", taxId, taxRate: Number(tax?.rate || 0), taxPriceInclude: Boolean(tax?.priceInclude), subtotal: amounts.subtotal, taxAmount: amounts.taxAmount, amount: amounts.subtotal + amounts.taxAmount, stockFactor: product.unitFactors?.[uom] ?? null };
+  }).filter((line) => line && (line.type === "product" || line.description));
+}
+
+function readPurchaseOrderEditorLines(form) {
+  return [...(form?.querySelectorAll("#order-line-items tr") || [])].map((row) => {
+    if (row.dataset.lineType) return { type: row.dataset.lineType, description: String(row.querySelector("[data-purchase-description]")?.value || "").trim() };
+    const product = salesProducts.find((item) => item.id === Number(row.querySelector("[data-purchase-product]")?.value));
+    if (!product) return null;
+    const qty = Number(row.querySelector("[data-line-qty]")?.value || 0);
+    const price = Number(row.querySelector("[data-line-price]")?.value || 0);
+    const discount = Math.max(0, Math.min(100, Number(row.querySelector("[data-line-discount]")?.value || 0)));
+    const taxId = Number(row.querySelector("[data-line-tax]")?.value || 0) || null;
+    const tax = (state.invoiceConfig.taxes || []).find((item) => item.id === taxId && item.active);
+    const amounts = calculateInvoiceLineAmounts(qty, price * (1 - discount / 100), tax);
+    return { product: product.name, sku: product.sku, uom: row.querySelector("[data-line-uom]")?.value || product.stockUom || "Piece", qty, price, priceManuallySet: row.querySelector("[data-line-price]")?.dataset.priceManuallySet === "true", discount, taxId, taxAmount: amounts.taxAmount, amount: amounts.subtotal + amounts.taxAmount };
+  }).filter((line) => line && (line.type ? line.description : line.product));
+}
+
+function persistSalesOrderEditorAutosave(form = document.querySelector("#sale-order-form")) {
+  if (!state.salesEditor || !form) return false;
+  try {
+    state.salesEditor.autosaveFields = readNamedEditorFields(form);
+    state.salesEditor.autosaveLines = readSalesOrderEditorLines(form);
+    state.salesEditor.autosaveHasLines = true;
+    state.salesEditor.customer = state.salesEditor.autosaveFields.customer?.[0]?.value || state.salesEditor.customer || "";
+    const snapshot = JSON.stringify({ kind: "sales-order", savedAt: Date.now(), page: state.page, module: state.module, editor: state.salesEditor, tab: state.salesOrderTab, taxMode: state.salesTaxMode });
+    try { localStorage.setItem(salesOrderEditorAutosaveKey, snapshot); } catch { /* Fall back to the current tab's storage. */ }
+    sessionStorage.setItem(salesOrderEditorAutosaveKey, snapshot);
+    return true;
+  } catch { return false; }
+}
+
+function persistPurchaseOrderEditorAutosave(form = document.querySelector("#order-form")) {
+  if (!state.purchaseEditor || !form || form.querySelector("#order-vendor")?.disabled) return false;
+  try {
+    state.purchaseEditor.autosaveFields = readNamedEditorFields(form);
+    state.purchaseEditor.autosaveLines = readPurchaseOrderEditorLines(form);
+    state.purchaseEditor.autosaveHasLines = true;
+    state.purchaseEditor.vendor = state.purchaseEditor.autosaveFields.vendor?.[0]?.value || state.purchaseEditor.vendor || "";
+    const snapshot = JSON.stringify({ kind: "purchase-order", savedAt: Date.now(), page: state.page, module: state.module, editor: state.purchaseEditor, tab: state.purchaseTab, taxMode: state.purchaseTaxMode, favorite: state.purchaseFavorite });
+    try { localStorage.setItem(purchaseOrderEditorAutosaveKey, snapshot); } catch { /* Fall back to the current tab's storage. */ }
+    sessionStorage.setItem(purchaseOrderEditorAutosaveKey, snapshot);
+    setPurchaseDraftBackupStatus(form, "Temporary draft backed up", "Temporary draft is backed up in this browser");
+    return true;
+  } catch (error) {
+    setPurchaseDraftBackupStatus(form, "Temporary draft backup failed", `Draft backup failed: ${error?.message || "storage unavailable"}`);
+    return false;
+  }
+}
+
+function clearSalesOrderEditorAutosave() {
+  try { localStorage.removeItem(salesOrderEditorAutosaveKey); } catch { /* Keep the current editor available in memory. */ }
+  try { sessionStorage.removeItem(salesOrderEditorAutosaveKey); } catch { /* Keep the current editor available in memory. */ }
+}
+function clearPurchaseOrderEditorAutosave() {
+  try { localStorage.removeItem(purchaseOrderEditorAutosaveKey); } catch { /* Keep the current editor available in memory. */ }
+  try { sessionStorage.removeItem(purchaseOrderEditorAutosaveKey); } catch { /* Keep the current editor available in memory. */ }
+}
+
+function restoreSalesOrderEditorAutosave() {
+  const form = document.querySelector("#sale-order-form");
+  if (!form || !state.salesEditor?.autosaveFields) return;
+  restoreNamedEditorFields(form, state.salesEditor.autosaveFields);
+  updateSaleTotal();
+}
+
+function restorePurchaseOrderEditorAutosave() {
+  const form = document.querySelector("#order-form");
+  if (!form || !state.purchaseEditor?.autosaveFields) return;
+  restoreNamedEditorFields(form, state.purchaseEditor.autosaveFields);
+  updateOrderTotal();
+  setPurchaseDraftBackupStatus(form, "Temporary draft restored", "Temporary draft restored after refresh");
+}
+
+function setPurchaseDraftBackupStatus(form, label, title) {
+  if (!form) return;
+  const status = document.querySelector("[data-action='purchase-cloud']");
+  status?.setAttribute("aria-label", label);
+  status?.setAttribute("title", title);
+}
+
+let orderEditorAutosaveTimer = 0;
+function persistActiveOrderEditorAutosave() {
+  if (state.salesEditor) persistSalesOrderEditorAutosave();
+  else if (state.purchaseEditor) persistPurchaseOrderEditorAutosave();
+}
+function queueOrderEditorAutosave() {
+  window.clearTimeout(orderEditorAutosaveTimer);
+  orderEditorAutosaveTimer = 0;
+  persistActiveOrderEditorAutosave();
+}
+
 function persistInvoiceEditorAutosave(form = document.querySelector("#invoice-form")) {
   if (!state.invoiceEditor || !form || !form.querySelector("[data-save-invoice]")) return false;
-  const fields = {};
-  [...form.elements].filter((control) => control.name).forEach((control) => {
-    const values = fields[control.name] || (fields[control.name] = []);
-    values.push({ value: String(control.value ?? ""), ...(typeof control.checked === "boolean" ? { checked: control.checked } : {}) });
-  });
-  state.invoiceEditor.kind = form.dataset.kind || state.invoiceEditor.kind || invoiceKindForPage();
-  state.invoiceEditor.autosaveFields = fields;
-  state.invoiceEditor.autosaveLines = readInvoiceEditorLines(form);
-  state.invoiceEditor.autosaveHasLines = true;
-  state.invoiceEditor.autosaveJournalItems = form.dataset.kind === "out_refund" ? readCreditNoteJournalItems(form) : [];
   try {
-    sessionStorage.setItem(invoiceEditorAutosaveKey, JSON.stringify({
-      page: state.page, module: state.module, editor: state.invoiceEditor, invoiceTab: state.invoiceTab,
-    }));
+    const fields = readNamedEditorFields(form);
+    state.invoiceEditor.kind = form.dataset.kind || state.invoiceEditor.kind || invoiceKindForPage();
+    state.invoiceEditor.autosaveFields = fields;
+    state.invoiceEditor.autosaveLines = readInvoiceEditorLines(form);
+    state.invoiceEditor.autosaveHasLines = true;
+    state.invoiceEditor.autosaveJournalItems = form.dataset.kind === "out_refund" ? readCreditNoteJournalItems(form) : [];
+    const snapshot = JSON.stringify({
+      savedAt: Date.now(), page: state.page, module: state.module, editor: state.invoiceEditor, invoiceTab: state.invoiceTab,
+    });
+    try { localStorage.setItem(invoiceEditorAutosaveKey, snapshot); } catch { /* Fall back to the current tab's storage. */ }
+    sessionStorage.setItem(invoiceEditorAutosaveKey, snapshot);
     return true;
   } catch { return false; }
 }
@@ -11837,7 +14150,7 @@ function openInvoiceModal(invoiceId = null, options = {}) {
   clearInvoiceEditorAutosave();
   const record = invoiceId ? state.invoices.find((invoice) => invoice.id === Number(invoiceId)) : null;
   state.invoicePaymentEditor = null;
-  state.invoiceEditor = record ? { id: record.id, contactId: record.contactId || null, returnPage: state.page } : {
+  state.invoiceEditor = record ? { id: record.id, contactId: record.contactId || null, returnPage: options.returnPage || state.page } : {
     kind: options.kind || invoiceKindForPage(), lines: options.lines || [], partner: options.partner || "", contactId: options.contactId || null, origin: options.origin || "", sourceId: options.sourceId || "", purchaseOrderId: options.purchaseOrderId || "", title: options.title || "", returnPage: options.returnPage || state.page,
   };
   state.invoiceTab = "invoice-lines";
@@ -11858,23 +14171,135 @@ function createVendorBillFromPurchaseOrder(orderId) {
     render();
     return;
   }
-  const lines = (order.lines || []).filter((line) => !line.type).map((line) => {
-    const product = salesProducts.find((item) => item.sku === line.sku || item.name === line.product);
-    return { product: product?.name || line.product, sku: product?.sku || line.sku, description: product?.name || line.product, uom: line.uom || product?.stockUom || "Piece", qty: Number(line.qty) || 0, price: Number(line.price) || 0, discount: Number(line.discount || 0), taxId: line.taxId || product?.purchaseTaxId || null, stockFactor: product ? purchaseUnitFactor(product, line.uom || product.stockUom) : null };
-  });
+  if (!purchaseOrderQualityPassed(order)) { showToast("Complete and pass the Purchase Order Quality Check before creating or confirming its vendor bill."); return; }
+  const lines = purchaseOrderInvoiceLines(order);
   if (!lines.length) { showToast("Add purchase order product lines before creating a vendor bill."); return; }
   setPage("invoice-vendor-bills");
   openInvoiceModal(null, { kind: "in_invoice", partner: order.vendor, contactId: order.vendorContactId || null, origin: order.vendorReference || "", purchaseOrderId: order.id, lines, returnPage });
 }
 
-function openPaymentModal(invoiceId = null) {
+function openPurchaseBillMatchingModal(orderId, billLines = null) {
+  const order = purchaseOrders.find((item) => Number(item.id) === Number(orderId));
+  if (!order) { showToast("Select a Purchase Order to review its bill matching."); return; }
+  const lines = billLines || (state.invoiceEditor?.id
+    ? state.invoices.find((item) => Number(item.id) === Number(state.invoiceEditor.id))?.lines || []
+    : state.invoiceEditor?.lines || []);
+  const rows = (order.lines || []).filter((line) => !line.type).map((line) => {
+    const key = String(line.sku || line.product || "").trim().toLowerCase();
+    const matched = lines.filter((item) => String(item.sku || item.product || "").trim().toLowerCase() === key);
+    const billedQty = matched.reduce((sum, item) => sum + Number(item.qty || 0), 0);
+    const billedPrice = billedQty ? matched.reduce((sum, item) => sum + Number(item.qty || 0) * Number(item.price || 0), 0) / billedQty : 0;
+    const orderQty = Number(line.qty || 0);
+    const orderPrice = Number(line.price || 0);
+    const quantityOk = Math.abs(billedQty - orderQty) < 0.0001;
+    const priceOk = Math.abs(billedPrice - orderPrice) < 0.005;
+    const status = quantityOk && priceOk ? "Matched" : billedQty ? "Review" : "Missing";
+    return `<tr><td><strong>${escapeHtml(line.product || line.sku || "Product")}</strong><small>${escapeHtml(line.sku || "")}</small></td><td>${Number(orderQty).toLocaleString("en-US", { maximumFractionDigits: 3 })} ${escapeHtml(line.uom || "")}</td><td>${billedQty.toLocaleString("en-US", { maximumFractionDigits: 3 })} ${escapeHtml(line.uom || "")}</td><td class="money-cell">${salesCurrency(orderPrice)}</td><td class="money-cell">${salesCurrency(billedPrice)}</td><td><span class="status-pill ${status === "Matched" ? "purchase" : "approval"}">${status}</span></td></tr>`;
+  }).join("");
+  const percent = purchaseBillMatchPercent(order, lines);
+  openModal(`<header class="modal-header"><div><h2>PO Matching · ${escapeHtml(purchaseOrderDisplayRef(order))}</h2><p>${escapeHtml(order.vendor || "Vendor")} · ${percent}% of purchase value matched</p></div><button class="modal-close" type="button" data-action="close-modal" aria-label="Close">×</button></header><div class="modal-body purchase-bill-matching"><div class="purchase-bill-matching-meter"><span style="width:${percent}%"></span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Product</th><th>Ordered</th><th>Billed</th><th class="money-cell">PO Unit Price · BDT</th><th class="money-cell">Bill Unit Price · BDT</th><th>Match</th></tr></thead><tbody>${rows || `<tr><td colspan="6">No product lines on this Purchase Order.</td></tr>`}</tbody></table></div><p class="form-hint">Compare the vendor bill with the confirmed order. Confirming a linked bill still requires the order receipt and a passed Quality Check.</p></div><footer class="modal-footer"><button class="action-button secondary" type="button" data-action="close-modal">Close</button></footer>`, true);
+}
+
+function openPurchaseQualityCheck(orderId) {
+  const order = purchaseOrders.find((item) => Number(item.id) === Number(orderId));
+  if (!order || order.status !== "Purchase Order") { showToast("Confirm the Purchase Order before running Quality Check."); return; }
+  const qualityLines = purchaseOrderQualityLines(order);
+  if (!qualityLines.length) { showToast("This order has no inventory goods that require a quality check."); return; }
+  if (purchaseOrderQualityPassed(order)) { showToast("This Purchase Order has already passed Quality Check; its confirmed receipt quantities are in Inventory and the vendor bill is enabled."); return; }
+  if (!purchaseOrderFullyReceived(order)) { showToast("Confirm receipts for every goods line before running Quality Check."); return; }
+  const latestReceipt = [...state.purchaseReceipts].filter((receipt) => Number(receipt.orderId) === Number(order.id) && receipt.status === "Done").sort((a, b) => Number(b.id) - Number(a.id))[0];
+  if (!latestReceipt) { showToast("Confirm a receipt before opening Quality Check."); return; }
+  const returnPage = state.purchaseEditor?.returnPage || state.receiptEditor?.returnPage || "orders";
+  state.purchaseEditor = null;
+  state.receiptEditor = { orderId: order.id, id: latestReceipt.id, returnPage };
+  state.receiptTab = "quality-check";
+  closeModal();
+  persistLastRoute({ historyMode: "replace" });
+  render();
+}
+
+function savePurchaseQualityCheck() {
+  const form = document.querySelector("#purchase-quality-check-form");
+  const order = purchaseOrders.find((item) => Number(item.id) === Number(form?.dataset.orderId));
+  if (!form || !order || order.status !== "Purchase Order") { showToast("This Quality Check is no longer linked to an active Purchase Order."); return; }
+  if (!purchaseOrderFullyReceived(order)) { showToast("The receipt quantities changed. Validate all goods before recording Quality Check."); return; }
+  const lines = purchaseOrderQualityLines(order).map((line) => ({
+    sku: line.sku,
+    product: line.product,
+    unit: line.unit,
+    receivedQty: line.receivedQty,
+    result: String([...form.querySelectorAll("[data-quality-result]")].find((input) => input.dataset.qualityResult === String(line.sku))?.value || ""),
+    note: String([...form.querySelectorAll("[data-quality-note]")].find((input) => input.dataset.qualityNote === String(line.sku))?.value || "").trim(),
+  }));
+  if (!lines.length || lines.some((line) => !["Pass", "Fail"].includes(line.result))) { showToast("Choose Pass or Fail for every received product line."); return; }
+  if (lines.some((line) => line.result === "Fail" && !line.note)) { showToast("Add an inspection note for every failed line."); return; }
+  const previous = order.qualityCheck;
+  const status = lines.every((line) => line.result === "Pass") ? "Passed" : "Failed";
+  const receiptSnapshot = state.purchaseReceipts.map((receipt) => ({ ...receipt, lines: (receipt.lines || []).map((line) => ({ ...line })) }));
+  const inventoryBefore = status === "Passed" ? inventorySnapshot() : null;
+  order.qualityCheck = { status, signature: purchaseOrderQualitySignature(order), checkedAt: new Date().toISOString(), checkedBy: state.userProfile?.name || "Purchase User", lines };
+  if (status === "Passed") {
+    for (const receipt of state.purchaseReceipts.filter((item) => Number(item.orderId) === Number(order.id) && item.status === "Done" && item.stockPosted === false)) {
+      for (const line of receipt.lines || []) {
+        const product = salesProducts.find((item) => item.sku === line.sku);
+        const factor = product ? purchaseUnitFactor(product, line.uom || product.stockUom) : null;
+        if (!product || !factor || !inventoryAdjustQtyAt(product, receipt.destination || "WH/Stock", Number(line.qty || 0) * factor)) {
+          inventoryRestore(inventoryBefore);
+          order.qualityCheck = previous;
+          showToast(`${line.product || "A product"}: stock could not be released after Quality Check.`);
+          return;
+        }
+      }
+      receipt.stockPosted = true;
+      receipt.stockReleasedDate = inputLocalDate();
+    }
+    if (!inventoryCommit(inventoryBefore, { notify: false })) { order.qualityCheck = previous; state.purchaseReceipts.splice(0, state.purchaseReceipts.length, ...receiptSnapshot); showToast("Inventory could not be saved. The Quality Check was rolled back."); return; }
+  }
+  if ((status === "Passed" && !persistPurchaseReceipts()) || !persistPurchaseOrders()) {
+    if (inventoryBefore) inventoryRestore(inventoryBefore);
+    state.purchaseReceipts.splice(0, state.purchaseReceipts.length, ...receiptSnapshot);
+    order.qualityCheck = previous;
+    try {
+      localStorage.setItem("odooFmcgPurchaseReceipts", JSON.stringify(state.purchaseReceipts));
+      localStorage.setItem("odooFmcgPurchaseOrders", JSON.stringify(purchaseOrders));
+    } catch { /* Keep the in-memory rollback if browser storage is unavailable. */ }
+    return;
+  }
+  const returnPage = state.receiptEditor?.returnPage || form.dataset.returnPage || "orders";
+  state.receiptEditor = null;
+  if (state.module !== "purchase" || state.page !== "orders") setPage("orders", { module: "purchase" });
+  state.purchaseEditor = { id: order.id, returnPage };
+  state.purchaseTab = "products";
+  persistLastRoute({ historyMode: "replace" });
+  render();
+  showToast(status === "Passed" ? "Quality Check passed. The vendor bill can now be created and confirmed; receipt stock was posted to Inventory when each receipt was confirmed." : "Quality Check failed. Vendor bill confirmation is blocked until all lines pass; already confirmed receipt quantities remain in Inventory.");
+}
+
+function openPurchaseVendorBill(invoiceId, returnPage = "orders") {
+  const bill = state.invoices.find((item) => Number(item.id) === Number(invoiceId) && item.kind === "in_invoice");
+  if (!bill) { showToast("The linked vendor bill is no longer available."); return; }
+  setPage("invoice-vendor-bills");
+  openInvoiceModal(bill.id, { returnPage });
+}
+
+function openLockedPurchaseBillForPrint(invoice) {
+  if (!invoice || invoice.kind !== "in_invoice" || invoice.status === "Draft") return;
+  setPage("invoice-vendor-bills", { module: "invoicing" });
+  openInvoiceModal(invoice.id, { returnPage: "invoice-vendor-bills" });
+  showToast(`${invoice.ref} confirmed and locked. The final bill print dialog is opening.`);
+  window.setTimeout(() => {
+    if (Number(state.invoiceEditor?.id) === Number(invoice.id)) openInvoiceDocumentPreview({ autoPrint: true });
+  }, 80);
+}
+
+function openPaymentModal(invoiceId = null, paymentMode = "standard") {
   const invoice = invoiceId ? state.invoices.find((row) => row.id === Number(invoiceId)) : null;
   if (invoice && !["Posted", "Partial", "Overdue"].includes(invoice.status)) { showToast("Post this invoice or bill before registering a payment."); return; }
   const vendor = invoice ? invoice.kind.startsWith("in_") : ["invoice-vendor-payments", "accounting-vendor-payments"].includes(state.page);
   const returnPage = state.page.startsWith("accounting-") ? state.page : "";
   clearInvoiceEditorAutosave();
   state.invoiceEditor = null;
-  state.invoicePaymentEditor = { invoiceId: invoice?.id || null, vendor, returnPage };
+  state.invoicePaymentEditor = { invoiceId: invoice?.id || null, vendor, returnPage, paymentMode: ["partial", "full"].includes(paymentMode) ? paymentMode : "standard" };
   render();
 }
 
@@ -11882,6 +14307,7 @@ function renderInvoicePaymentPage() {
   const editor = state.invoicePaymentEditor || {};
   const invoice = state.invoices.find((row) => row.id === Number(editor.invoiceId)) || null;
   const vendor = invoice ? invoice.kind.startsWith("in_") : Boolean(editor.vendor);
+  const paymentMode = ["partial", "full"].includes(editor.paymentMode) ? editor.paymentMode : "standard";
   const paymentContact = accountingContactForPartner(invoice?.partner, invoice?.contactId || editor.contactId);
   const candidates = state.invoices.filter((row) => row.kind.startsWith(vendor ? "in_" : "out_") && Number(row.amountDue) > 0 && ["Posted", "Partial", "Overdue"].includes(row.status));
   const paymentJournals = accountingUsableJournals().filter((journal) => ["cash", "bank", "card"].includes(journal.type));
@@ -11898,8 +14324,20 @@ function renderInvoicePaymentPage() {
   const selectedMethod = vendor ? paymentContact?.vendorPaymentMethod || "Manual" : "Manual";
   const preferredJournalType = /bank|cheque|mobile|bKash|Nagad/i.test(selectedMethod) ? "bank" : "cash";
   const selectedJournal = paymentJournals.find((journal) => journal.type === preferredJournalType) || paymentJournals[0];
-  const title = vendor ? "Register Vendor Payment" : "Register Customer Receipt";
-  return `<section class="sales-document-page erp-finance-record-page"><div class="sales-document-toolbar"><div class="sales-document-title"><button type="button" class="action-button" data-invoice-editor-action="discard">${escapeHtml(pageLabels[state.page] || "Accounting")}</button><div><button type="button" class="sales-breadcrumb" data-invoice-editor-action="discard">${escapeHtml(pageLabels[state.page] || "Accounting")}</button><h1>${title}</h1><small>Payment · BDT</small></div></div><button type="button" class="soft-icon-button" data-invoice-editor-action="discard" aria-label="Close">×</button></div><div class="sales-document-actionbar"><div class="sales-document-buttons"><button type="submit" form="invoice-payment-form" class="action-button">Register Payment</button><button type="button" class="action-button secondary" data-invoice-editor-action="discard">Discard</button></div><div class="sales-statusbar invoice-statusbar"><span class="is-current">Draft</span><span>Posted</span></div></div><div class="erp-finance-form-layout"><main><form id="invoice-payment-form" data-vendor="${vendor}" data-return-page="${escapeHtml(editor.returnPage || state.page)}"><article class="sales-document-card"><header class="sales-document-heading"><div><span class="settings-eyebrow">${vendor ? "SUPPLIER PAYMENT" : "CUSTOMER RECEIPT"}</span><h2>${title}</h2></div><span class="sales-currency-tag">Bangladesh · BDT ৳</span></header><section class="sales-document-fields"><div class="sales-field-main"><div class="sales-other-info-grid">${choice}<div class="field"><label>Payment Date</label><input name="date" type="date" value="${inputLocalDate()}" required></div><div class="field"><label>Amount · BDT</label><input name="amount" type="number" min="0.01" step="0.01" value="${invoice ? Number(invoice.amountDue).toFixed(2) : ""}" required></div><div class="field"><label>Journal</label><select name="journal">${paymentJournals.map((journal) => `<option value="${escapeHtml(journal.name)}" ${journal.name === selectedJournal?.name ? "selected" : ""}>${escapeHtml(journal.name)}</option>`).join("")}</select></div><div class="field"><label>${vendor ? "Payment Method" : "Receipt Method"}</label><select name="method">${paymentMethodOptions.map((method) => `<option value="${escapeHtml(method)}" ${method === selectedMethod ? "selected" : ""}>${escapeHtml(method)}</option>`).join("")}</select></div>${vendor ? `<div class="field"><label>Recipient Bank</label><select name="recipientBank"><option value="">${bankOptions.length ? "Select a bank account" : "No bank account configured"}</option>${bankOptions.map((bank) => `<option value="${escapeHtml(bank)}" ${bank === selectedBank ? "selected" : ""}>${escapeHtml(bank)}</option>`).join("")}</select></div>` : ""}<div class="field"><label>Payment Reference</label><input name="reference" placeholder="Receipt / bank transaction reference"></div></div></div><div class="sales-field-side"><div class="erp-payment-summary"><span>Open balance</span><strong>${salesCurrency(invoice?.amountDue || 0)}</strong><span>Payment reduces ${vendor ? "Accounts Payable" : "Accounts Receivable"}.</span></div></div></section><section class="sales-tab-panel is-active"><p class="erp-accounting-explainer">Registering the payment updates the linked invoice balance and creates a payment line in Accounting. Use Reconcile after matching the bank or cash statement.</p></section><footer class="sales-document-footer"><div class="sales-document-note">The invoice, partner balance and payment journal share the same local accounting records.</div><div class="sales-document-buttons"><button type="button" class="action-button secondary" data-invoice-editor-action="discard">Discard</button><button type="submit" class="action-button">Register Payment</button></div></footer></article></form></main><aside class="erp-finance-chatter"><div class="erp-chatter-actions"><button type="button" class="action-button">Send message</button><button type="button" class="action-button secondary">Log note</button><button type="button" class="action-button secondary">Activity</button></div><div class="erp-chatter-entry"><span>${escapeHtml(initials(state.userProfile.name))}</span><div><strong>${escapeHtml(state.userProfile.name)}</strong><p>Creating a new payment...</p></div></div></aside></div></section>`;
+  const title = vendor ? paymentMode === "partial" ? "Partial Vendor Payment" : "Register Vendor Payment" : "Register Customer Receipt";
+  const registerLabel = paymentMode === "partial" ? "Register Partial Payment" : "Register Payment";
+  const amountValue = invoice ? paymentMode === "partial" ? "" : Number(invoice.amountDue).toFixed(2) : "";
+  const amountHint = paymentMode === "partial"
+    ? `<small class="payment-mode-hint">Enter an amount below the open balance. The remainder stays payable to this supplier.</small>`
+    : vendor && invoice
+      ? `<small class="payment-mode-hint">Enter any amount up to the open balance. Any remainder stays payable to this supplier.</small>`
+      : "";
+  const toolbarMarkup = `<div class="sales-document-toolbar"><div class="sales-document-title"><button type="button" class="action-button" data-invoice-editor-action="discard">${escapeHtml(pageLabels[state.page] || "Accounting")}</button><div><button type="button" class="sales-breadcrumb" data-invoice-editor-action="discard">${escapeHtml(pageLabels[state.page] || "Accounting")}</button><h1>${title}</h1><small>Payment · BDT</small></div></div><button type="button" class="soft-icon-button" data-invoice-editor-action="discard" aria-label="Close">×</button></div>`;
+  const actionMarkup = `<button type="submit" form="invoice-payment-form" class="action-button">${registerLabel}</button><button type="button" class="action-button secondary" data-invoice-editor-action="discard">Discard</button>`;
+  const statusMarkup = `<div class="sales-statusbar invoice-statusbar"><span class="is-current">Draft</span><span>Posted</span></div>`;
+  const formMarkup = `<main><form id="invoice-payment-form" data-vendor="${vendor}" data-payment-mode="${paymentMode}" data-return-page="${escapeHtml(editor.returnPage || state.page)}"><article class="sales-document-card"><header class="sales-document-heading"><div><span class="settings-eyebrow">${vendor ? "SUPPLIER PAYMENT" : "CUSTOMER RECEIPT"}</span><h2>${title}</h2></div><span class="sales-currency-tag">Bangladesh · BDT ৳</span></header><section class="sales-document-fields erp-payment-fields"><div class="sales-field-main"><div class="sales-other-info-grid">${choice}<div class="field"><label>Payment Date</label><input name="date" type="date" value="${inputLocalDate()}" required></div><div class="field"><label>Amount · BDT</label><input name="amount" type="number" min="0.01" ${invoice ? `max="${Number(invoice.amountDue || 0).toFixed(2)}"` : ""} step="0.01" value="${amountValue}" ${paymentMode === "full" && invoice ? "readonly" : ""} required>${amountHint}</div><div class="field"><label>Journal</label><select name="journal">${paymentJournals.map((journal) => `<option value="${escapeHtml(journal.name)}" ${journal.name === selectedJournal?.name ? "selected" : ""}>${escapeHtml(journal.name)}</option>`).join("")}</select></div><div class="field"><label>${vendor ? "Payment Method" : "Receipt Method"}</label><select name="method">${paymentMethodOptions.map((method) => `<option value="${escapeHtml(method)}" ${method === selectedMethod ? "selected" : ""}>${escapeHtml(method)}</option>`).join("")}</select></div>${vendor ? `<div class="field"><label>Recipient Bank</label><select name="recipientBank"><option value="">${bankOptions.length ? "Select a bank account" : "No bank account configured"}</option>${bankOptions.map((bank) => `<option value="${escapeHtml(bank)}" ${bank === selectedBank ? "selected" : ""}>${escapeHtml(bank)}</option>`).join("")}</select></div>` : ""}<div class="field"><label>Payment Reference</label><input name="reference" placeholder="Receipt / bank transaction reference"></div></div></div><div class="sales-field-side"><div class="erp-payment-summary"><span>Open balance</span><strong>${salesCurrency(invoice?.amountDue || 0)}</strong><span>Payment reduces ${vendor ? "Accounts Payable" : "Accounts Receivable"}.</span></div></div></section><section class="sales-tab-panel is-active"><p class="erp-accounting-explainer">Registering the payment updates the linked invoice balance and creates a payment line in Accounting. Use Reconcile after matching the bank or cash statement.</p></section><footer class="sales-document-footer"><div class="sales-document-note">The invoice, partner balance and payment journal share the same local accounting records.</div><div class="sales-document-buttons"><button type="button" class="action-button secondary" data-invoice-editor-action="discard">Discard</button><button type="submit" class="action-button">${registerLabel}</button></div></footer></article></form></main>`;
+  const chatterMarkup = `<aside class="erp-finance-chatter">${renderChatterActions()}<div class="erp-chatter-entry"><span>${escapeHtml(initials(state.userProfile.name))}</span><div><strong>${escapeHtml(state.userProfile.name)}</strong><p>Creating a new payment...</p></div></div></aside>`;
+  return renderSharedBusinessRecordTemplate({ shellClass: "erp-finance-record-page erp-payment-record-page", toolbarMarkup, actionMarkup, statusMarkup, formMarkup, chatterMarkup });
 }
 
 function openInvoiceExpenseModal() {
@@ -11917,7 +14355,12 @@ function openInvoiceConfigModal(page) {
 }
 
 function openInvoiceUploadModal() {
-  openModal(`<header class="modal-header"><div><h2>Upload Vendor Bill</h2><p>Choose a PDF or image for local review.</p></div><button class="modal-close" type="button" data-action="close-modal">×</button></header><div class="modal-body"><div class="upload-drop"><strong>Select a supplier invoice</strong><span>PDF, JPG, PNG, or CSV · file remains in this browser session</span><input id="invoice-upload-file" type="file" accept=".pdf,.jpg,.jpeg,.png,.csv,application/pdf,image/*,text/csv"></div><div class="sales-tax-note compact"><strong>OCR and vendor-bill posting are not connected.</strong><p>After selecting a file, review the source document and enter the bill manually in Vendors → Bills.</p></div></div><footer class="modal-footer"><button class="action-button secondary" type="button" data-action="close-modal">Close</button><button class="action-button" type="button" data-module-page="invoice-vendor-bills">Create Bill Manually</button></footer>`, true);
+  const customerInvoice = ["invoice-customer-invoices", "accounting-invoices"].includes(state.page);
+  const documentName = customerInvoice ? "Customer Invoice" : "Vendor Bill";
+  const partyName = customerInvoice ? "customer" : "supplier";
+  const targetPage = customerInvoice ? "invoice-customer-invoices" : "invoice-vendor-bills";
+  const targetAction = customerInvoice ? "Create Customer Invoice Manually" : "Create Bill Manually";
+  openModal(`<header class="modal-header"><div><h2>Upload ${documentName}</h2><p>Choose a PDF or image for local review.</p></div><button class="modal-close" type="button" data-action="close-modal">×</button></header><div class="modal-body"><div class="upload-drop"><strong>Select a ${partyName} invoice</strong><span>PDF, JPG, PNG, or CSV · file remains in this browser session</span><input id="invoice-upload-file" type="file" accept=".pdf,.jpg,.jpeg,.png,.csv,application/pdf,image/*,text/csv"></div><div class="sales-tax-note compact"><strong>Document extraction and posting are not connected.</strong><p>After selecting a file, review it and enter the ${customerInvoice ? "customer invoice" : "bill"} manually.</p></div></div><footer class="modal-footer"><button class="action-button secondary" type="button" data-action="close-modal">Close</button><button class="action-button" type="button" data-module-page="${targetPage}">${targetAction}</button></footer>`, true);
 }
 
 function orderLineMarkup() {
@@ -11925,8 +14368,11 @@ function orderLineMarkup() {
 }
 
 function updateOrderTotal() {
+  applySharedOrderLineLayout(pageContent);
   let subtotal = 0;
   let taxTotal = 0;
+  let discountTotal = 0;
+  const appliedTaxRates = new Set();
   const form = document.querySelector("#order-form");
   if (!form) return 0;
   form.querySelectorAll(".purchase-line").forEach((line) => {
@@ -11935,11 +14381,13 @@ function updateOrderTotal() {
     const discount = Math.max(0, Math.min(100, Number(line.querySelector("[data-line-discount]")?.value || 0)));
     const taxId = Number(line.querySelector("[data-line-tax]")?.value || 0);
     const tax = (state.invoiceConfig.taxes || []).find((item) => item.id === taxId && item.active);
+    if (tax && Number(tax.rate) > 0) appliedTaxRates.add(Number(tax.rate));
     const netPrice = price * (1 - discount / 100);
+    discountTotal += Math.max(0, qty) * Math.max(0, price) * Math.max(0, Math.min(100, discount)) / 100;
     const amounts = calculateInvoiceLineAmounts(qty, netPrice, tax);
     subtotal += amounts.subtotal;
     taxTotal += amounts.taxAmount;
-    const cell = line.querySelector(".line-subtotal");
+    const cell = line.querySelector(".purchase-line-subtotal");
     if (cell) cell.textContent = salesCurrency(state.purchaseTaxMode === "included" ? amounts.subtotal + amounts.taxAmount : amounts.subtotal);
     const product = salesProducts.find((item) => Number(item.id) === Number(line.querySelector("[data-purchase-product]")?.value));
     const variant = line.querySelector(".sale-product-variant-cell");
@@ -11982,16 +14430,26 @@ function updateOrderTotal() {
       }
     }
   });
-  const total = subtotal + taxTotal;
-  const subtotalNode = form.querySelector("#order-subtotal");
-  const taxNode = form.querySelector("#order-tax-total");
+  const rawDiscountRate = Number(form.querySelector('[name="purchaseDiscountRate"]')?.value ?? state.settings.purchaseDiscountRate ?? 5);
+  const purchaseDiscountRate = Math.max(0, Math.min(100, Number.isFinite(rawDiscountRate) ? rawDiscountRate : 5));
+  const purchaseDiscountAmount = subtotal * purchaseDiscountRate / 100;
+  const total = subtotal + taxTotal - purchaseDiscountAmount;
   const totalNode = form.querySelector("#order-total");
-  const taxRow = form.querySelector("[data-purchase-tax-row]");
-  if (subtotalNode) subtotalNode.textContent = salesCurrency(subtotal);
-  if (taxNode) taxNode.textContent = salesCurrency(taxTotal);
+  const amountInWordsNode = form.querySelector("[data-order-total-words]");
+  const discountNode = form.querySelector("[data-discount-commission-amount]");
+  const purchaseDiscountNode = form.querySelector("[data-purchase-discount-amount]");
+  const discountRateInput = form.querySelector("[data-purchase-discount-rate]");
+  if (discountRateInput && Number(discountRateInput.value) !== purchaseDiscountRate) discountRateInput.value = String(purchaseDiscountRate);
   if (totalNode) totalNode.textContent = salesCurrency(total);
-  taxRow?.classList.toggle("is-hidden", taxTotal <= 0);
-  return { taxExcluded: subtotal, taxAmount: taxTotal, total };
+  if (amountInWordsNode) amountInWordsNode.textContent = salesAmountInWords(total);
+  if (discountNode) discountNode.textContent = salesCurrency(discountTotal);
+  if (purchaseDiscountNode) purchaseDiscountNode.textContent = salesCurrency(purchaseDiscountAmount);
+  document.querySelectorAll("[data-purchase-discount-visibility]").forEach((toggle) => {
+    const label = toggle.closest("label")?.querySelector("span");
+    if (label) label.textContent = `Discount (${purchaseDiscountRate.toLocaleString("en-US", { maximumFractionDigits: 2 })}%)`;
+  });
+  syncDiscountCommissionSummary(form);
+  return { taxExcluded: subtotal, taxAmount: taxTotal, purchaseDiscountRate, purchaseDiscountAmount, total };
 }
 
 function savePurchaseOrder(action) {
@@ -12001,9 +14459,9 @@ function savePurchaseOrder(action) {
   const vendor = String(data.get("vendor") || "").trim();
   const registeredSupplier = purchaseSupplierOptions({ includeUnapproved: true })
     .find((supplier) => supplier.name.toLocaleLowerCase() === vendor.toLocaleLowerCase()) || null;
-  if (action !== "cancel" && !vendor) { document.querySelector("#order-vendor")?.focus(); showToast("Choose a vendor before saving this RFQ."); return; }
+  if (action !== "cancel" && !vendor) { document.querySelector("#order-vendor")?.focus(); showToast("Choose a vendor before confirming this Purchase Order."); return; }
   if (action !== "cancel") {
-    if (!registeredSupplier || !isSupplierApproved(registeredSupplier)) { document.querySelector("#order-vendor")?.focus(); showToast("Choose an approved supplier from Contacts before saving this RFQ."); return; }
+    if (!registeredSupplier || !isSupplierApproved(registeredSupplier)) { document.querySelector("#order-vendor")?.focus(); showToast("Choose an approved supplier from Contacts before confirming this Purchase Order."); return; }
   }
   const lines = [...form.querySelectorAll("#order-line-items tr")].map((row) => {
     if (row.dataset.lineType) return { type: row.dataset.lineType, description: String(row.querySelector("[data-purchase-description]")?.value || "").trim() };
@@ -12022,20 +14480,22 @@ function savePurchaseOrder(action) {
   const previous = purchaseOrders.find((item) => item.id === Number(state.purchaseEditor?.id)) || null;
   const previousSnapshot = previous ? { ...previous, lines: (previous.lines || []).map((line) => ({ ...line })) } : null;
   const editorSupplierMatches = String(state.purchaseEditor?.vendor || "").toLowerCase() === vendor.toLowerCase();
-  if (action === "cancel" && !previous) { state.purchaseEditor = null; render(); return; }
+  if (action === "cancel" && !previous) { clearPurchaseOrderEditorAutosave(); state.purchaseEditor = null; persistLastRoute({ historyMode: "replace" }); render(); return; }
   if (action === "cancel" && previous) {
     const oldStatus = previous.status;
     previous.status = "Cancelled";
     if (!persistPurchaseOrders()) { previous.status = oldStatus; return; }
+    clearPurchaseOrderEditorAutosave();
     state.purchaseEditor = { id: previous.id, returnPage: state.purchaseEditor?.returnPage || state.page };
     render(); showToast("Purchase Order cancelled."); return;
   }
-  const nextStatus = action === "send" ? "RFQ Sent" : action === "confirm" ? "Purchase Order" : action === "cancel" ? "Cancelled" : previous?.status || "RFQ";
+  const nextStatus = action === "confirm" ? "Purchase Order" : action === "cancel" ? "Cancelled" : previous?.status || "Draft";
   const sequence = purchaseOrders.reduce((max, item) => Math.max(max, Number(String(item.ref || "").replace(/\D/g, "")) || 0), 0) + 1;
-  const ref = previous?.ref || `RFQ${String(sequence).padStart(4, "0")}`;
+  const priorRef = previous?.ref || `PO${String(sequence).padStart(4, "0")}`;
+  const ref = priorRef.replace(/^RFQ(?=\d)/i, "PO");
   const record = {
     ...(previous || {}), id: previous?.id || Date.now(), ref, vendor: vendor || previous?.vendor || "", vendorContactId: registeredSupplier?.contactId || (editorSupplierMatches ? state.purchaseEditor?.vendorContactId : null) || state.contacts.find((item) => contactHasSupplierRole(item) && String(item.name || "").toLowerCase() === vendor.toLowerCase())?.id || (String(previous?.vendor || "").toLowerCase() === vendor.toLowerCase() ? previous?.vendorContactId : null) || null,
-    vendorReference: String(data.get("vendorReference") || "").trim(), agreement: String(data.get("agreement") || "").trim(), buyer: String(data.get("buyer") || state.userProfile.login || "purchase3").trim(),
+    vendorReference: String(data.get("vendorReference") || "").trim(), buyer: String(data.get("buyer") || state.userProfile.login || "purchase3").trim(),
     createdAt: previous?.createdAt || new Date().toISOString(),
     confirmedAt: action === "confirm" ? (previous?.confirmedAt || new Date().toISOString()) : (previous?.confirmedAt || ""),
     deadlineDate: String(data.get("deadlineDate") || ""), deadline: purchaseDeadlineLabel(data.get("deadlineDate")), expectedArrival: String(data.get("expectedArrival") || ""),
@@ -12043,7 +14503,7 @@ function savePurchaseOrder(action) {
     company: String(data.get("company") || "Arafat Chemica"), currency: "BDT", destination: String(data.get("destination") || "Arafat Chemica: Receipts"),
     sourceDocument: String(data.get("sourceDocument") || ""), incoterm: String(data.get("incoterm") || ""), favorite: state.purchaseFavorite,
     notes: String(data.get("notes") || ""), terms: String(data.get("terms") || ""), lines,
-    taxExcluded: sums.taxExcluded, taxAmount: sums.taxAmount, total: sums.total, status: nextStatus,
+    taxExcluded: sums.taxExcluded, taxAmount: sums.taxAmount, purchaseDiscountRate: sums.purchaseDiscountRate, purchaseDiscountAmount: sums.purchaseDiscountAmount, total: sums.total, status: nextStatus,
     dateRank: previous?.dateRank ?? 3, activity: previous?.activity || "", late: false,
   };
   if (previous) Object.assign(previous, record); else purchaseOrders.push(record);
@@ -12056,9 +14516,15 @@ function savePurchaseOrder(action) {
     state.purchaseProductCart = [];
     persistPurchaseProductCart();
   }
-  state.purchaseEditor = { id: record.id, returnPage: state.purchaseEditor?.returnPage || state.page };
+  clearPurchaseOrderEditorAutosave();
+  const returnPage = state.purchaseEditor?.returnPage || state.page;
+  state.purchaseEditor = { id: record.id, returnPage };
+  persistLastRoute({ historyMode: "replace" });
+  const hasReceivableGoods = record.lines.some((line) => !line.type && line.sku && inventoryStockProductType(salesProducts.find((product) => product.sku === line.sku)) === "Goods");
   render();
-  showToast(action === "send" ? "RFQ sent to the selected supplier." : action === "confirm" ? "Purchase Order confirmed." : action === "cancel" ? "Purchase Order cancelled." : "RFQ saved as draft.");
+  showToast(action === "confirm"
+    ? hasReceivableGoods ? "Purchase Order confirmed. Select Receive Products to enter the quantity delivered and post it to Inventory." : "Purchase Order confirmed."
+    : action === "cancel" ? "Purchase Order cancelled." : "Purchase Order saved as draft.");
 }
 
 function createCategoryModal() {
@@ -12084,7 +14550,7 @@ function openPackRuleModal() {
 }
 
 function openUploadModal() {
-  openModal(`<header class="modal-header"><div><h2>Import Purchase Requests</h2><p>Upload a CSV file to add demo records to this session.</p></div><button class="modal-close" type="button" data-action="close-modal">×</button></header><div class="modal-body"><div class="upload-drop"><strong>Choose a CSV file</strong><span>Expected columns: Reference, Vendor, Buyer, Deadline, Total, Status</span><input id="upload-file" type="file" accept=".csv,text/csv"></div><p style="margin:12px 0 0;color:#828b95;font-size:10px">Files are read locally in your browser. No server or database is connected in this prototype.</p></div><footer class="modal-footer"><button class="action-button secondary" type="button" data-action="close-modal">Close</button><button class="action-button tertiary" type="button" data-action="download-template">Download template</button></footer>`, true);
+  openModal(`<header class="modal-header"><div><h2>Import Purchase Orders</h2><p>Upload a CSV file to add purchase records to this session.</p></div><button class="modal-close" type="button" data-action="close-modal">×</button></header><div class="modal-body"><div class="upload-drop"><strong>Choose a CSV file</strong><span>Expected columns: Reference, Vendor, Buyer, Deadline, Total, Status</span><input id="upload-file" type="file" accept=".csv,text/csv"></div><p style="margin:12px 0 0;color:#828b95;font-size:10px">Files are read locally in your browser. No server or database is connected in this prototype.</p></div><footer class="modal-footer"><button class="action-button secondary" type="button" data-action="close-modal">Close</button><button class="action-button tertiary" type="button" data-action="download-template">Download template</button></footer>`, true);
 }
 
 function downloadCsv(filename, rows) {
@@ -12313,13 +14779,13 @@ function openInventoryProductChannel(productId, channel) {
   const title = productChannelTitle(channel);
   const rows = productChannelRecords(product, channel);
   const createAction = productChannelEnabled(product, channel)
-    ? `<button type="button" class="action-button" data-product-channel-create="${channel}" data-product-id="${product.id}">New ${channel === "sales" ? "Quotation" : channel === "purchase" ? "RFQ" : channel === "pos" ? "POS Order" : channel === "subscriptions" ? "Subscription" : "Expense"}</button>`
+    ? `<button type="button" class="action-button" data-product-channel-create="${channel}" data-product-id="${product.id}">New ${channel === "sales" ? "Quotation" : channel === "purchase" ? "Purchase Order" : channel === "pos" ? "POS Order" : channel === "subscriptions" ? "Subscription" : "Expense"}</button>`
     : `<span class="product-channel-disabled-note">Enable ${escapeHtml(title)} on the product to create new records.</span>`;
   let body = "";
   if (channel === "sales" || channel === "pos") {
     body = rows.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Order</th><th>Customer</th><th>Date</th><th>Status</th><th class="money-cell">Total · BDT</th></tr></thead><tbody>${rows.map((row) => `<tr><td><button type="button" class="reference-link" data-open-sale="${row.id}">${escapeHtml(row.ref || "Sales Order")}</button></td><td>${escapeHtml(row.customer || "—")}</td><td>${escapeHtml(row.orderDate || "—")}</td><td>${escapeHtml(row.status || "Quotation")}</td><td class="money-cell">${salesCurrency(row.total || 0)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty-state"><h2>No ${title.toLowerCase()} records linked</h2><p>${channel === "pos" ? "POS orders made from this product are linked to the shared sales and inventory flow." : "New quotations and confirmed orders using this SKU will appear here."}</p></div>`;
   } else if (channel === "purchase") {
-    body = rows.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Reference</th><th>Vendor</th><th>Deadline</th><th>Status</th><th class="money-cell">Total · BDT</th></tr></thead><tbody>${rows.map((row) => `<tr><td><button type="button" class="reference-link" data-open-order="${row.id}">${escapeHtml(row.ref || "RFQ")}</button></td><td>${escapeHtml(row.vendor || "—")}</td><td>${escapeHtml(row.deadlineDate || row.deadline || "—")}</td><td>${escapeHtml(row.status || "RFQ")}</td><td class="money-cell">${salesCurrency(row.total || 0)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty-state"><h2>No purchase records linked</h2><p>RFQs and Purchase Orders using this SKU will appear here.</p></div>`;
+    body = rows.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Reference</th><th>Vendor</th><th>Deadline</th><th>Status</th><th class="money-cell">Total · BDT</th></tr></thead><tbody>${rows.map((row) => `<tr><td><button type="button" class="reference-link" data-open-order="${row.id}">${escapeHtml(purchaseOrderDisplayRef(row) || "Purchase Order")}</button></td><td>${escapeHtml(row.vendor || "—")}</td><td>${escapeHtml(row.deadlineDate || row.deadline || "—")}</td><td>${escapeHtml(row.status || "Draft")}</td><td class="money-cell">${salesCurrency(row.total || 0)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty-state"><h2>No purchase orders linked</h2><p>Purchase orders using this product will appear here.</p></div>`;
   } else if (channel === "subscriptions") {
     body = rows.length ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Subscription</th><th>Customer</th><th>Recurring</th><th>Start Date</th><th>Status</th></tr></thead><tbody>${rows.map((row) => `<tr><td>${escapeHtml(row.ref)}</td><td>${escapeHtml(row.customer)}</td><td>${salesCurrency(row.recurringAmount)} / ${escapeHtml(row.interval)}</td><td>${escapeHtml(row.startDate)}</td><td>${escapeHtml(row.status)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty-state"><h2>No subscriptions linked</h2><p>Create a recurring subscription line for this product. The record stays linked to the shared product SKU.</p></div>`;
   } else {
@@ -12691,7 +15157,8 @@ function applyBulkAction(action) {
     if (state.page === "categories") {
       chosen.forEach((item) => categories.push({ ...item, id: Date.now() + Math.random(), name: `${item.name} (copy)` }));
     } else {
-      chosen.forEach((item) => purchaseOrders.push({ ...item, id: Date.now() + Math.random(), ref: `RFQ${String(purchaseOrders.length + 1).padStart(4, "0")}`, status: "RFQ" }));
+      const nextPurchaseSequence = purchaseOrders.reduce((max, item) => Math.max(max, Number(String(item.ref || "").replace(/\D/g, "")) || 0), 0) + 1;
+      chosen.forEach((item, index) => purchaseOrders.push({ ...item, id: Date.now() + Math.random(), ref: `PO${String(nextPurchaseSequence + index).padStart(4, "0")}`, status: "Draft" }));
     }
     state.selected.clear();
     render();
@@ -12718,24 +15185,27 @@ function importCsv(file) {
     const parseLine = (line) => line.match(/("(?:[^"]|"")*"|[^,]*)(,|$)/g)?.map((item) => item.replace(/,$/, "").replace(/^"|"$/g, "").replaceAll('""', '"')) || line.split(",");
     const headers = parseLine(lines[0]).map((value) => value.trim().toLowerCase());
     let imported = 0;
+    const firstNewSequence = purchaseOrders.reduce((max, item) => Math.max(max, Number(String(item.ref || "").replace(/\D/g, "")) || 0), 0) + 1;
     for (const line of lines.slice(1)) {
       const cells = parseLine(line);
       const get = (key, fallback = "") => cells[headers.indexOf(key)] || fallback;
       const rawTotal = Number(get("total", "0").replace(/[,$]/g, "")) || 0;
-      const ref = get("reference", `RFQ${String(purchaseOrders.length + 1).padStart(4, "0")}`);
-      purchaseOrders.push({ id: Date.now() + imported, ref, vendor: get("vendor", "New Vendor"), buyer: get("buyer", "purchase3"), deadline: get("deadline", "Not set"), dateRank: 3, activity: "", total: rawTotal, status: get("status", "RFQ"), late: false });
+      const ref = String(get("reference", `PO${String(firstNewSequence + imported).padStart(4, "0")}`)).replace(/^RFQ(?=\d)/i, "PO");
+      const importedStatus = get("status", "Draft");
+      const status = ["rfq", "rfq sent"].includes(importedStatus.toLowerCase()) ? "Draft" : importedStatus;
+      purchaseOrders.push({ id: Date.now() + imported, ref, vendor: get("vendor", "New Vendor"), buyer: get("buyer", "purchase3"), deadline: get("deadline", "Not set"), dateRank: 3, activity: "", total: rawTotal, status, late: false });
       imported += 1;
     }
     closeModal();
-    setPage("rfq");
-    showToast(`${imported} request${imported === 1 ? "" : "s"} imported for this session.`);
+    setPage("orders");
+    showToast(`${imported} Purchase Order${imported === 1 ? "" : "s"} imported for this session.`);
   };
   reader.onerror = () => showToast("The selected CSV could not be read.");
   reader.readAsText(file);
 }
 
 function downloadImportTemplate() {
-  downloadCsv("purchase-import-template.csv", [["Reference", "Vendor", "Buyer", "Deadline", "Total", "Status"], ["RFQ0011", "Sample Vendor", "purchase3", "In 7 days", "1250.00", "RFQ"]]);
+  downloadCsv("purchase-import-template.csv", [["Reference", "Vendor", "Buyer", "Deadline", "Total", "Status"], ["PO0011", "Sample Vendor", "purchase3", "In 7 days", "1250.00", "Draft"]]);
 }
 
 function downloadSalesTemplate() {
@@ -12744,7 +15214,7 @@ function downloadSalesTemplate() {
 
 function downloadInvoiceRegister() {
   const rows = invoicesForCurrentPage();
-  const csvRows = [["Document Number", "Type", "Partner", "Invoice Date", "Due Date", "Origin", "Tax Excluded BDT", "Tax BDT", "Total BDT", "Amount Due BDT", "Status"], ...rows.map((invoice) => [invoice.ref, invoiceLabel(invoice.kind), invoice.partner, invoice.invoiceDate, invoice.dueDate, invoice.origin, invoice.taxExcluded, invoice.taxAmount, invoice.total, invoice.amountDue, invoice.status])];
+   const csvRows = [["Document Number", "Type", "Partner", "Invoice Date", "Due Date", "Origin", "Total BDT", "Amount Due BDT", "Status"], ...rows.map((invoice) => [invoice.ref, invoiceLabel(invoice.kind), invoice.partner, invoice.invoiceDate, invoice.dueDate, invoice.origin, invoice.total, invoice.amountDue, invoice.status])];
   downloadCsv(`${state.page}-register.csv`, csvRows);
 }
 
@@ -12777,10 +15247,102 @@ function handleClick(event) {
   if (productCartRemove) {
     state.purchaseProductCart = (state.purchaseProductCart || []).filter((row) => Number(row.productId) !== Number(productCartRemove.dataset.purchaseProductCartRemove));
     persistPurchaseProductCart();
+    refreshPurchaseProductCartSidebar();
     openPurchaseProductCartModal();
     return;
   }
-  if (event.target.closest("[data-purchase-product-cart-create]")) { createPurchaseRfqFromProductCart(); return; }
+  if (event.target.closest("[data-purchase-product-cart-create]")) { createPurchaseOrderFromProductCart(); return; }
+  if (event.target.closest("[data-salesperson-analysis-clear-date]")) { state.salespersonAnalysis.dateRange = "all"; render(); return; }
+  if (event.target.closest("[data-salesperson-analysis-cycle-date]")) {
+    state.salespersonAnalysis.dateRange = ({ last365: "last90", last90: "last30", last30: "thisYear", thisYear: "all", all: "last365" })[state.salespersonAnalysis.dateRange] || "last365";
+    render();
+    return;
+  }
+  const salespersonAnalysisView = event.target.closest("[data-salesperson-analysis-view]");
+  if (salespersonAnalysisView) { state.salespersonAnalysis.view = salespersonAnalysisView.dataset.salespersonAnalysisView; render(); return; }
+  const salespersonAnalysisChart = event.target.closest("[data-salesperson-analysis-chart]");
+  if (salespersonAnalysisChart) { state.salespersonAnalysis.chartType = salespersonAnalysisChart.dataset.salespersonAnalysisChart; render(); return; }
+  const salespersonAnalysisSort = event.target.closest("[data-salesperson-analysis-sort]");
+  if (salespersonAnalysisSort) { state.salespersonAnalysis.sortDirection = salespersonAnalysisSort.dataset.salespersonAnalysisSort; render(); return; }
+  if (event.target.closest("[data-salesperson-analysis-export]")) {
+    const rows = salespersonAnalysisRows();
+    downloadCsv("sales-analysis-by-salesperson.csv", [["Salesperson", "Sales Orders", "Qty Ordered", "Untaxed Total BDT", "Total BDT"], ...rows.map((row) => [row.salesperson, row.orders, row.quantity, row.untaxed, row.total])]);
+    return;
+  }
+  const salesCustomerAnalysisClearDate = event.target.closest("[data-sales-customer-analysis-clear-date]");
+  if (salesCustomerAnalysisClearDate) { state.salesCustomerAnalysis.dateRange = "all"; render(); return; }
+  if (event.target.closest("[data-sales-customer-analysis-cycle-date]")) {
+    state.salesCustomerAnalysis.dateRange = ({ last365: "last90", last90: "last30", last30: "thisYear", thisYear: "all", all: "last365" })[state.salesCustomerAnalysis.dateRange] || "last365";
+    render();
+    return;
+  }
+  if (event.target.closest("[data-sales-customer-analysis-remove-group]")) { state.salesCustomerAnalysis.groupByCustomer = false; render(); return; }
+  if (event.target.closest("[data-sales-customer-analysis-add-group]")) { state.salesCustomerAnalysis.groupByCustomer = true; render(); return; }
+  const salesCustomerAnalysisView = event.target.closest("[data-sales-customer-analysis-view]");
+  if (salesCustomerAnalysisView) { state.salesCustomerAnalysis.view = salesCustomerAnalysisView.dataset.salesCustomerAnalysisView; render(); return; }
+  const salesCustomerAnalysisChart = event.target.closest("[data-sales-customer-analysis-chart]");
+  if (salesCustomerAnalysisChart) { state.salesCustomerAnalysis.chartType = salesCustomerAnalysisChart.dataset.salesCustomerAnalysisChart; render(); return; }
+  const salesCustomerAnalysisSort = event.target.closest("[data-sales-customer-analysis-sort]");
+  if (salesCustomerAnalysisSort) { state.salesCustomerAnalysis.sortDirection = salesCustomerAnalysisSort.dataset.salesCustomerAnalysisSort; render(); return; }
+  if (event.target.closest("[data-sales-customer-analysis-export]")) {
+    const rows = salesCustomerAnalysisRows();
+    downloadCsv("sales-analysis-by-customers.csv", [["Customer", "Sales Orders", "Qty Ordered", "Untaxed Total BDT", "Total BDT"], ...rows.map((row) => [row.customer, row.orders, row.quantity, row.untaxed, row.total])]);
+    return;
+  }
+  const salesProductAnalysisClear = event.target.closest("[data-sales-product-analysis-clear]");
+  if (salesProductAnalysisClear) {
+    const key = salesProductAnalysisClear.dataset.salesProductAnalysisClear;
+    if (key === "kind") state.salesProductAnalysis.kind = "all";
+    else if (key === "date") state.salesProductAnalysis.dateRange = "all";
+    render();
+    return;
+  }
+  const salesProductAnalysisCycle = event.target.closest("[data-sales-product-analysis-cycle]");
+  if (salesProductAnalysisCycle) {
+    const key = salesProductAnalysisCycle.dataset.salesProductAnalysisCycle;
+    if (key === "kind") state.salesProductAnalysis.kind = ({ orders: "quotations", quotations: "all", all: "orders" })[state.salesProductAnalysis.kind] || "orders";
+    else if (key === "date") state.salesProductAnalysis.dateRange = ({ last365: "last90", last90: "last30", last30: "thisYear", thisYear: "all", all: "last365" })[state.salesProductAnalysis.dateRange] || "last365";
+    render();
+    return;
+  }
+  const salesAnalysisClear = event.target.closest("[data-sales-analysis-clear]");
+  if (salesAnalysisClear) {
+    const key = salesAnalysisClear.dataset.salesAnalysisClear;
+    if (key === "kind") state.salesAnalysis.kind = "all";
+    else if (key === "recurring") state.salesAnalysis.nonRecurringOnly = false;
+    else if (key === "date") state.salesAnalysis.dateRange = "all";
+    render();
+    return;
+  }
+  const salesAnalysisCycle = event.target.closest("[data-sales-analysis-cycle]");
+  if (salesAnalysisCycle) {
+    const key = salesAnalysisCycle.dataset.salesAnalysisCycle;
+    if (key === "kind") state.salesAnalysis.kind = ({ orders: "quotations", quotations: "all", all: "orders" })[state.salesAnalysis.kind] || "orders";
+    else if (key === "recurring") state.salesAnalysis.nonRecurringOnly = !state.salesAnalysis.nonRecurringOnly;
+    else if (key === "date") state.salesAnalysis.dateRange = ({ last365: "last90", last90: "last30", last30: "thisYear", thisYear: "all", all: "last365" })[state.salesAnalysis.dateRange] || "last365";
+    render();
+    return;
+  }
+  const salesAnalysisView = event.target.closest("[data-sales-analysis-view]");
+  if (salesAnalysisView) { state.salesAnalysis.view = salesAnalysisView.dataset.salesAnalysisView; render(); return; }
+  const salesAnalysisChart = event.target.closest("[data-sales-analysis-chart-type]");
+  if (salesAnalysisChart) { state.salesAnalysis.chartType = salesAnalysisChart.dataset.salesAnalysisChartType; render(); return; }
+  const salesAnalysisSort = event.target.closest("[data-sales-analysis-sort]");
+  if (salesAnalysisSort) { state.salesAnalysis.sortDirection = salesAnalysisSort.dataset.salesAnalysisSort; render(); return; }
+  if (event.target.closest("[data-sales-analysis-export]")) {
+    const rows = salesAnalysisRows();
+    downloadCsv("sales-analysis.csv", [["Date", "Reference", "Customer", "Status", "Quantity Ordered", "Untaxed Total BDT", "Total BDT"], ...rows.map((row) => [purchaseAnalysisDateKey(row.date), row.order.ref, row.order.customer, row.order.status, row.quantity, row.untaxed, row.total])]);
+    return;
+  }
+  const salesProductAnalysisView = event.target.closest("[data-sales-product-analysis-view]");
+  if (salesProductAnalysisView) { state.salesProductAnalysis.view = salesProductAnalysisView.dataset.salesProductAnalysisView; render(); return; }
+  const salesProductAnalysisChart = event.target.closest("[data-sales-product-analysis-chart]");
+  if (salesProductAnalysisChart) { state.salesProductAnalysis.chartType = salesProductAnalysisChart.dataset.salesProductAnalysisChart; render(); return; }
+  if (event.target.closest("[data-sales-product-analysis-export]")) {
+    const rows = salesProductAnalysisRows();
+    downloadCsv("sales-analysis-by-products.csv", [["Product SKU", "Product", "Category", "Qty Ordered", "Unit", "Orders", "Sales BDT"], ...rows.map((row) => [row.sku, row.name, row.category, row.quantity, row.units, row.orderCount, row.revenue])]);
+    return;
+  }
   const sharedPickerButton = event.target.closest("[data-open-shared-product-picker]");
   if (sharedPickerButton) {
     const targetId = sharedPickerButton.dataset.openSharedProductPicker;
@@ -12817,6 +15379,7 @@ function handleClick(event) {
     state.purchaseCatalog.page = 1;
     refreshPurchaseCatalogVendorChip();
     refreshPurchaseCatalogVendorMenu();
+    refreshPurchaseCatalogCategories();
     refreshPurchaseCatalogResults();
     return;
   }
@@ -12843,10 +15406,22 @@ function handleClick(event) {
     state.purchaseCatalog.page = 1;
     refreshPurchaseCatalogVendorChip();
     refreshPurchaseCatalogVendorMenu();
+    refreshPurchaseCatalogCategories();
     refreshPurchaseCatalogResults();
     return;
   }
   const catalogBack = event.target.closest("[data-purchase-catalog-back]");
+  const catalogSidebarToggle = event.target.closest("[data-shared-catalog-sidebar-toggle]");
+  if (catalogSidebarToggle) {
+    state.sharedProductCatalogSidebarCollapsed = !state.sharedProductCatalogSidebarCollapsed;
+    document.querySelector(".purchase-catalog-layout")?.classList.toggle("is-sidebar-collapsed", state.sharedProductCatalogSidebarCollapsed);
+    document.querySelector(".shared-products-catalog-layout")?.classList.toggle("is-sidebar-collapsed", state.sharedProductCatalogSidebarCollapsed);
+    catalogSidebarToggle.setAttribute("aria-expanded", String(!state.sharedProductCatalogSidebarCollapsed));
+    catalogSidebarToggle.setAttribute("aria-label", `${state.sharedProductCatalogSidebarCollapsed ? "Expand" : "Collapse"} catalog sidebar`);
+    catalogSidebarToggle.title = `${state.sharedProductCatalogSidebarCollapsed ? "Expand" : "Collapse"} catalog sidebar`;
+    catalogSidebarToggle.querySelector("span")?.replaceChildren(document.createTextNode(state.sharedProductCatalogSidebarCollapsed ? "▶" : "◀"));
+    return;
+  }
   if (catalogBack) {
     if (state.purchaseCatalog?.pickerOnly) restoreSharedProductCatalogParent();
     else {
@@ -12866,7 +15441,11 @@ function handleClick(event) {
   if (catalogCategory) {
     state.purchaseCatalog.category = catalogCategory.dataset.purchaseCatalogCategory || "all";
     state.purchaseCatalog.page = 1;
-    modalRoot.querySelectorAll("[data-purchase-catalog-category]").forEach((button) => button.classList.toggle("is-active", button === catalogCategory));
+    modalRoot.querySelectorAll("[data-purchase-catalog-category]").forEach((button) => {
+      const selected = button === catalogCategory;
+      button.classList.toggle("is-active", selected);
+      button.setAttribute("aria-pressed", String(selected));
+    });
     refreshPurchaseCatalogResults();
     return;
   }
@@ -12928,6 +15507,7 @@ function handleClick(event) {
     catalogSuggest.classList.toggle("is-on", state.purchaseCatalog.suggest);
     catalogSuggest.setAttribute("aria-pressed", String(state.purchaseCatalog.suggest));
     state.purchaseCatalog.page = 1;
+    refreshPurchaseCatalogCategories();
     refreshPurchaseCatalogResults();
     return;
   }
@@ -12944,7 +15524,7 @@ function handleClick(event) {
     tbody?.querySelector(".purchase-empty-lines")?.remove();
     tbody?.insertAdjacentHTML("beforeend", salesContext ? saleLineMarkup({ type: "section" }, false, currentSalesProductFlow(), nextSalesLineNumber()) : purchaseLineMarkup({ type: "section" }));
     if (salesContext) renumberSalesLines();
-    if (salesContext) updateSaleTotal();
+    sharedCatalogRecalculate();
     refreshPurchaseCatalogResults();
     return;
   }
@@ -13475,16 +16055,24 @@ function handleClick(event) {
   const categoryAccountChoice = event.target.closest("[data-inventory-category-account-choice]");
   if (categoryAccountChoice) {
     const picker = state.inventoryCategoryAccountPicker;
-    const record = inventoryCategoryEditorRecord();
     const account = state.accountingAccounts.find((item) => String(item.code) === String(categoryAccountChoice.dataset.inventoryCategoryAccountChoice));
-    if (picker && record && account) {
+    if (picker?.target === "product" && account) {
+      const form = document.querySelector("#sales-product-form");
+      const field = form?.querySelector(`[name="${CSS.escape(picker.field)}"]`);
+      const buttonText = form?.querySelector(`[data-product-account-value="${CSS.escape(picker.field)}"]`);
+      if (field) field.value = account.code;
+      if (buttonText) buttonText.textContent = `${account.code} · ${account.name}`;
+      if (form) syncSalesProductSaveState(form);
+    } else {
+      const record = inventoryCategoryEditorRecord();
+      if (picker && record && account) {
       record[picker.field] = account.code;
       const field = document.querySelector(`#inventory-category-form input[name="${CSS.escape(picker.field)}"]`);
       const buttonText = document.querySelector(`[data-inventory-category-account-value="${CSS.escape(picker.field)}"]`);
       if (field) field.value = account.code;
       if (buttonText) buttonText.textContent = `${account.code} · ${account.name}`;
-      
-  inventorySyncCategorySaveState();
+      inventorySyncCategorySaveState();
+      }
     }
     state.inventoryCategoryAccountPicker = null;
     closeModal();
@@ -13492,6 +16080,8 @@ function handleClick(event) {
   }
   const categoryAccountField = event.target.closest("[data-inventory-category-account-field]");
   if (categoryAccountField) { openInventoryCategoryAccountPicker(categoryAccountField.dataset.inventoryCategoryAccountField); return; }
+  const productAccountField = event.target.closest("[data-product-account-field]");
+  if (productAccountField) { openInventoryCategoryAccountPicker(productAccountField.dataset.productAccountField, "product"); return; }
   const categoryChatter = event.target.closest("[data-inventory-category-chatter]");
   if (categoryChatter) { inventoryCaptureCategoryFormDraft(); openInventoryCategoryChatter(categoryChatter.dataset.inventoryCategoryChatter); return; }
   const categoryProducts = event.target.closest("[data-inventory-category-products]");
@@ -13668,7 +16258,7 @@ function handleClick(event) {
   const appTile = event.target.closest("[data-app]");
   if (appTile) {
     if (state.launcherIgnoreClickUntil > Date.now()) { event.preventDefault(); return; }
-    if (appTile.dataset.app === "Purchase") setPage("rfq");
+    if (appTile.dataset.app === "Purchase") setPage("orders");
     else if (appTile.dataset.app === "CRM") setPage("crm-pipeline");
     else if (appTile.dataset.app === "Sales") setPage("sales-quotations");
     else if (appTile.dataset.app === "Contacts") setPage("contacts");
@@ -13676,10 +16266,13 @@ function handleClick(event) {
     else if (appTile.dataset.app === "Accounting") setPage("accounting-dashboard");
     else if (appTile.dataset.app === "Invoicing") setPage("invoice-dashboard");
     else if (appTile.dataset.app === "Inventory") setPage("inventory-overview");
-    else if (appTile.dataset.app === "Discuss") setPage("discuss");
+    else if (appTile.dataset.app === "Contracts") {
+      const contractsUrl = new URL("php-erp/public/", window.location.href);
+      contractsUrl.hash = "contracts";
+      window.location.assign(contractsUrl.toString());
+    }
     else if (appTile.dataset.app === "To-do") setPage("todo");
     else if (appTile.dataset.app === "Appointments") setPage("appointments");
-    else if (appTile.dataset.app === "Apps") setPage("apps");
     else if (appTile.dataset.app === "Settings") setPage("settings");
     else showToast(`${appTile.dataset.app} is not available in this local workspace.`);
     return;
@@ -13748,6 +16341,15 @@ function handleClick(event) {
   const pageLink = event.target.closest("[data-action]");
   if (pageLink) {
     const action = pageLink.dataset.action;
+    if (action === "remove-purchase-return-line") { pageLink.closest("tr")?.remove(); return; }
+    if (action === "purchase-return-all") {
+      const form = pageLink.closest("form#purchase-receipt-return-form");
+      form?.querySelectorAll("[data-purchase-return-qty]:not(:disabled)").forEach((input) => { input.value = input.dataset.maxQty || "0"; });
+      return;
+    }
+    if (action === "accounting-dashboard-new-sales") { openInvoiceModal(null, { kind: "out_invoice", returnPage: "accounting-dashboard" }); return; }
+    if (action === "accounting-dashboard-new-bill") { openInvoiceModal(null, { kind: "in_invoice", returnPage: "accounting-dashboard" }); return; }
+    if (action === "accounting-dashboard-clear-filter") { pageLink.closest(".accounting-dashboard-filter-chip")?.remove(); return; }
     if (action === "todo-export") {
       const rows = [["Title", "Stage", "Deadline", "Tag", "Priority", "Assignees", "Description"], ...state.todoItems.map((item) => [item.title, todoStageName(item.stageId), item.deadline || "", item.tag || "", item.priority || 0, (item.assignees || []).join(", "), item.description || ""])];
       downloadCsv("to-dos.csv", rows); return;
@@ -13822,9 +16424,9 @@ function handleClick(event) {
     if (action === "view-all-activities") { setPage("activities"); return; }
     if (action === "user-profile-menu") { toggleUserProfilePopover(pageLink); return; }
     if (action === "configure-columns") { toggleColumnChooser(pageLink); return; }
-    if (action === "reset-columns") { const key = columnVisibilityKey(); const defaults = defaultColumnVisibility(key); if (defaults) state.columnVisibility[key] = defaults; else delete state.columnVisibility[key]; localStorage.setItem("odooColumnVisibility", JSON.stringify(state.columnVisibility)); document.querySelector(".column-popover")?.remove(); applySavedColumnVisibility(); showToast(key === "sales-order-lines" ? "Sales line columns restored to the default view." : key === "purchase-order-lines" ? "Purchase line columns restored to the default view." : "List columns restored to the default view."); return; }
+    if (action === "reset-columns") { const key = columnVisibilityKey(); const defaults = defaultColumnVisibility(key); if (defaults) state.columnVisibility[key] = defaults; else delete state.columnVisibility[key]; localStorage.setItem("odooColumnVisibility", JSON.stringify(state.columnVisibility)); if (key === "purchase-order-lines") { localStorage.removeItem("odooPurchaseDiscountVisible"); localStorage.removeItem("odooPurchaseCommissionWithVisible"); localStorage.removeItem("odooPurchaseCommissionWithoutVisible"); localStorage.removeItem("odooPurchaseCommissionOptionsVisible"); } document.querySelector(".column-popover")?.remove(); applySavedColumnVisibility(); showToast(key === "sales-order-lines" ? "Sales line columns restored to the default view." : key === "purchase-order-lines" ? "Purchase line columns restored to the default view." : "List columns restored to the default view."); return; }
     if (action === "add-custom-column") { if (state.page === "inventory-stock") openInventoryStockCustomFieldModal(); else openActivityCustomFieldModal(); return; }
-    if (action === "go-purchase") { setPage("rfq"); return; }
+    if (action === "go-purchase") { setPage("orders"); return; }
     if (action === "go-sales") { setPage("sales-quotations"); return; }
     if (action === "go-invoicing") { setPage("invoice-dashboard"); return; }
     if (action === "new-pos-order") { openInventoryPosProductChooser(); return; }
@@ -13954,7 +16556,7 @@ function handleClick(event) {
     }
     if (action === "add-sale-section" || action === "add-sale-note") { document.querySelector("#sale-line-items")?.insertAdjacentHTML("beforeend", saleLineMarkup({ type: action === "add-sale-section" ? "section" : "note" }, false, currentSalesProductFlow(), nextSalesLineNumber())); renumberSalesLines(); applySavedColumnVisibility(); return; }
     if (action === "sales-catalog") { openSharedProductCatalog("sales", { returnFocusTo: event.target.closest('[data-action="sales-catalog"]') }); return; }
-    if (action === "invoice-catalog") { openSharedProductCatalog("invoice"); return; }
+    if (action === "invoice-catalog") { openSharedProductCatalog("invoice", { returnFocusTo: event.target.closest('[data-action="invoice-catalog"]') }); return; }
     if (action === "sales-preview") { openSalesQuotationPreview(); return; }
     if (action === "sales-download") { openSalesQuotationPreview(true); return; }
     if (action === "invoice-upload") { openInvoiceUploadModal(); return; }
@@ -13974,21 +16576,24 @@ function handleClick(event) {
     }
     if (action === "remove-credit-journal-line") { pageLink.closest("tr")?.remove(); return; }
     if (action === "remove-invoice-line") { pageLink.closest("tr")?.remove(); updateInvoiceTotal(); return; }
-    if (action === "print-invoice") { window.print(); return; }
+    if (action === "print-invoice") { if (document.querySelector("#invoice-form")) openInvoiceDocumentPreview({ autoPrint: pageLink.dataset.invoiceAutoPrint === "true" }); else window.print(); return; }
+    if (action === "print-shared-document") { window.print(); return; }
+    if (action === "print-delivery-challan") { window.print(); return; }
     if (action === "add-sale-line") { document.querySelector("#sale-line-items")?.insertAdjacentHTML("beforeend", saleLineMarkup({}, false, currentSalesProductFlow(), nextSalesLineNumber())); renumberSalesLines(); updateSaleTotal(); applySavedColumnVisibility(); return; }
     if (action === "remove-sale-line") { pageLink.closest("tr")?.remove(); renumberSalesLines(); updateSaleTotal(); return; }
     if (action === "add-order-line") { document.querySelector("#order-line-items .purchase-empty-lines")?.remove(); document.querySelector("#order-line-items")?.insertAdjacentHTML("beforeend", orderLineMarkup()); updateOrderTotal(); applySavedColumnVisibility(); return; }
     if (action === "add-receipt-line") {
       const order = purchaseOrders.find((item) => item.id === Number(state.receiptEditor?.orderId));
       document.querySelector("#receipt-line-items")?.insertAdjacentHTML("beforeend", receiptLineMarkup({ blank: true }, false, order));
+      renumberPurchaseReceiptLines();
       return;
     }
-    if (action === "remove-receipt-line") { pageLink.closest(".purchase-receipt-line")?.remove(); return; }
+    if (action === "remove-receipt-line") { pageLink.closest(".purchase-receipt-line")?.remove(); renumberPurchaseReceiptLines(); return; }
     if (action === "add-manual-delivery-line") { document.querySelector("#manual-delivery-lines")?.insertAdjacentHTML("beforeend", inventoryDeliveryLineMarkup()); return; }
     if (action === "remove-manual-delivery-line") { pageLink.closest(".inventory-manual-delivery-line")?.remove(); return; }
     if (action === "add-order-section" || action === "add-order-note") { document.querySelector("#order-line-items .purchase-empty-lines")?.remove(); document.querySelector("#order-line-items")?.insertAdjacentHTML("beforeend", purchaseLineMarkup({ type: action === "add-order-section" ? "section" : "note" })); applySavedColumnVisibility(); return; }
     if (action === "purchase-catalog") { openPurchaseCatalog(); return; }
-    if (action === "print-purchase") { window.print(); return; }
+    if (action === "print-purchase") { openPurchaseDocumentPreview(); return; }
     if (action === "purchase-cloud") { savePurchaseOrder("draft"); return; }
     if (["purchase-message", "purchase-note", "purchase-activity"].includes(action)) { showToast("Supplier chatter is ready to connect to the Odoo messaging service."); return; }
     if (action === "remove-order-line") { pageLink.closest("tr")?.remove(); syncPurchaseEmptyLine(); updateOrderTotal(); return; }
@@ -14057,8 +16662,37 @@ function handleClick(event) {
   if (favorite) { const id = Number(favorite.dataset.favorite); state.favoriteIds.has(id) ? state.favoriteIds.delete(id) : state.favoriteIds.add(id); render(); return; }
   const openOrder = event.target.closest("[data-open-order]");
   if (openOrder) { openOrderModal(openOrder.dataset.openOrder); return; }
+  const purchaseHistoryTrigger = event.target.closest("[data-purchase-history]");
+  if (purchaseHistoryTrigger) {
+    const order = purchaseOrders.find((item) => Number(item.id) === Number(purchaseHistoryTrigger.dataset.purchaseHistoryOrder));
+    state.purchaseHistoryContext = {
+      sku: purchaseHistoryTrigger.dataset.purchaseHistory || "",
+      orderId: order?.id || null,
+      vendor: order?.vendor || "",
+      returnPage: state.page,
+    };
+    state.purchaseHistorySearch = "";
+    try { localStorage.setItem("odooPurchaseHistoryContext", JSON.stringify(state.purchaseHistoryContext)); } catch { /* History remains available for this page even without local storage. */ }
+    setPage("purchase-history", { module: "purchase" });
+    return;
+  }
+  const purchaseHistoryBack = event.target.closest("[data-purchase-history-back]");
+  if (purchaseHistoryBack) {
+    const context = state.purchaseHistoryContext || {};
+    const returnPage = pageLabels[context.returnPage] ? context.returnPage : "orders";
+    state.purchaseHistoryContext = {};
+    state.purchaseHistorySearch = "";
+    try { localStorage.removeItem("odooPurchaseHistoryContext"); } catch { /* The in-memory context is still cleared. */ }
+    setPage(returnPage, { module: "purchase" });
+    if (context.orderId && purchaseOrders.some((item) => Number(item.id) === Number(context.orderId))) openOrderModal(context.orderId);
+    return;
+  }
+  const orderRow = event.target.closest(".purchase-order-table tbody tr[data-open-order-row]");
+  if (orderRow && !event.target.closest("button, input, select, textarea, a, label, [data-no-row-open]")) { openOrderModal(orderRow.dataset.openOrderRow); return; }
+  const openPurchaseBill = event.target.closest("[data-open-purchase-bill]");
+  if (openPurchaseBill) { openPurchaseVendorBill(openPurchaseBill.dataset.openPurchaseBill, "orders"); return; }
   const openReceipt = event.target.closest("[data-open-purchase-receipt]");
-  if (openReceipt) { openPurchaseReceipt(openReceipt.dataset.openPurchaseReceipt); return; }
+  if (openReceipt) { openPurchaseReceipt(openReceipt.dataset.openPurchaseReceipt, null, false, { openInventory: true, returnPage: "orders" }); return; }
   const receiptEditorAction = event.target.closest("[data-receipt-editor-action]");
   if (receiptEditorAction) {
     const orderId = state.receiptEditor?.orderId;
@@ -14066,14 +16700,19 @@ function handleClick(event) {
       const returnPage = state.receiptEditor.returnPage;
       state.receiptEditor = null;
       setPage(returnPage);
-    } else if (orderId) openOrderModal(orderId);
+    } else if (orderId) {
+      const order = purchaseOrders.find((item) => Number(item.id) === Number(orderId));
+      if (order) { setPage("orders", { module: "purchase" }); openOrderModal(order.id); }
+      else { state.receiptEditor = null; setPage("inventory-receipts"); }
+    }
     else { state.receiptEditor = null; render(); }
     return;
   }
   const receiptTab = event.target.closest("[data-receipt-tab]");
   if (receiptTab) {
     state.receiptTab = receiptTab.dataset.receiptTab;
-    document.querySelectorAll("[data-receipt-tab]").forEach((button) => button.classList.toggle("is-active", button === receiptTab));
+    persistLastRoute({ historyMode: "replace" });
+    document.querySelectorAll("[data-receipt-tab]").forEach((button) => button.classList.toggle("is-active", button.dataset.receiptTab === state.receiptTab));
     document.querySelectorAll("[data-receipt-panel]").forEach((panel) => panel.classList.toggle("is-active", panel.dataset.receiptPanel === state.receiptTab));
     return;
   }
@@ -14097,15 +16736,21 @@ function handleClick(event) {
   const purchaseEditorAction = event.target.closest("[data-purchase-editor-action]");
   if (purchaseEditorAction) {
     if (purchaseEditorAction.dataset.purchaseEditorAction === "new") {
+      clearPurchaseOrderEditorAutosave();
       state.purchaseEditor = { id: null, returnPage: state.purchaseEditor?.returnPage || state.page };
       state.purchaseFavorite = false;
       state.purchaseTab = "products";
-    } else state.purchaseEditor = null;
+      persistLastRoute({ historyMode: "replace" });
+    } else {
+      clearPurchaseOrderEditorAutosave();
+      state.purchaseEditor = null;
+      persistLastRoute({ historyMode: "replace" });
+    }
     render(); return;
   }
   const purchaseTab = event.target.closest("[data-purchase-tab]");
   if (purchaseTab) {
-    state.purchaseTab = purchaseTab.dataset.purchaseTab;
+    state.purchaseTab = normalizePurchaseTab(purchaseTab.dataset.purchaseTab);
     document.querySelectorAll("[data-purchase-tab]").forEach((button) => {
       const active = button === purchaseTab;
       button.classList.toggle("is-active", active);
@@ -14131,20 +16776,16 @@ function handleClick(event) {
     const action = purchaseAction.dataset.purchaseAction;
     const orderId = Number(state.purchaseEditor?.id);
     const order = purchaseOrders.find((item) => item.id === orderId);
-    if (action === "create-alternative") { createPurchaseAlternative(order); return; }
     if (action === "receive") { openPurchaseReceipt(orderId, null, true); return; }
+    if (action === "quality-check") { openPurchaseQualityCheck(orderId); return; }
     if (action === "create-bill") { createVendorBillFromPurchaseOrder(orderId); return; }
-    if (action === "upload-bill") { openInvoiceUploadModal(); return; }
-    if (action === "send-po") {
-      if (order) { order.sentToVendor = true; order.sentAt = inputLocalDate(); if (!persistPurchaseOrders()) return; }
-      showToast("Purchase Order marked as sent to the supplier in this local workspace."); return;
-    }
     if (action === "acknowledge") {
       if (order) { order.acknowledged = true; order.acknowledgedAt = inputLocalDate(); if (!persistPurchaseOrders()) return; }
       showToast("Supplier acknowledgement recorded."); return;
     }
     savePurchaseOrder(action); return;
   }
+  if (event.target.closest("[data-purchase-quality-save]")) { savePurchaseQualityCheck(); return; }
   const openSale = event.target.closest("[data-open-sale]");
   if (openSale) { openSalesOrderModal(openSale.dataset.openSale); return; }
   const salesNewProductAction = event.target.closest("[data-sales-new-product]");
@@ -14161,6 +16802,7 @@ function handleClick(event) {
       setPage(returnPage); return;
     }
     const returnPage = state.salesEditor?.returnPage || state.page;
+    clearSalesOrderEditorAutosave();
     state.salesEditor = null; setPage(returnPage); return;
   }
   const productIssueJump = event.target.closest("#sales-product-form [data-product-jump]");
@@ -14291,7 +16933,7 @@ function handleClick(event) {
     const productId = Number(productChannelCreate.dataset.productId);
     closeModal();
     if (channel === "sales") { setPage("sales-quotations"); openSalesOrderModal(null, { productId, returnPage: "sales-quotations", channel: "Wholesale" }); }
-    else if (channel === "purchase") { setPage("rfq"); openOrderModal(null, productId); }
+    else if (channel === "purchase") { setPage("orders"); openOrderModal(null, productId); }
     else if (channel === "subscriptions" || channel === "expenses") openInventoryProductChannelForm(productId, channel);
     else if (channel === "pos") { setPage("sales-orders"); openSalesOrderModal(null, { productId, channel: "Point of Sale", returnPage: "inventory-pos-orders" }); }
     return;
@@ -14374,6 +17016,9 @@ function handleClick(event) {
     render();
     return;
   }
+  const inventoryProductCard = event.target.closest("[data-inventory-product-card-edit]");
+  const cardControl = event.target.closest("button, input, select, textarea, a, [data-action], [data-select-row]");
+  if (inventoryProductCard && !cardControl) { openSalesProductModal(inventoryProductCard.dataset.inventoryProductCardEdit); return; }
   const editSalesProduct = event.target.closest("[data-edit-sales-product]");
   if (editSalesProduct) { openSalesProductModal(editSalesProduct.dataset.editSalesProduct); return; }
   const supplierProducts = event.target.closest("[data-supplier-products]");
@@ -14535,7 +17180,7 @@ function handleClick(event) {
       setPage("sales-quotations");
       openSalesOrderModal(null, { customer: contact.name, customerId: contact.customerId || null, contactId: contact.id, returnPage: "sales-quotations" });
     } else if (contactRelatedCreate.dataset.contactRelatedCreate === "purchase") {
-      if (!contactHasSupplierRole(contact) || !isSupplierApproved(contact)) { showToast("Approve this supplier before creating a Purchase RFQ."); return; }
+      if (!contactHasSupplierRole(contact) || !isSupplierApproved(contact)) { showToast("Approve this supplier before creating a Purchase Order."); return; }
       setPage("orders"); openOrderModal(null, null, { vendor: contact.name, contactId: contact.id });
     }
     return;
@@ -14639,6 +17284,16 @@ function handleClick(event) {
     else render();
     return;
   }
+  const newInvoiceButton = event.target.closest("[data-invoice-new-kind]");
+  if (newInvoiceButton) {
+    openInvoiceModal(null, { kind: newInvoiceButton.dataset.invoiceNewKind, returnPage: state.page });
+    return;
+  }
+  const invoicePaymentsButton = event.target.closest("[data-invoice-payment-details]");
+  if (invoicePaymentsButton) {
+    openInvoicePaymentsModal(invoicePaymentsButton.dataset.invoicePaymentDetails);
+    return;
+  }
   const catalogProduct = event.target.closest("[data-catalog-product]");
   if (catalogProduct) {
     const product = salesProducts.find((item) => item.id === Number(catalogProduct.dataset.catalogProduct));
@@ -14661,27 +17316,71 @@ function handleClick(event) {
   if (openInvoice) { openInvoiceModal(openInvoice.dataset.openInvoice); return; }
   const openPurchaseOrder = event.target.closest("[data-open-purchase-order]");
   if (openPurchaseOrder) { setPage("orders"); openOrderModal(openPurchaseOrder.dataset.openPurchaseOrder); return; }
+  const purchaseBillMatching = event.target.closest("[data-purchase-bill-matching]");
+  if (purchaseBillMatching && !purchaseBillMatching.disabled) {
+    const form = document.querySelector("#invoice-form");
+    const lines = form ? readInvoiceEditorLines(form) : null;
+    openPurchaseBillMatchingModal(purchaseBillMatching.dataset.orderId || form?.dataset.purchaseOrder, lines);
+    return;
+  }
   const invoiceAction = event.target.closest("[data-invoice-action]");
   if (invoiceAction) {
     const invoice = state.invoices.find((row) => row.id === Number(invoiceAction.dataset.id));
     if (!invoice) return;
-    if (invoiceAction.dataset.invoiceAction === "payment") { openPaymentModal(invoice.id); return; }
+    if (invoiceAction.dataset.invoiceAction === "payment") { closeModal(); openPaymentModal(invoice.id, invoiceAction.dataset.paymentMode || "standard"); return; }
     if (invoiceAction.dataset.invoiceAction === "credit") {
-      if (!["Posted", "Partial", "Overdue"].includes(invoice.status)) { showToast("Post the original document before creating a credit note or refund."); return; }
+      if (!["Posted", "Partial", "Paid", "Overdue"].includes(invoice.status)) { showToast("Post the original document before creating a credit note or refund."); return; }
       const creditKind = invoice.kind === "in_invoice" ? "in_refund" : "out_refund";
       openInvoiceModal(null, { kind: creditKind, partner: invoice.partner, lines: invoice.lines, origin: invoice.ref, sourceId: invoice.id, title: `Credit against ${invoice.ref}` });
       return;
     }
+    if (invoiceAction.dataset.invoiceAction === "reset-draft") {
+      const linkedPayments = (state.invoicePayments || []).filter((payment) => Number(payment.invoiceId) === Number(invoice.id));
+      if (linkedPayments.length) { showToast("Reverse or remove linked payments before resetting this document to draft."); return; }
+      if (invoice.status === "Draft" || ["Cancelled", "Reversed"].includes(invoice.status)) return;
+      if (!window.confirm(`Reset ${invoice.ref} to Draft?`)) return;
+      const previousStatus = invoice.status;
+      const previousAmountDue = invoice.amountDue;
+      const previousPostedDate = invoice.postedDate;
+      invoice.status = "Draft";
+      invoice.amountDue = Number(invoice.total || 0);
+      delete invoice.postedDate;
+      if (!persistInvoiceData()) {
+        invoice.status = previousStatus;
+        invoice.amountDue = previousAmountDue;
+        if (previousPostedDate) invoice.postedDate = previousPostedDate;
+        showToast("This browser could not save the invoice update locally.");
+        return;
+      }
+      if (invoice.salesOrderId) {
+        const order = state.salesOrders.find((row) => Number(row.id) === Number(invoice.salesOrderId));
+        if (order) { order.invoiceStatus = "To Invoice"; localStorage.setItem("odooFmcgSalesOrders", JSON.stringify(state.salesOrders)); }
+      }
+      state.invoiceEditor = { id: invoice.id, returnPage: state.page };
+      render();
+      showToast(`${invoice.ref} returned to Draft.`);
+      return;
+    }
     if (invoiceAction.dataset.invoiceAction === "post") {
       if (invoice.status !== "Draft") return;
-      if (state.accountingSettings.lockDate && String(invoice.invoiceDate || "") <= state.accountingSettings.lockDate) { showToast(`This date is locked through ${invoiceDateText(state.accountingSettings.lockDate)}.`); return; }
+      if (invoice.purchaseOrderId) {
+        const linkedPurchaseOrder = purchaseOrders.find((order) => Number(order.id) === Number(invoice.purchaseOrderId));
+        if (invoice.kind !== "in_invoice" || !linkedPurchaseOrder || linkedPurchaseOrder.status !== "Purchase Order" || !purchaseOrderQualityPassed(linkedPurchaseOrder)) {
+          showToast("Complete and pass the linked Purchase Order Quality Check before confirming this vendor bill.");
+          return;
+        }
+      }
+      const postingDate = invoice.kind === "in_invoice" ? invoice.accountingDate || invoice.invoiceDate : invoice.invoiceDate;
+      if (state.accountingSettings.lockDate && String(postingDate || "") <= state.accountingSettings.lockDate) { showToast(`This date is locked through ${invoiceDateText(state.accountingSettings.lockDate)}.`); return; }
       const original = invoice.sourceId ? state.invoices.find((row) => row.id === invoice.sourceId) : null;
       const originalDue = original ? Number(original.amountDue || 0) : null;
       invoice.status = "Posted";
       invoice.postedDate = inputLocalDate();
+      if (invoice.kind === "in_invoice") invoice.locked = true;
       if (original) original.amountDue = Math.max(0, originalDue - Number(invoice.total || 0));
       if (!persistInvoiceData()) {
         invoice.status = "Draft"; delete invoice.postedDate;
+        if (invoice.kind === "in_invoice") delete invoice.locked;
         if (original) original.amountDue = originalDue;
         showToast("This browser could not save the posted document locally."); return;
       }
@@ -14689,6 +17388,10 @@ function handleClick(event) {
         const order = state.salesOrders.find((row) => row.id === invoice.salesOrderId);
         if (order) order.invoiceStatus = "Invoiced";
         localStorage.setItem("odooFmcgSalesOrders", JSON.stringify(state.salesOrders));
+      }
+      if (invoice.purchaseOrderId) {
+        openLockedPurchaseBillForPrint(invoice);
+        return;
       }
       state.invoiceEditor = null; render(); showToast("Document marked Posted in this local prototype; live accounting requires the connected Odoo database.");
       return;
@@ -14720,8 +17423,9 @@ function handleClick(event) {
       const taxId = Number(line.querySelector("[data-sale-tax]")?.value || 0);
       const tax = (state.invoiceConfig.taxes || []).find((item) => item.id === taxId && item.active);
       const amounts = calculateInvoiceLineAmounts(qty, price * (1 - discount / 100), tax);
-      const consumerOffer = salesProductOffer(product, String(line.querySelector("[data-sale-consumer-offer]")?.value || ""));
-      return product ? { type: "product", product: product.name, description: product.name, sku: product.sku, uom, qty, price, discount, consumerOfferId: consumerOffer?.id || "", consumerOfferName: consumerOffer?.name || "", promotionGift: String(line.querySelector("[data-sale-promotion-gift]")?.value || ""), taxId: tax?.id || null, taxRate: Number(tax?.rate || 0), taxPriceInclude: Boolean(tax?.priceInclude), subtotal: amounts.subtotal, taxAmount: amounts.taxAmount, amount: amounts.subtotal + amounts.taxAmount, stockFactor: product.unitFactors?.[uom] ?? null } : null;
+      const promotionApplicable = salesLinePromotionApplies(line, product);
+      const consumerOffer = promotionApplicable ? salesProductOffer(product, String(line.querySelector("[data-sale-consumer-offer]")?.value || "")) : null;
+      return product ? { type: "product", product: product.name, description: product.name, sku: product.sku, uom, qty, price, discount, promotionApplicable, consumerOfferId: consumerOffer?.id || "", consumerOfferName: consumerOffer?.name || "", promotionGift: promotionApplicable ? String(line.querySelector("[data-sale-promotion-gift]")?.value || "") : "", taxId: tax?.id || null, taxRate: Number(tax?.rate || 0), taxPriceInclude: Boolean(tax?.priceInclude), subtotal: amounts.subtotal, taxAmount: amounts.taxAmount, amount: amounts.subtotal + amounts.taxAmount, stockFactor: product.unitFactors?.[uom] ?? null } : null;
     }).filter(Boolean);
     if (!customer) { document.querySelector("#sale-customer").focus(); return; }
     const productLines = lines.filter((line) => line.type === "product");
@@ -14732,7 +17436,7 @@ function handleClick(event) {
         const product = salesProducts.find((item) => item.sku === line.sku || item.name === line.product);
         const offer = salesProductOffer(product, line.consumerOfferId);
         const offers = salesProductGiftOfferNames(product, offer?.id);
-        return offers.length > 0 && !line.promotionGift;
+        return line.promotionApplicable && offers.length > 0 && !line.promotionGift;
       });
       if (missingGiftIndex >= 0) {
         const missingGiftProduct = salesProducts.find((item) => item.sku === productLines[missingGiftIndex]?.sku || item.name === productLines[missingGiftIndex]?.product);
@@ -14762,6 +17466,7 @@ function handleClick(event) {
     catch { showToast("This browser could not save the sales order locally."); return; }
     window.crmModule?.salesOrderSaved?.(record);
     const returnPage = state.salesEditor?.returnPage || (status === "Sales Order" ? "sales-orders" : "sales-quotations");
+    clearSalesOrderEditorAutosave();
     state.salesEditor = null;
     setPage(returnPage);
     showToast(status === "Sales Order" ? "Sales order confirmed in this browser prototype." : status === "Quotation Sent" ? "Quotation marked as sent in this prototype." : "Quotation saved in this browser prototype.");
@@ -14776,7 +17481,9 @@ function handleClick(event) {
     const existingId = Number(form.dataset.id) || null;
     const purchaseOrderId = Number(form.dataset.purchaseOrder) || null;
     const invoiceDate = String(data.get("invoiceDate") || inputLocalDate());
-    if (invoiceSave.dataset.saveInvoice === "Posted" && state.accountingSettings.lockDate && invoiceDate <= state.accountingSettings.lockDate) { showToast(`This date is locked through ${invoiceDateText(state.accountingSettings.lockDate)}.`); return; }
+    const accountingDate = kind === "in_invoice" ? String(data.get("accountingDate") || invoiceDate) : invoiceDate;
+    const postingDate = kind === "in_invoice" ? accountingDate : invoiceDate;
+    if (invoiceSave.dataset.saveInvoice === "Posted" && state.accountingSettings.lockDate && postingDate <= state.accountingSettings.lockDate) { showToast(`This date is locked through ${invoiceDateText(state.accountingSettings.lockDate)}.`); return; }
     const lines = readInvoiceEditorLines(form);
     const productLines = lines.filter((line) => line.type !== "section" && line.type !== "note");
     if (!String(data.get("partner") || "").trim()) { showToast("Select a customer or vendor before saving the document."); return; }
@@ -14807,6 +17514,10 @@ function handleClick(event) {
     const taxAmount = productLines.reduce((sum, line) => sum + Number(line.taxAmount || 0), 0);
     const total = taxExcluded + taxAmount;
     const status = invoiceSave.dataset.saveInvoice;
+    if (status === "Posted" && purchaseOrderId) {
+      const linkedPurchaseOrder = purchaseOrders.find((order) => Number(order.id) === purchaseOrderId);
+      if (!linkedPurchaseOrder || !purchaseOrderQualityPassed(linkedPurchaseOrder)) { showToast("Complete and pass the linked Purchase Order Quality Check before confirming this vendor bill."); return; }
+    }
     const sourceId = Number(form.dataset.source) || null;
     const ref = String(data.get("ref") || nextInvoiceReference(kind));
     const existing = existingId ? state.invoices.find((row) => row.id === existingId) : null;
@@ -14821,7 +17532,7 @@ function handleClick(event) {
     const linkedVendor = vendors.find((item) => String(item.name || "").toLowerCase() === partner.toLowerCase());
     const linkedCustomer = state.salesCustomers.find((item) => String(item.name || "").toLowerCase() === partner.toLowerCase());
     const linkedSalesOrder = state.salesOrders.find((order) => Number(order.id) === Number(existing?.salesOrderId || state.invoiceEditor?.salesOrderId || 0)) || null;
-    const record = { ...(existing || {}), id: existing?.id || Date.now(), ref: existing?.ref || ref, kind, partner, contactId: state.invoiceEditor?.contactId || linkedContact?.id || linkedVendor?.contactId || linkedCustomer?.contactId || existing?.contactId || null, origin: String(data.get("origin") || "").trim(), deliveryAddress: String(data.get("deliveryAddress") || existing?.deliveryAddress || linkedSalesOrder?.deliveryAddress || "").trim(), customerReference: String(data.get("customerReference") ?? existing?.customerReference ?? linkedSalesOrder?.customerRef ?? "").trim(), salesperson: String(data.get("salesperson") ?? existing?.salesperson ?? linkedSalesOrder?.salesperson ?? state.userProfile?.name ?? "").trim(), salesTeam: String(data.get("salesTeam") ?? existing?.salesTeam ?? linkedSalesOrder?.salesTeam ?? "").trim(), recipientBank: String(data.get("recipientBank") ?? existing?.recipientBank ?? "").trim(), paymentReference: String(data.get("paymentReference") || existing?.paymentReference || ref).trim(), deliveryDate: String(data.get("deliveryDate") ?? existing?.deliveryDate ?? linkedSalesOrder?.deliveryDate ?? "").trim(), referrer: String(data.get("referrer") ?? existing?.referrer ?? linkedSalesOrder?.referrer ?? "").trim(), company: String(data.get("company") || existing?.company || state.settings.companyName || "Arafat Chemica").trim(), incoterm: String(data.get("incoterm") ?? existing?.incoterm ?? "").trim(), incotermLocation: String(data.get("incotermLocation") ?? existing?.incotermLocation ?? "").trim(), fiscalPosition: String(data.get("fiscalPosition") ?? existing?.fiscalPosition ?? "").trim(), paymentMethod: String(data.get("paymentMethod") ?? existing?.paymentMethod ?? "Manual").trim(), autoPost: "No", sourceId, purchaseOrderId, invoiceDate, dueDate: String(data.get("dueDate") || ""), paymentTerms: String(data.get("paymentTerms") || "Due on receipt"), reminderDate: existing?.reminderDate || "", lines, taxExcluded, taxAmount, total, amountDue: total, status, currency: existing?.currency || "BDT", accountingAccountCode: existing?.accountingAccountCode || (existing && existing.status !== "Draft" ? (kind.startsWith("in_") ? "5000" : "4000") : status === "Posted" ? (accountingUsableJournals().find((item) => item.type === (kind.startsWith("in_") ? "purchase" : "sales"))?.accountCode || (kind.startsWith("in_") ? "6000" : "4000")) : ""), ...(status === "Posted" ? { postedDate: existing?.postedDate || inputLocalDate() } : {}) };
+    const record = { ...(existing || {}), id: existing?.id || Date.now(), ref: existing?.ref || ref, kind, partner, contactId: state.invoiceEditor?.contactId || linkedContact?.id || linkedVendor?.contactId || linkedCustomer?.contactId || existing?.contactId || null, origin: String(data.get("origin") || "").trim(), deliveryAddress: String(data.get("deliveryAddress") || existing?.deliveryAddress || linkedSalesOrder?.deliveryAddress || "").trim(), customerReference: String(data.get("customerReference") ?? existing?.customerReference ?? linkedSalesOrder?.customerRef ?? "").trim(), salesperson: String(data.get("salesperson") ?? existing?.salesperson ?? linkedSalesOrder?.salesperson ?? state.userProfile?.name ?? "").trim(), salesTeam: String(data.get("salesTeam") ?? existing?.salesTeam ?? linkedSalesOrder?.salesTeam ?? "").trim(), recipientBank: String(data.get("recipientBank") ?? existing?.recipientBank ?? "").trim(), paymentReference: String(data.get("paymentReference") || existing?.paymentReference || ref).trim(), deliveryDate: String(data.get("deliveryDate") ?? existing?.deliveryDate ?? linkedSalesOrder?.deliveryDate ?? "").trim(), referrer: String(data.get("referrer") ?? existing?.referrer ?? linkedSalesOrder?.referrer ?? "").trim(), company: String(data.get("company") || existing?.company || state.settings.companyName || "Arafat Chemica").trim(), incoterm: String(data.get("incoterm") ?? existing?.incoterm ?? "").trim(), incotermLocation: String(data.get("incotermLocation") ?? existing?.incotermLocation ?? "").trim(), fiscalPosition: String(data.get("fiscalPosition") ?? existing?.fiscalPosition ?? "").trim(), paymentMethod: String(data.get("paymentMethod") ?? existing?.paymentMethod ?? "Manual").trim(), autoPost: "No", sourceId, purchaseOrderId, invoiceDate, accountingDate, dueDate: String(data.get("dueDate") || ""), paymentTerms: String(data.get("paymentTerms") || "Due on receipt"), reminderDate: existing?.reminderDate || "", lines, taxExcluded, taxAmount, total, amountDue: total, status, locked: kind === "in_invoice" && status !== "Draft" ? true : Boolean(existing?.locked), currency: existing?.currency || "BDT", accountingAccountCode: existing?.accountingAccountCode || (existing && existing.status !== "Draft" ? (kind.startsWith("in_") ? "5000" : "4000") : status === "Posted" ? (accountingUsableJournals().find((item) => item.type === (kind.startsWith("in_") ? "purchase" : "sales"))?.accountCode || (kind.startsWith("in_") ? "6000" : "4000")) : ""), ...(status === "Posted" ? { postedDate: existing?.postedDate || accountingDate || inputLocalDate() } : {}) };
     if (kind === "out_refund") {
       record.deliveryAddress = String(data.get("deliveryAddress") || "").trim();
       record.journal = String(data.get("journal") || accountingJournalFor("sales"));
@@ -14843,6 +17554,10 @@ function handleClick(event) {
       return;
     }
     clearInvoiceEditorAutosave();
+    if (purchaseOrderId) {
+      openLockedPurchaseBillForPrint(record);
+      return;
+    }
     state.invoiceEditor = null;
     setPage(returnPage);
     showToast("Document marked Posted in this local prototype.");
@@ -16439,11 +19154,33 @@ document.addEventListener("click", (event) => {
   if (!event.target.closest("#sales-stock-availability-popover")) closeSalesStockAvailability();
 });
 document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeSalesStockAvailability(); });
-window.addEventListener("scroll", closeSalesStockAvailability, { capture: true, passive: true });
+window.addEventListener("scroll", repositionSalesStockAvailabilityPopover, { capture: true, passive: true });
+window.addEventListener("resize", repositionSalesStockAvailabilityPopover, { passive: true });
 document.addEventListener("input", (event) => {
   if (!event.target.matches("[data-credit-account-search]")) return;
   const query = String(event.target.value || "").trim().toLowerCase();
   modalRoot.querySelectorAll("[data-credit-account-select]").forEach((option) => { option.hidden = !option.textContent.toLowerCase().includes(query); });
+});
+document.addEventListener("input", (event) => {
+  if (event.target.id !== "accounting-dashboard-search") return;
+  const query = String(event.target.value || "").trim().toLocaleLowerCase();
+  const grid = document.querySelector(".accounting-dashboard-grid");
+  if (!grid) return;
+  const cards = [...grid.querySelectorAll(":scope > .accounting-dashboard-panel")];
+  const visible = cards.filter((card) => {
+    const matches = !query || card.textContent.toLocaleLowerCase().includes(query);
+    card.classList.toggle("is-filtered", !matches);
+    return matches;
+  });
+  const count = document.querySelector("#accounting-dashboard-count");
+  if (count) count.textContent = visible.length ? "1-" + visible.length + " / " + visible.length : "0 / 0";
+  let empty = grid.querySelector(".accounting-dashboard-no-results");
+  if (!visible.length && !empty) {
+    empty = document.createElement("p");
+    empty.className = "accounting-dashboard-no-results";
+    empty.textContent = "No dashboard sections match your search.";
+    grid.append(empty);
+  } else if (visible.length) empty?.remove();
 });
 document.addEventListener("change", (event) => {
   if (event.target.id !== "sale-customer") return;
@@ -16480,6 +19217,7 @@ document.addEventListener("input", (event) => {
 document.addEventListener("change", (event) => {
   if (event.target.matches("[data-purchase-product-cart-vendor]")) {
     state.purchaseProductCartVendor = event.target.value || "";
+    refreshPurchaseProductCartSidebar();
     openPurchaseProductCartModal();
     return;
   }
@@ -17388,7 +20126,27 @@ document.addEventListener("input", (event) => {
     const nextInput = document.querySelector("#global-search");
     if (nextInput) { nextInput.focus({ preventScroll: true }); nextInput.setSelectionRange(cursor, cursor); }
   }
-  if (event.target.matches("[data-line-qty], [data-line-price], [data-line-discount]")) updateOrderTotal();
+  if (event.target.matches("[data-purchase-history-search]")) {
+    state.purchaseHistorySearch = event.target.value;
+    const term = state.purchaseHistorySearch.trim().toLocaleLowerCase();
+    const rows = [...document.querySelectorAll("[data-purchase-history-row]")];
+    let visible = 0;
+    rows.forEach((row) => {
+      const matches = !term || row.dataset.searchText.toLocaleLowerCase().includes(term);
+      row.hidden = !matches;
+      if (matches) visible += 1;
+    });
+    const empty = document.querySelector("[data-purchase-history-empty]");
+    if (empty) {
+      empty.hidden = visible > 0;
+      const emptyTitle = empty.querySelector("[data-purchase-history-empty-title]");
+      if (emptyTitle) emptyTitle.textContent = term ? "No matching purchase history" : "No confirmed purchase history";
+    }
+    const count = document.querySelector("[data-purchase-history-count]");
+    if (count) count.textContent = visible ? `1-${visible} / ${visible}` : "0 / 0";
+  }
+  if (event.target.matches("[data-sale-price], [data-line-price], [data-invoice-price]")) event.target.dataset.priceManuallySet = "true";
+  if (event.target.matches("[data-line-qty], [data-line-price], [data-line-discount], [data-purchase-discount-rate]")) updateOrderTotal();
   if (event.target.matches("[data-sale-qty], [data-sale-price]")) updateSaleTotal();
   if (event.target.matches("[data-invoice-qty], [data-invoice-price]")) updateInvoiceTotal();
 });
@@ -17403,6 +20161,10 @@ document.addEventListener("change", (event) => {
   if (file) void prepareInventoryProductImportPreview(file);
 });
 document.addEventListener("change", (event) => {
+  if (event.target.matches("#sales-product-form [data-product-capability-toggle]")) {
+    syncSalesProductCapabilities(event.target.form, { persistRoute: true });
+    return;
+  }
   if (event.target.matches("#inventory-category-form input[name='routes[]']")) {
     const form = event.target.form;
     const summary = form?.querySelector("[data-inventory-category-routes-summary]");
@@ -17789,6 +20551,7 @@ document.addEventListener("change", (event) => {
     const quantity = line?.querySelector("[data-line-qty]");
     const isPurchaseLine = line?.classList.contains("purchase-line");
     const purchaseProduct = isPurchaseLine ? salesProducts.find((item) => item.id === Number(line.querySelector("[data-purchase-product]")?.value)) : null;
+    if (isPurchaseLine) rememberLinePackingSelection(event.target);
     if (quantity) {
       const decimalUnit = isPurchaseLine ? purchaseUnitAllowsFraction(event.target.value, purchaseProduct) : event.target.value === "kg" || event.target.value === "L";
       quantity.step = decimalUnit ? "0.001" : "1";
@@ -17796,10 +20559,7 @@ document.addEventListener("change", (event) => {
       if (!decimalUnit && Number(quantity.value) > 0 && !Number.isInteger(Number(quantity.value))) quantity.value = String(Math.ceil(Number(quantity.value)));
       if (isPurchaseLine) {
         const price = line.querySelector("[data-line-price]");
-        const previousUnit = event.target.dataset.currentUnit || purchaseProduct?.stockUom || event.target.value;
-        const previousFactor = purchaseProduct ? purchaseUnitFactor(purchaseProduct, previousUnit) : null;
-        const nextFactor = purchaseProduct ? purchaseUnitFactor(purchaseProduct, event.target.value) : null;
-        if (price && previousFactor && nextFactor) price.value = (Number(price.value || 0) * nextFactor / previousFactor).toFixed(2);
+        if (price && purchaseProduct) { price.value = String(productUnitPrice(purchaseProduct, event.target.value, "purchase")); price.dataset.priceManuallySet = "false"; }
         event.target.dataset.currentUnit = event.target.value;
       }
       updateOrderTotal();
@@ -17816,13 +20576,14 @@ document.addEventListener("change", (event) => {
       const note = line.querySelector(".purchase-product-note");
       const packNote = line.querySelector(".purchase-product-pack-note");
       const units = purchaseUnits(product);
-      if (unit) { unit.innerHTML = units.map((name) => { const factor = purchaseUnitFactor(product, name); return `<option value="${escapeHtml(name)}" ${name === product.stockUom ? "selected" : ""} ${factor ? "" : "disabled"}>${escapeHtml(name)}${factor ? "" : " · configure pack"}</option>`; }).join(""); unit.dataset.currentUnit = product.stockUom; }
+      const selectedPurchaseUnit = productDefaultOrderUnit(product, "purchase");
+      if (unit) { unit.innerHTML = units.map((name) => { const factor = purchaseUnitFactor(product, name); return `<option value="${escapeHtml(name)}" ${name === selectedPurchaseUnit ? "selected" : ""} ${factor ? "" : "disabled"}>${escapeHtml(orderLinePackagingLabel(name))}${factor ? "" : " · configure pack"}</option>`; }).join(""); unit.value = selectedPurchaseUnit; unit.dataset.currentUnit = selectedPurchaseUnit; rememberLinePackingSelection(unit); }
       const skuAlreadyInName = Boolean(product.sku && String(product.name || "").toLowerCase().startsWith(`[${String(product.sku).toLowerCase()}]`));
       if (note) { note.textContent = product.sku || ""; note.hidden = !product.sku || skuAlreadyInName; }
       if (packNote) { packNote.textContent = product.packNote || ""; packNote.hidden = !product.packNote; }
-      const decimal = purchaseUnitAllowsFraction(product.stockUom, product);
+      const decimal = purchaseUnitAllowsFraction(selectedPurchaseUnit, product);
       if (qty) { qty.min = decimal ? "0.001" : "1"; qty.step = decimal ? "0.001" : "1"; qty.value = "1"; }
-      if (price) price.value = String(product.purchasePrice ?? product.cost ?? 0);
+       if (price) { price.value = String(productUnitPrice(product, selectedPurchaseUnit, "purchase")); price.dataset.priceManuallySet = "false"; }
       if (tax) tax.innerHTML = invoiceTaxOptions("in_invoice", product.purchaseTaxId || null);
       updateOrderTotal();
     }
@@ -17837,11 +20598,20 @@ document.addEventListener("change", (event) => {
       const unit = row.querySelector("[data-receipt-uom]");
       const quantity = row.querySelector("[data-receipt-qty]");
       const note = row.querySelector("small");
+      const demand = row.querySelector("[data-receipt-demand]");
       const units = [...new Set([ordered?.uom || product.stockUom, ...purchaseUnits(product)])];
-      if (unit) { unit.innerHTML = units.map((name) => { const factor = purchaseUnitFactor(product, name); return `<option value="${escapeHtml(name)}" ${name === (ordered?.uom || product.stockUom) ? "selected" : ""} ${factor ? "" : "disabled"}>${escapeHtml(name)}${factor ? "" : " · configure pack"}</option>`; }).join(""); unit.dataset.currentUnit = ordered?.uom || product.stockUom; }
-      if (note) note.textContent = `${product.sku} · ${product.packNote || ""}`;
+      if (unit) { unit.innerHTML = units.map((name) => { const factor = purchaseUnitFactor(product, name); return `<option value="${escapeHtml(name)}" ${name === (ordered?.uom || product.stockUom) ? "selected" : ""} ${factor ? "" : "disabled"}>${escapeHtml(productUnitDisplayLabel(name))}${factor ? "" : " · configure pack"}</option>`; }).join(""); unit.dataset.currentUnit = ordered?.uom || product.stockUom; }
+      if (note) note.textContent = salesProductLineDescription(product) || product.sku;
+      if (demand) demand.textContent = ordered ? `${Number(ordered.qty || 0).toLocaleString("en-US", { maximumFractionDigits: 3 })} ${ordered.uom || product.stockUom}` : "—";
       const remaining = ordered ? purchaseReceiptOutstanding(order, ordered, Number(state.receiptEditor?.id) || null) : 1;
       if (quantity) { const selectedUnit = ordered?.uom || product.stockUom; const decimal = purchaseUnitAllowsFraction(selectedUnit); quantity.min = "0"; quantity.step = decimal ? "0.001" : "1"; quantity.value = String(remaining); }
+    } else if (row) {
+      const demand = row.querySelector("[data-receipt-demand]");
+      const quantity = row.querySelector("[data-receipt-qty]");
+      const note = row.querySelector("small");
+      if (demand) demand.textContent = "—";
+      if (quantity) quantity.value = "0";
+      if (note) note.textContent = "";
     }
   }
   if (event.target.matches("[data-manual-delivery-product]")) {
@@ -17859,6 +20629,9 @@ document.addEventListener("change", (event) => {
     const row = event.target.closest(".purchase-receipt-line");
     const quantity = row?.querySelector("[data-receipt-qty]");
     const product = salesProducts.find((item) => item.id === Number(row?.querySelector("[data-receipt-product]")?.value));
+    const order = purchaseOrders.find((item) => item.id === Number(state.receiptEditor?.orderId));
+    const demand = row?.querySelector("[data-receipt-demand]");
+    if (demand && product && order) demand.textContent = `${Number(purchaseReceiptDemandForSku(order, product.sku, event.target.value)).toLocaleString("en-US", { maximumFractionDigits: 3 })} ${event.target.value}`;
     const previousUnit = event.target.dataset.currentUnit || product?.stockUom || event.target.value;
     const previousFactor = product ? purchaseUnitFactor(product, previousUnit) : null;
     const nextFactor = product ? purchaseUnitFactor(product, event.target.value) : null;
@@ -17889,12 +20662,14 @@ document.addEventListener("change", (event) => {
       const productCategory = categories.find((item) => String(item.name || "").toLowerCase() === String(product.category || "").toLowerCase());
       const accountCode = kind.startsWith("in_") ? productCategory?.expenseAccount || "5000" : productCategory?.incomeAccount || accountingUsableJournals().find((item) => item.type === "sales")?.accountCode || "4000";
       if (accountCell) accountCell.textContent = String(accountCode) + " " + accountingAccountName(accountCode);
-      const units = kind.startsWith("in_") ? purchaseUnits(product) : (product.saleUnits || [product.stockUom]);
-      if (uom) { uom.innerHTML = units.map((unit, index) => { const factor = kind.startsWith("in_") ? purchaseUnitFactor(product, unit) : (product.unitFactors?.[unit] ?? (unit === product.stockUom ? 1 : null)); return `<option value="${escapeHtml(unit)}" ${index === 0 ? "selected" : ""} ${factor ? "" : "disabled"}>${escapeHtml(unit)}${factor ? "" : " · configure pack"}</option>`; }).join(""); uom.dataset.currentUnit = units[0] || product.stockUom; }
+      const flow = kind.startsWith("in_") ? "purchase" : "sale";
+      const units = productUnits(product, flow);
+      const selectedInvoiceUnit = productDefaultUnit(product, flow);
+      if (uom) { uom.innerHTML = units.map((unit) => { const factor = productUnitFactor(product, unit); return `<option value="${escapeHtml(unit)}" ${unit === selectedInvoiceUnit ? "selected" : ""} ${factor ? "" : "disabled"}>${escapeHtml(productUnitDisplayLabel(unit))}${factor ? "" : " · configure pack"}</option>`; }).join(""); uom.value = selectedInvoiceUnit; uom.dataset.currentUnit = selectedInvoiceUnit; rememberLinePackingSelection(uom); }
       if (note) note.textContent = product.packNote || "";
-      const decimal = kind.startsWith("in_") ? purchaseUnitAllowsFraction(units[0], product) : salesUnitAllowsFraction(product, units[0]);
+      const decimal = kind.startsWith("in_") ? purchaseUnitAllowsFraction(selectedInvoiceUnit, product) : salesUnitAllowsFraction(product, selectedInvoiceUnit);
       if (qty) { qty.min = decimal ? "0.001" : "1"; qty.step = decimal ? "0.001" : "1"; qty.value = "1"; }
-      if (price) price.value = String(kind.startsWith("in_") ? Number(product.purchasePrice ?? product.cost ?? 0) * Number(purchaseUnitFactor(product, units[0] || product.stockUom) || 1) : productSalesUnitPrice(product, units[0] || product.stockUom));
+       if (price) { price.value = String(productUnitPrice(product, selectedInvoiceUnit, flow)); price.dataset.priceManuallySet = "false"; }
       if (tax) tax.innerHTML = invoiceTaxOptions(document.querySelector("#invoice-form")?.dataset.kind || "out_invoice");
       updateInvoiceTotal();
     }
@@ -17905,6 +20680,7 @@ document.addEventListener("change", (event) => {
     const price = line?.querySelector("[data-invoice-price]");
     const product = salesProducts.find((item) => item.id === Number(line?.querySelector("[data-invoice-product]")?.value));
     const kind = document.querySelector("#invoice-form")?.dataset.kind || "out_invoice";
+    rememberLinePackingSelection(event.target);
     const previousUnit = event.target.dataset.currentUnit || product?.stockUom || event.target.value;
     const getFactor = (unit) => product ? (kind.startsWith("in_") ? purchaseUnitFactor(product, unit) : (product.unitFactors?.[unit] ?? (unit === product.stockUom ? 1 : null))) : null;
     const previousFactor = getFactor(previousUnit);
@@ -17915,12 +20691,52 @@ document.addEventListener("change", (event) => {
       quantity.min = decimal ? "0.001" : "1";
       quantity.step = decimal ? "0.001" : "1";
     }
-    if (price && product && kind.startsWith("in_") && previousFactor && nextFactor && Number(price.value) >= 0) price.value = (Number(price.value) * nextFactor / previousFactor).toFixed(2);
-    else if (price && product) price.value = String(productSalesUnitPrice(product, event.target.value));
+    if (price && product) { price.value = String(productUnitPrice(product, event.target.value, kind.startsWith("in_") ? "purchase" : "sale")); price.dataset.priceManuallySet = "false"; }
     event.target.dataset.currentUnit = event.target.value;
     updateInvoiceTotal();
   }
   if (event.target.matches("[data-invoice-tax]")) updateInvoiceTotal();
+  if (event.target.matches("#invoice-form [data-purchase-document]")) {
+    const form = event.target.closest("#invoice-form");
+    const orderId = Number(event.target.value) || null;
+    const order = orderId ? purchaseOrders.find((item) => Number(item.id) === orderId) : null;
+    if (order && order.status !== "Purchase Order") { showToast("Choose a confirmed Purchase Order."); event.target.value = form.dataset.purchaseOrder || ""; return; }
+    const activeBill = order ? vendorBillForPurchaseOrder(order.id) : null;
+    if (activeBill && Number(activeBill.id) !== Number(form.dataset.id)) { showToast("This Purchase Order already has a vendor bill. Open the existing bill from the order."); event.target.value = form.dataset.purchaseOrder || ""; return; }
+    form.dataset.purchaseOrder = order ? String(order.id) : "";
+    if (state.invoiceEditor) {
+      state.invoiceEditor.purchaseOrderId = order?.id || "";
+      if (order) {
+        state.invoiceEditor.partner = order.vendor;
+        state.invoiceEditor.contactId = order.vendorContactId || null;
+        state.invoiceEditor.lines = purchaseOrderInvoiceLines(order);
+      }
+    }
+    if (order) {
+      const partnerInput = form.querySelector("[name='partner']");
+      if (partnerInput) { partnerInput.value = order.vendor || ""; partnerInput.dispatchEvent(new Event("change", { bubbles: true })); }
+      const lines = purchaseOrderInvoiceLines(order);
+      const lineItems = form.querySelector("#invoice-line-items");
+      if (lineItems) lineItems.innerHTML = lines.map((line) => invoiceLineMarkup(line, "in_invoice")).join("");
+    }
+    const matchButton = document.querySelector("[data-purchase-bill-matching]");
+    if (matchButton) {
+      const currentLines = order ? purchaseOrderInvoiceLines(order) : form ? readInvoiceEditorLines(form) : [];
+      const percent = order ? purchaseBillMatchPercent(order, currentLines) : null;
+      matchButton.disabled = !order;
+      if (order) matchButton.dataset.orderId = String(order.id); else delete matchButton.dataset.orderId;
+      const value = matchButton.querySelector("strong");
+      if (value) value.textContent = percent == null ? "—" : `${percent}%`;
+    }
+    const smartbar = document.querySelector(".invoice-object-smartbar");
+    const oldPurchaseLink = smartbar?.querySelector("[data-open-purchase-order]");
+    if (order && smartbar) {
+      const link = `<button type="button" class="credit-note-smart-link" data-open-purchase-order="${order.id}"><span class="invoice-smart-link-icon">▰</span>Purchase Order <strong>${escapeHtml(purchaseOrderDisplayRef(order))}</strong></button>`;
+      if (oldPurchaseLink) oldPurchaseLink.outerHTML = link; else smartbar.insertAdjacentHTML("beforeend", link);
+    } else oldPurchaseLink?.remove();
+    updateInvoiceTotal();
+    persistInvoiceEditorAutosave();
+  }
   if (event.target.matches("#invoice-form [name='partner']")) {
     const form = event.target.closest("#invoice-form");
     const kind = form?.dataset.kind || "out_invoice";
@@ -17937,7 +20753,7 @@ document.addEventListener("change", (event) => {
       if (dueDate) dueDate.value = invoiceDueDate(form.querySelector("[name='invoiceDate']")?.value, terms);
     }
     const otherInfo = form?.querySelector('[data-invoice-panel="other-info"]');
-    const bankSelect = otherInfo?.querySelector("[name='recipientBank']");
+    const bankSelect = form?.querySelector("[name='recipientBank']");
     if (bankSelect) {
       const bankNames = (Array.isArray(contact?.bankAccounts) ? contact.bankAccounts : []).map((bank) => {
         const name = String(bank?.bank || bank?.name || "Bank account").trim();
@@ -17970,7 +20786,7 @@ document.addEventListener("change", (event) => {
   if (event.target.matches("#invoice-payment-form [name='invoiceId']")) {
     const due = Number(event.target.selectedOptions[0]?.dataset.due || 0);
     const amount = event.target.form?.querySelector("[name='amount']");
-    if (amount) amount.value = due.toFixed(2);
+    if (amount) amount.value = event.target.form?.dataset.paymentMode === "partial" ? "" : due.toFixed(2);
     const invoice = state.invoices.find((row) => row.id === Number(event.target.value));
     const contact = accountingContactForPartner(invoice?.partner, invoice?.contactId);
     const form = event.target.form;
@@ -18014,7 +20830,8 @@ document.addEventListener("change", (event) => {
   if (event.target.matches("#upload-file") && event.target.files?.[0]) importCsv(event.target.files[0]);
   if (event.target.matches("#invoice-upload-file") && event.target.files?.[0]) {
     const file = event.target.files[0];
-    showToast(`${file.name} selected. Review it and enter the bill manually.`);
+    const customerInvoice = ["invoice-customer-invoices", "accounting-invoices"].includes(state.page);
+    showToast(`${file.name} selected. Review it and enter the ${customerInvoice ? "customer invoice" : "bill"} manually.`);
   }
 });
 
@@ -18112,6 +20929,7 @@ document.addEventListener("submit", (event) => {
       const order = purchaseOrders.find((item) => item.id === Number(state.receiptEditor?.orderId));
       if (order && !(order.lines || []).some((line) => !line.type && line.sku === product.sku)) { showToast(`${product.name} is not included on this Purchase Order.`); return; }
       document.querySelector("#receipt-line-items")?.insertAdjacentHTML("beforeend", receiptLineMarkup({ product: product.name, sku: product.sku, uom: product.stockUom, qty: packaging?.quantity || 1 }));
+      renumberPurchaseReceiptLines();
       state.receiptTab = "operations";
       document.querySelectorAll("[data-receipt-tab]").forEach((button) => button.classList.toggle("is-active", button.dataset.receiptTab === "operations"));
       document.querySelectorAll("[data-receipt-panel]").forEach((panel) => panel.classList.toggle("is-active", panel.dataset.receiptPanel === "operations"));
@@ -18569,6 +21387,7 @@ document.addEventListener("submit", (event) => {
       website: get("website"), tags: get("tags"), recordType: get("recordType", "person"),
       company: get("company"), companyEmployer: get("company"), jobTitle: get("jobTitle"), partnerLevel: get("partnerLevel"), language: get("language", "en_US"),
       reference: isSupplier ? supplierReference : partnerReference, supplierReference, partnerReference, paymentTerms: String(data.get("paymentTerms") || "Immediate").trim(),
+      purchaseAgreement: isSupplier ? get("purchaseAgreement", previous?.purchaseAgreement || "") : (previous?.purchaseAgreement || ""),
       area: String(data.get("area") || city).trim(), dealerType: isNonRegisteredDealer ? "Non-registered Dealer" : String(data.get("dealerType") || previous?.dealerType || "Dealer").trim(),
       creditLimit: Number(data.get("creditLimit") || 0), taxId: String(data.get("taxId") || "").trim(), taxIds,
       bankAccounts: getRows("bank"), receivableAccount: get("receivableAccount", "121000 Accounts Receivable"), payableAccount: get("payableAccount", "211000 Accounts Payable"), autoPostBills: get("autoPostBills", "Ask after 3 validations without edits"), invoiceFollowUpsEnabled: data.get("invoiceFollowUpsEnabled") === "1", peppolStatus: get("peppolStatus", "Unchecked"),
@@ -18758,6 +21577,43 @@ document.addEventListener("submit", (event) => {
     if (request) { request.status = "Received"; request.receivedOn = inputLocalDate(); request.receivedQty = [...returns.values()].reduce((sum, qty) => sum + qty, 0); }
     if (!inventoryCommit(snapshot, { orders: true, returns: Boolean(request) })) return;
     closeModal(); render(); showToast(request ? "Portal return received into shared stock. Review the linked customer credit note in Accounting when needed." : "Return received into shared stock. Review the linked customer credit note in Accounting when needed."); return;
+  }
+  if (event.target.id === "purchase-receipt-return-form") {
+    event.preventDefault();
+    const form = event.target, data = new FormData(form);
+    const receipt = state.purchaseReceipts.find((item) => Number(item.id) === Number(form.dataset.receiptId));
+    if (!receipt || receipt.status !== "Done") { showToast("This confirmed receipt is no longer available for return."); return; }
+    const location = receipt.destination || "WH/Stock";
+    const mode = ["partial", "all", "exchange"].includes(event.submitter?.dataset.purchaseReturnMode) ? event.submitter.dataset.purchaseReturnMode : "partial";
+    if (mode === "all") form.querySelectorAll("[data-purchase-return-qty]:not(:disabled)").forEach((input) => { input.value = input.dataset.maxQty || "0"; });
+    const returnedLines = [];
+    const returnedBySku = new Map();
+    for (const input of form.querySelectorAll("[data-purchase-return-qty]")) {
+      const sku = String(input.dataset.sku || ""), product = salesProducts.find((item) => String(item.sku) === sku);
+      const unit = input.dataset.unit || product?.stockUom || "Units", qty = Number(input.value || 0), maxQty = Number(input.dataset.maxQty || 0);
+      if (!product || inventoryStockProductType(product) !== "Goods" || !inventoryQuantityValid(qty, unit, { allowZero: true })) { showToast(`${product?.name || sku || "Product"}: enter a valid return quantity in the stock unit.`); return; }
+      if (qty <= 0) continue;
+      if (qty > maxQty + 0.0001) { showToast(`${product.name}: return quantity exceeds the remaining quantity on this receipt line.`); return; }
+      const factor = Number(purchaseUnitFactor(product, unit) || 0), stockQty = qty * factor;
+      if (!factor || !Number.isFinite(stockQty)) { showToast(`${product.name}: the selected receipt unit has no valid stock conversion.`); return; }
+      const totalForSku = Number(returnedBySku.get(sku) || 0) + stockQty;
+      if (totalForSku > inventoryQtyAt(sku, location) + 0.0001) { showToast(`${product.name}: return quantity exceeds stock available in ${location}.`); return; }
+      returnedBySku.set(sku, totalForSku);
+      returnedLines.push({ product, sku, qty: stockQty, unit: product.stockUom || "Units", lineIndex: Number(input.dataset.lineIndex) });
+    }
+    if (!returnedLines.length) { showToast("Enter a return quantity for at least one product."); return; }
+    const snapshot = inventorySnapshot();
+    const reference = String(data.get("reference") || "").trim() || `${receipt.ref} supplier ${mode === "exchange" ? "exchange" : "return"}`;
+    for (const returned of returnedLines) {
+      if (!inventoryAdjustQtyAt(returned.product, location, -returned.qty)) { inventoryRestore(snapshot); showToast(`${returned.product.name}: stock could not be removed for this supplier return.`); return; }
+      inventoryMove("Vendor Return", returned.product, returned.qty, returned.unit, reference, { location, receiptId: receipt.id, receiptLineIndex: returned.lineIndex, purchaseOrderId: receipt.orderId || null, orderRef: receipt.orderRef || receipt.sourceDocument || "", vendor: receipt.vendor || "", returnMode: mode, status: "Done" });
+      if (mode === "exchange") {
+        if (!inventoryAdjustQtyAt(returned.product, location, returned.qty)) { inventoryRestore(snapshot); showToast(`${returned.product.name}: replacement quantity could not be added back to ${location}.`); return; }
+        inventoryMove("Vendor Exchange Receipt", returned.product, returned.qty, returned.unit, `${reference} · replacement`, { location, receiptId: receipt.id, receiptLineIndex: returned.lineIndex, purchaseOrderId: receipt.orderId || null, orderRef: receipt.orderRef || receipt.sourceDocument || "", vendor: receipt.vendor || "", returnMode: mode, status: "Done" });
+      }
+    }
+    if (!inventoryCommit(snapshot)) return;
+    closeModal(); render(); showToast(mode === "exchange" ? "Supplier exchange confirmed. Returned items and replacement stock are both recorded." : mode === "all" ? "Return All confirmed. All eligible receipt goods were removed from shared inventory." : "Supplier return confirmed. Returned goods were removed from shared inventory."); return;
   }
   if (event.target.id === "inventory-rule-form") {
     event.preventDefault();
@@ -19575,11 +22431,12 @@ document.addEventListener("submit", (event) => {
       return;
     }
     const purchaseVendorRows = readRows("vendors");
+    const purchaseEnabled = data.has("purchaseEnabled");
     const supplierName = String(data.get("supplierName") || purchaseVendorRows.find((row) => row.vendor)?.vendor || "").trim();
     const selectedSupplierRow = purchaseVendorRows.find((row) => String(row.vendor || "").toLowerCase() === supplierName.toLowerCase());
     const supplierUnitPriceText = String(data.get("supplierUnitPrice") || selectedSupplierRow?.unitPrice || "").trim();
     const supplierUnitPrice = supplierUnitPriceText === "" ? "" : Number(supplierUnitPriceText);
-    if (supplierUnitPriceText !== "" && (!Number.isFinite(supplierUnitPrice) || supplierUnitPrice < 0)) { productSaveError("Enter a valid non-negative supplier purchase price, or leave it blank.", "PRD-PRICE-001", { tab: "purchase", focus: "[data-product-rows='vendors'] [data-row-field='unitPrice']" }); return; }
+    if (purchaseEnabled && supplierUnitPriceText !== "" && (!Number.isFinite(supplierUnitPrice) || supplierUnitPrice < 0)) { productSaveError("Enter a valid non-negative supplier purchase price, or leave it blank.", "PRD-PRICE-001", { tab: "purchase", focus: "[data-product-rows='vendors'] [data-row-field='unitPrice']" }); return; }
     const enteredTitle = String(data.get("name") || "").trim();
     const category = String(data.get("category") || "").trim();
     const includeCategoryInTitle = data.has("includeCategoryInTitle");
@@ -19604,6 +22461,21 @@ document.addEventListener("submit", (event) => {
     if (!baseName) { productSaveError("Enter a product name before saving.", "PRD-REQ-002", { tab: "configuration", focus: "[data-product-name]" }); return; }
     if (!isCode39ValueSupported(barcode)) { productSaveError("Use A–Z, 0–9, spaces, hyphen, dot, $, /, + or % for a printable Code 39 barcode.", "PRD-BARCODE-001", { tab: "configuration", focus: '[name="barcode"]' }); return; }
     if (!categories.some((item) => item.name.toLowerCase() === category.toLowerCase())) { productSaveError("Add a product category first, then select it from the Category list.", "PRD-CATEGORY-001", { tab: "configuration", focus: "[data-product-category]" }); return; }
+    const productAccountRules = [
+      ["incomeAccount", data.has("salesEnabled")],
+      ["expenseAccount", purchaseEnabled || data.has("expensesEnabled")],
+      ["stockAccount", data.has("inventoryEnabled")],
+      ["stockVariationAccount", data.has("inventoryEnabled")],
+    ];
+    for (const [field, required] of productAccountRules) {
+      if (!required) continue;
+      const code = String(data.get(field) || "").trim();
+      const account = state.accountingAccounts.find((item) => String(item.code) === code);
+      if (code && (!account || !inventoryCategoryAccountTypes(field)?.includes(String(account.type || "").toLowerCase()))) {
+        productSaveError(`Choose a valid ${field.replace(/([A-Z])/g, " $1").toLowerCase()} from the Chart of Accounts.`, "PRD-ACCOUNT-001", { tab: "accounting", focus: `[data-product-account-field="${field}"]` });
+        return;
+      }
+    }
     if (salesProducts.some((product) => product.id !== productId && normalizeProductIdentity(product.sku) === normalizeProductIdentity(sku))) { productSaveError("This internal reference already exists. Choose a unique SKU.", "PRD-DUPLICATE-SKU", { tab: "configuration", focus: '[name="sku"]' }); return; }
     const duplicateBarcode = salesProducts.find((product) => product.id !== productId
       && normalizeProductIdentity(product.barcode || product.sku) === normalizeProductIdentity(barcode));
@@ -19716,8 +22588,8 @@ document.addEventListener("submit", (event) => {
     const { stockUom, purchaseUom, purchaseUnitQuantity, purchaseUnitPrice, price, cost, unitConversions, unitFactors, saleUnits, packUom, packQuantity } = productConfigurationValues;
     const productDisplayName = salesProductVariantTitle(name, editedProductConfiguration.netContentValue, editedProductConfiguration.netContentUnit);
     const supplier = supplierName ? vendors.find((vendor) => vendor.name.toLowerCase() === supplierName.toLowerCase()) : null;
-    if (!supplierName) { productSaveError("Select an approved supplier before saving this product.", "PRD-SUPPLIER-001", { tab: "purchase", focus: '[name="supplierName"]' }); return; }
-    if (!supplier || !isSupplierApproved(supplier)) { productSaveError("Choose a registered supplier that has been approved before saving this product.", "PRD-SUPPLIER-002", { tab: "purchase", focus: '[name="supplierName"]' }); return; }
+    if (purchaseEnabled && !supplierName) { productSaveError("Select an approved supplier before saving this purchase-enabled product.", "PRD-SUPPLIER-001", { tab: "purchase", focus: '[name="supplierName"]' }); return; }
+    if (purchaseEnabled && (!supplier || !isSupplierApproved(supplier))) { productSaveError("Choose a registered supplier that has been approved before saving this purchase-enabled product.", "PRD-SUPPLIER-002", { tab: "purchase", focus: '[name="supplierName"]' }); return; }
     if (![price, cost, purchaseUnitPrice, purchaseUnitQuantity].every(Number.isFinite) || price < 0 || cost < 0 || purchaseUnitPrice < 0 || purchaseUnitQuantity < 0) { productSaveError("The selected Product Configuration contains invalid prices or package quantities.", "PRD-CONFIG-006", { tab: "unit-pricing", focus: '[name="configPurchaseUnitQuantity"]' }); return; }
     if (purchaseUom.toLowerCase() !== stockUom.toLowerCase() && purchaseUnitQuantity <= 0) { productSaveError(`Review the Product Configuration: enter how many ${stockUom} units are in 1 ${purchaseUom}.`, "PRD-CONFIG-007", { tab: "unit-pricing", focus: '[name="configPurchaseUnitQuantity"]' }); return; }
     const vendorPrices = readRows("vendors").map((row) => ({ ...row, quantity: Number(row.quantity || 0), unitPrice: String(row.unitPrice || "").trim() === "" ? "" : Number(row.unitPrice), leadTime: Number(row.leadTime || 0) }));
@@ -19763,7 +22635,9 @@ document.addEventListener("submit", (event) => {
       company: String(data.get("company") || "Arafat Chemica · Visible to all"), description: String(data.get("description") || "").trim(),
       attributes: readRows("attributes").map((row) => `${row.attribute}: ${row.values}`).filter(Boolean).join("; ") || String(existingProduct?.attributes || "").trim(), attributeLines: readRows("attributes").length ? readRows("attributes") : (existingProduct?.attributeLines || []),
       salesDescription: String(data.get("salesDescription") || "").trim(), salesPackaging: String(data.get("salesPackaging") || "").trim(), salesOptions: String(data.get("salesOptions") || "").trim(), salesAccessories: String(data.get("salesAccessories") || "").trim(), salesSimilar: String(data.get("salesSimilar") || "").trim(),
-      reinvoiceCosts: String(data.get("reinvoiceCosts") || existingProduct?.reinvoiceCosts || "no"), rentalPeriod: String(data.get("rentalPeriod") || existingProduct?.rentalPeriod || "Not for Rent"), gelatoTemplateReference: String(data.get("gelatoTemplateReference") || "").trim(),
+       reinvoiceCosts: String(data.get("reinvoiceCosts") || existingProduct?.reinvoiceCosts || "no"), expenseReference: String(data.get("expenseReference") || existingProduct?.expenseReference || "").trim(), rentalPeriod: String(data.get("rentalPeriod") || existingProduct?.rentalPeriod || "Not for Rent"), gelatoTemplateReference: String(data.get("gelatoTemplateReference") || "").trim(),
+       subscriptionInterval: Math.max(1, Number(data.get("subscriptionInterval") || existingProduct?.subscriptionInterval || 1)), subscriptionIntervalUnit: ["Week", "Month", "Year"].includes(String(data.get("subscriptionIntervalUnit") || existingProduct?.subscriptionIntervalUnit || "Month")) ? String(data.get("subscriptionIntervalUnit") || existingProduct?.subscriptionIntervalUnit || "Month") : "Month",
+       posCategory: String(data.get("posCategory") || existingProduct?.posCategory || "").trim(), posDisplayName: String(data.get("posDisplayName") || existingProduct?.posDisplayName || name).trim(),
       pricelistItems: readRows("prices").map((row) => ({ ...row, minimumQuantity: Number(row.minimumQuantity || 0), unitPrice: Number(row.unitPrice || 0) })),
       vendorPrices,
       vendorBillControl: String(data.get("vendorBillControl") || existingProduct?.vendorBillControl || "received"),
@@ -19772,8 +22646,9 @@ document.addEventListener("submit", (event) => {
       receiptDescription: String(data.get("receiptDescription") || "").trim(), deliveryDescription: String(data.get("deliveryDescription") || "").trim(), transferDescription: String(data.get("transferDescription") || "").trim(),
       avataxCategory: String(data.get("avataxCategory") || "").trim(), avataxParameters: readRows("avatax"), commodityCode: String(data.get("commodityCode") || "").trim(), countryOfOrigin: String(data.get("countryOfOrigin") || "").trim(), invoiceEmailTemplate: String(data.get("invoiceEmailTemplate") || "").trim(), unspscCategory: String(data.get("unspscCategory") || "").trim(),
       vendorLeadTime: Number(data.get("vendorLeadTime") || existingProduct?.vendorLeadTime || 0),
-      minimumOrderQty: Number(data.get("minimumOrderQty") || 1), incomeAccount: String(data.get("incomeAccount") || "").trim(),
-      expenseAccount: String(data.get("expenseAccount") || "").trim(), websiteCategory: String(data.get("websiteCategory") || "").trim(),
+       minimumOrderQty: Number(data.get("minimumOrderQty") || 1), incomeAccount: String(data.get("incomeAccount") || existingProduct?.incomeAccount || "4000").trim(),
+       expenseAccount: String(data.get("expenseAccount") || existingProduct?.expenseAccount || "5000").trim(), stockAccount: String(data.get("stockAccount") || existingProduct?.stockAccount || "1200").trim(),
+       stockVariationAccount: String(data.get("stockVariationAccount") || existingProduct?.stockVariationAccount || "5100").trim(), websiteCategory: String(data.get("websiteCategory") || "").trim(),
       websiteDescription: String(data.get("websiteDescription") || "").trim(), websitePublished: data.has("websitePublished"),
       inventoryEnabled: data.has("inventoryEnabled"), enabledIn: { ...(existingProduct?.enabledIn || {}), sales: data.has("salesEnabled"), purchase: data.has("purchaseEnabled"), subscriptions: data.has("subscriptionsEnabled"), expenses: data.has("expensesEnabled"), pos: data.has("posEnabled") },
       favorite: Boolean(form.querySelector("[data-product-favorite]")?.classList.contains("is-favorite")),
@@ -19853,16 +22728,20 @@ document.addEventListener("submit", (event) => {
     const invoice = state.invoices.find((row) => row.id === Number(data.get("invoiceId")));
     const amount = Number(data.get("amount") || 0);
     const paymentDate = String(data.get("date") || inputLocalDate());
-    if (state.accountingSettings.lockDate && paymentDate <= state.accountingSettings.lockDate) { showToast(`This date is locked through ${invoiceDateText(state.accountingSettings.lockDate)}.`); return; }
     if (!invoice) { showToast("Select an open invoice or bill first."); return; }
+    if (state.accountingSettings.lockDate && paymentDate <= state.accountingSettings.lockDate) { showToast(`This date is locked through ${invoiceDateText(state.accountingSettings.lockDate)}.`); return; }
     if (amount <= 0 || amount > Number(invoice.amountDue || 0) + 0.005) { showToast("Payment must be greater than zero and no more than the open balance."); return; }
     const vendor = invoice.kind.startsWith("in_");
+    const paymentMode = event.target.dataset.paymentMode || "standard";
+    if (vendor && paymentMode === "partial" && amount >= Number(invoice.amountDue || 0) - 0.005) { showToast("A partial payment must be less than the full open balance. Use Payment to settle the full amount."); return; }
+    if (vendor && paymentMode === "full" && Math.abs(amount - Number(invoice.amountDue || 0)) > 0.005) { showToast("Payment must equal the full open balance."); return; }
     const prefix = vendor ? "PAY" : "RCT";
     const previousDue = Number(invoice.amountDue || 0);
     const previousStatus = invoice.status;
     state.invoicePayments.push({ id: Date.now(), ref: `${prefix}/${new Date().getFullYear()}/${String(state.invoicePayments.length + 1).padStart(4, "0")}`, invoiceId: invoice.id, partner: invoice.partner, contactId: invoice.contactId || null, vendor, date: paymentDate, journal: String(data.get("journal")), method: String(data.get("method") || "Manual"), recipientBank: String(data.get("recipientBank") || "").trim(), reference: String(data.get("reference") || "").trim(), amount, reconciled: false, state: "To Reconcile" });
-    invoice.amountDue = Math.max(0, Number(invoice.amountDue || 0) - amount);
-    invoice.status = invoice.amountDue <= 0.005 ? "Paid" : "Partial";
+    const remainingDue = roundAccounting(Math.max(0, Number(invoice.amountDue || 0) - amount));
+    invoice.amountDue = remainingDue <= 0.005 ? 0 : remainingDue;
+    invoice.status = invoice.amountDue === 0 ? "Paid" : "Partial";
     if (!persistInvoiceData()) {
       state.invoicePayments.pop(); invoice.amountDue = previousDue; invoice.status = previousStatus;
       showToast("This browser could not save the payment locally."); return;
@@ -19873,6 +22752,14 @@ document.addEventListener("submit", (event) => {
       localStorage.setItem("odooFmcgSalesOrders", JSON.stringify(state.salesOrders));
     }
     state.invoicePaymentEditor = null;
+    if (vendor && Number(invoice.purchaseOrderId || 0) > 0) {
+      setPage("invoice-vendor-bills", { module: "invoicing" });
+      openInvoiceModal(invoice.id, { returnPage: "invoice-vendor-bills" });
+      showToast(invoice.amountDue > 0.005
+        ? `Payment registered. ${salesCurrency(invoice.amountDue)} remains payable to ${invoice.partner} and is on the supplier ledger.`
+        : `Vendor bill ${invoice.ref} is fully paid and remains locked.`);
+      return;
+    }
     if (event.target.dataset.returnPage) setPage(event.target.dataset.returnPage); else { render(); showToast("Payment registered locally and marked To Reconcile."); }
     if (event.target.dataset.returnPage) showToast("Payment registered locally and marked To Reconcile.");
     return;
@@ -19969,6 +22856,13 @@ function updatePackRulePreview() {
 }
 
 document.addEventListener("change", (event) => {
+  const purchaseDiscountVisibility = event.target.closest("[data-purchase-discount-visibility]");
+  if (purchaseDiscountVisibility) {
+    try { localStorage.setItem("odooPurchaseDiscountVisible", String(purchaseDiscountVisibility.checked)); }
+    catch { /* Keep the current view usable if browser storage is unavailable. */ }
+    document.querySelectorAll("[data-purchase-discount-row]").forEach((row) => { row.hidden = !purchaseDiscountVisibility.checked; });
+    return;
+  }
   if (event.target.matches("[data-stock-custom-image]")) {
     const input = event.target;
     const file = input.files?.[0];
@@ -20105,43 +22999,41 @@ document.addEventListener("change", (event) => {
       if (description) description.textContent = salesProductLineDescription(product);
       const variantCell = line.querySelector(".sale-product-variant-cell");
       if (variantCell) variantCell.textContent = product.variantLabel || product.variant || product.model || product.productClass || "—";
-      unit.innerHTML = product.saleUnits.map((value, index) => `<option value="${escapeHtml(value)}" ${index === 0 ? "selected" : ""} ${product.unitFactors?.[value] ? "" : "disabled"}>${escapeHtml(value)}${product.unitFactors?.[value] ? "" : " · configure pack"}</option>`).join("");
-      unit.dataset.currentUnit = product.saleUnits[0] || product.stockUom;
-      const unitNote = line.querySelector(".sale-uom-note");
-      if (unitNote) unitNote.textContent = product.packNote;
-      const productCell = saleProductChoice.closest("td");
-      productCell?.querySelector(".sale-promotion-gift-choice")?.remove();
-      productCell?.querySelector(".sale-promotion-gift-fixed")?.remove();
-      productCell?.querySelector("[data-sale-promotion-gift]")?.remove();
-      productCell?.querySelector("[data-sale-consumer-offer]")?.remove();
+      const saleUnits = productUnits(product, "sale");
+      const selectedSaleUnit = productDefaultOrderUnit(product, "sale");
+      unit.innerHTML = saleUnits.map((value) => `<option value="${escapeHtml(value)}" ${value === selectedSaleUnit ? "selected" : ""} ${productUnitFactor(product, value) ? "" : "disabled"}>${escapeHtml(orderLinePackagingLabel(value))}${productUnitFactor(product, value) ? "" : " · configure pack"}</option>`).join("");
+      unit.value = selectedSaleUnit;
+      unit.dataset.currentUnit = selectedSaleUnit;
+      const unitNote = line.querySelector("[data-sale-pack-note]");
+      if (unitNote) unitNote.textContent = formatProductUnitText(product.packNote || "");
       const offer = salesProductOffer(product);
-      const offerDetails = productCell?.querySelector(".sale-line-offer-details");
-      if (offerDetails) offerDetails.innerHTML = `${salesLineConsumerOfferSelectMarkup(product, offer?.id)}${salesLinePromotionGiftMarkup(product, "", false, offer?.id)}`;
+      const promotionCell = line.querySelector(".sale-promotion-status-cell");
+      if (promotionCell) promotionCell.outerHTML = salesPromotionStatusCellMarkup(product, { consumerOfferId: offer?.id || "", promotionApplicable: salesProductHasVisibleOffer(product) }, false);
       const qty = line.querySelector("[data-sale-qty]");
-      const decimal = salesUnitAllowsFraction(product, product.saleUnits[0]);
+      const decimal = salesUnitAllowsFraction(product, selectedSaleUnit);
       if (qty) { qty.min = decimal ? "0.001" : "1"; qty.step = decimal ? "0.001" : "1"; qty.value = "1"; }
       const price = line.querySelector("[data-sale-price]");
-      if (price) price.value = String(salesProductOfferPrice(product, offer, product.saleUnits[0] || product.stockUom));
+      const promotionApplicable = salesLinePromotionApplies(line, product);
+       if (price) { price.value = String(promotionApplicable ? salesProductOfferPrice(product, offer, selectedSaleUnit) : productUnitPrice(product, selectedSaleUnit, "sale")); price.dataset.priceManuallySet = "false"; }
       const discount = line.querySelector("[data-sale-discount]");
       if (discount && state.salesSettings.lineDiscountsEnabled === false) discount.value = "0";
       const tax = line.querySelector("[data-sale-tax]");
       if (tax) tax.innerHTML = invoiceTaxOptions("out_invoice", product.salesTaxId || null);
+      applySavedColumnVisibility();
       updateSaleTotal();
     }
   }
-  const saleOfferChoice = event.target.closest("[data-sale-consumer-offer]");
-  if (saleOfferChoice) {
-    const line = saleOfferChoice.closest(".sale-line");
+  const salePromotionStatus = event.target.closest("[data-sale-promotion-status]");
+  if (salePromotionStatus) {
+    const line = salePromotionStatus.closest(".sale-line");
     const product = salesProducts.find((item) => item.id === Number(line?.querySelector("[data-sale-product]")?.value));
-    const offer = salesProductOffer(product, saleOfferChoice.value);
-    const unit = line?.querySelector("[data-sale-uom]")?.value || product?.stockUom;
-    const price = line?.querySelector("[data-sale-price]");
-    if (product && price) price.value = String(salesProductOfferPrice(product, offer, unit));
-    line?.querySelector(".sale-promotion-gift-choice")?.remove();
-    line?.querySelector(".sale-promotion-gift-fixed")?.remove();
-    line?.querySelector("[data-sale-promotion-gift]")?.remove();
-    const selector = line?.querySelector("[data-sale-consumer-offer]");
-    if (selector) selector.insertAdjacentHTML("afterend", salesLinePromotionGiftMarkup(product, "", false, offer?.id));
+    if (!line || !product) return;
+    const applicable = salePromotionStatus.value === "applicable" && salesProductHasVisibleOffer(product);
+    salePromotionStatus.value = applicable ? "applicable" : "not_applicable";
+    const unit = line.querySelector("[data-sale-uom]")?.value || product.stockUom;
+    const offer = salesProductOffer(product, line.querySelector("[data-sale-consumer-offer]")?.value || "");
+    const price = line.querySelector("[data-sale-price]");
+    if (price) { price.value = String(applicable ? salesProductOfferPrice(product, offer, unit) : productSalesUnitPrice(product, unit)); price.dataset.priceManuallySet = "false"; }
     updateSaleTotal();
     return;
   }
@@ -20160,9 +23052,11 @@ document.addEventListener("change", (event) => {
       qty.step = decimal ? "0.001" : "1";
     }
     saleUnitChoice.dataset.currentUnit = saleUnitChoice.value;
+    rememberLinePackingSelection(saleUnitChoice);
     const price = line?.querySelector("[data-sale-price]");
     const offer = salesProductOffer(product, line?.querySelector("[data-sale-consumer-offer]")?.value || "");
-    if (product && price) price.value = String(salesProductOfferPrice(product, offer, saleUnitChoice.value));
+    const promotionApplicable = salesLinePromotionApplies(line, product);
+    if (product && price) { price.value = String(promotionApplicable ? salesProductOfferPrice(product, offer, saleUnitChoice.value) : productSalesUnitPrice(product, saleUnitChoice.value)); price.dataset.priceManuallySet = "false"; }
     updateSaleTotal();
   }
   if (event.target.matches("[data-sale-tax]")) updateSaleTotal();
@@ -20250,6 +23144,10 @@ document.addEventListener("keydown", (event) => {
     const input = document.querySelector("#global-search");
     if (input) input.focus();
   }
+  if (event.key === "Escape" && modalRoot.querySelector(".purchase-receipt-error-modal")) {
+    event.preventDefault();
+    return;
+  }
   if (event.key === "Escape") { closeMenus(); closeModal(); }
 });
 
@@ -20296,9 +23194,54 @@ inventorySeedDemoCatalog();
 purgeLegacyDemoProducts();
 persistLastRoute({ historyMode: "replace" });
 render();
+restoreSalesOrderEditorAutosave();
+restorePurchaseOrderEditorAutosave();
+restoreWorkspaceFormDraft();
 restorePageScrollPosition();
 
 document.addEventListener("change", (event) => {
+  const salespersonAnalysisMeasure = event.target.closest("[data-salesperson-analysis-measure]");
+  if (salespersonAnalysisMeasure) {
+    state.salespersonAnalysis.measure = ["quantity", "untaxed", "total", "count"].includes(salespersonAnalysisMeasure.value) ? salespersonAnalysisMeasure.value : "quantity";
+    render();
+    return;
+  }
+  const salespersonAnalysisToggle = event.target.closest("[data-salesperson-analysis-toggle]");
+  if (salespersonAnalysisToggle) {
+    state.salespersonAnalysis[salespersonAnalysisToggle.dataset.salespersonAnalysisToggle] = salespersonAnalysisToggle.checked;
+    render();
+    return;
+  }
+  const salesCustomerAnalysisMeasure = event.target.closest("[data-sales-customer-analysis-measure]");
+  if (salesCustomerAnalysisMeasure) {
+    state.salesCustomerAnalysis.measure = ["quantity", "untaxed", "total", "count"].includes(salesCustomerAnalysisMeasure.value) ? salesCustomerAnalysisMeasure.value : "quantity";
+    render();
+    return;
+  }
+  const salesCustomerAnalysisToggle = event.target.closest("[data-sales-customer-analysis-toggle]");
+  if (salesCustomerAnalysisToggle) {
+    state.salesCustomerAnalysis[salesCustomerAnalysisToggle.dataset.salesCustomerAnalysisToggle] = salesCustomerAnalysisToggle.checked;
+    render();
+    return;
+  }
+  const salesAnalysisMeasure = event.target.closest("[data-sales-analysis-measure]");
+  if (salesAnalysisMeasure) {
+    state.salesAnalysis.measure = ["quantity", "untaxed", "total", "count"].includes(salesAnalysisMeasure.value) ? salesAnalysisMeasure.value : "quantity";
+    render();
+    return;
+  }
+  const salesAnalysisToggle = event.target.closest("[data-sales-analysis-toggle]");
+  if (salesAnalysisToggle) {
+    state.salesAnalysis[salesAnalysisToggle.dataset.salesAnalysisToggle] = salesAnalysisToggle.checked;
+    render();
+    return;
+  }
+  const salesProductAnalysisMeasure = event.target.closest("[data-sales-product-analysis-measure]");
+  if (salesProductAnalysisMeasure) {
+    state.salesProductAnalysis.measure = ["quantity", "revenue", "orders"].includes(salesProductAnalysisMeasure.value) ? salesProductAnalysisMeasure.value : "quantity";
+    render();
+    return;
+  }
   const analysisField = event.target.closest("[data-purchase-analysis-field]");
   if (analysisField) {
     const key = analysisField.dataset.purchaseAnalysisField;
@@ -20339,14 +23282,33 @@ function queueInvoiceEditorAutosave() {
 
 document.addEventListener("input", (event) => {
   if (event.target.closest?.("#invoice-form")) queueInvoiceEditorAutosave();
-});
+  if (event.target.closest?.("#sale-order-form, #order-form")) queueOrderEditorAutosave();
+}, true);
 
 document.addEventListener("change", (event) => {
   if (event.target.closest?.("#invoice-form")) queueInvoiceEditorAutosave();
-});
+  if (event.target.closest?.("#sale-order-form, #order-form")) queueOrderEditorAutosave();
+}, true);
 
 document.addEventListener("click", (event) => {
   if (document.querySelector("#invoice-form")) queueInvoiceEditorAutosave();
+  if (event.target.closest?.("#sale-order-form, #order-form")) window.setTimeout(persistActiveOrderEditorAutosave, 0);
 });
 
-window.addEventListener("pagehide", () => persistInvoiceEditorAutosave());
+window.addEventListener("dragend", (event) => {
+  if (event.target.closest?.("#sale-order-form, #order-form")) queueOrderEditorAutosave();
+});
+
+window.addEventListener("pagehide", () => {
+  window.clearTimeout(orderEditorAutosaveTimer);
+  persistActiveOrderEditorAutosave();
+  persistInvoiceEditorAutosave();
+  persistLastRoute({ historyMode: "none" });
+});
+
+window.addEventListener("beforeunload", () => {
+  window.clearTimeout(orderEditorAutosaveTimer);
+  persistActiveOrderEditorAutosave();
+  persistInvoiceEditorAutosave();
+  persistLastRoute({ historyMode: "none" });
+});

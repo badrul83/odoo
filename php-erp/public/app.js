@@ -4470,7 +4470,8 @@
             open.textContent = contact.name; open.addEventListener('click', () => openContact(Number(contact.id)));
             nameCell.append(open);
             row.insertCell().textContent = state.companies.find((company) => Number(company.id) === Number(contact.company_id))?.name || 'Shared';
-            row.insertCell().textContent = contact.email || '—'; row.insertCell().textContent = contact.phone || '—';
+            row.insertCell().textContent = contact.email || '—';
+            row.insertCell().textContent = [contact.phone, contact.mobile].filter((number, index, numbers) => number && numbers.indexOf(number) === index).join(' · ') || '—';
             const roles = row.insertCell();
             for (const role of ['customer', 'supplier', 'employee']) if (Number(contact[role])) {
                 const pill = document.createElement('span'); pill.className = 'role-pill'; pill.textContent = role[0].toUpperCase() + role.slice(1); roles.append(pill);
@@ -7273,7 +7274,16 @@
         window.addEventListener('hashchange', restorePageFromLocation);
         try {
             const health = await fetch(appUrl('/health'), { credentials: 'same-origin' });
-            if (!health.ok) showMessage($('#system-notice'), 'The ERP database is not configured or is currently unavailable. Configure the private environment and database before signing in.', true);
+            if (!health.ok) {
+                const healthResult = await health.json().catch(() => ({}));
+                const message = healthResult.database === 'not_configured'
+                    ? 'Sign-in is unavailable because the ERP database is not configured. Set the ERP_DB_* values in php-erp/.env and restart Apache.'
+                    : 'Sign-in is unavailable because the ERP database cannot be reached. Start MySQL and check the ERP_DB_* settings.';
+                showMessage($('#system-notice'), message, true);
+                setFormError('login-error', message);
+                showSignedOut();
+                return;
+            }
             await loadSession();
             $('#new-contact').disabled = !can('contact_master_data.create');
         } catch (error) {

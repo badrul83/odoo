@@ -18,7 +18,7 @@ ALTER TABLE customer_invoice_lines
     ADD CONSTRAINT fk_customer_invoice_line_tax_account FOREIGN KEY (tax_account_id_snapshot) REFERENCES accounting_accounts (id) ON DELETE RESTRICT;
 
 ALTER TABLE customer_invoices
-    DROP CHECK chk_customer_invoice_payment_state,
+    DROP CONSTRAINT chk_customer_invoice_payment_state,
     ADD CONSTRAINT chk_customer_invoice_payment_state CHECK (payment_state IN ('not_applicable','not_paid','partial','in_payment','paid','credit_open'));
 
 CREATE TABLE IF NOT EXISTS customer_credit_note_sequences (

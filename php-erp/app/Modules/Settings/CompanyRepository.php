@@ -19,16 +19,19 @@ final class CompanyRepository
         'vendor_bill' => 'BILL',
     ];
 
-    private const COMPANY_FIELDS = [
+    private const COMPANY_PROFILE_FIELDS = [
         'name', 'legal_name', 'tax_id', 'street', 'street2', 'city', 'state', 'postal_code', 'country_code',
         'phone', 'email', 'website', 'email_domain', 'currency_code', 'timezone', 'color', 'external_code',
         'x_account_url', 'facebook_account_url', 'github_account_url', 'linkedin_account_url', 'youtube_account_url',
     ];
 
-    private const BRANCH_FIELDS = [
-        'parent_branch_id', 'partner_contact_id', 'name', 'legal_name', 'code', 'external_code', 'email', 'email_domain', 'phone', 'tax_id', 'website', 'street', 'street2', 'city',
-        'state', 'postal_code', 'country_code', 'currency_code', 'timezone', 'color', 'x_account_url', 'facebook_account_url', 'github_account_url', 'linkedin_account_url', 'youtube_account_url',
-    ];
+    private const COMPANY_FIELDS = self::COMPANY_PROFILE_FIELDS;
+    private const BRANCH_ONLY_FIELDS = ['parent_branch_id', 'partner_contact_id', 'code'];
+
+    private static function branchFields(): array
+    {
+        return array_merge(self::BRANCH_ONLY_FIELDS, self::COMPANY_PROFILE_FIELDS);
+    }
 
     public function __construct(private readonly PDO $pdo)
     {
@@ -292,7 +295,7 @@ final class CompanyRepository
         if (!$current) {
             throw new InvalidArgumentException('Branch was not found in this company.');
         }
-        $unknown = array_diff(array_keys($input), self::BRANCH_FIELDS);
+        $unknown = array_diff(array_keys($input), self::branchFields());
         if ($unknown) {
             throw new InvalidArgumentException('Unsupported branch fields: ' . implode(', ', $unknown));
         }
@@ -415,12 +418,12 @@ final class CompanyRepository
 
     private function normalizeBranch(array $input, bool $creating): array
     {
-        $unknown = array_diff(array_keys($input), self::BRANCH_FIELDS);
+        $unknown = array_diff(array_keys($input), self::branchFields());
         if ($unknown) {
             throw new InvalidArgumentException('Unsupported branch fields: ' . implode(', ', $unknown));
         }
         $values = [];
-        foreach (self::BRANCH_FIELDS as $field) {
+        foreach (self::branchFields() as $field) {
             if (!array_key_exists($field, $input)) {
                 continue;
             }

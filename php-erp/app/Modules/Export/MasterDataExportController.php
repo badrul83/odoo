@@ -92,8 +92,8 @@ final class MasterDataExportController
         $query = $this->searchText($filters['q'] ?? '', 'Contact');
         if ($query !== '') {
             $like = '%' . str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $query) . '%';
-            $where[] = '(c.name LIKE :q_name ESCAPE \'!\' OR c.email LIKE :q_email ESCAPE \'!\' OR c.phone LIKE :q_phone ESCAPE \'!\' OR c.tax_id LIKE :q_tax ESCAPE \'!\' OR c.reference LIKE :q_reference ESCAPE \'!\')';
-            $params += ['q_name' => $like, 'q_email' => $like, 'q_phone' => $like, 'q_tax' => $like, 'q_reference' => $like];
+            $where[] = '(c.name LIKE :q_name ESCAPE \'!\' OR c.email LIKE :q_email ESCAPE \'!\' OR c.phone LIKE :q_phone ESCAPE \'!\' OR c.mobile LIKE :q_mobile ESCAPE \'!\' OR c.tax_id LIKE :q_tax ESCAPE \'!\' OR c.reference LIKE :q_reference ESCAPE \'!\')';
+            $params += ['q_name' => $like, 'q_email' => $like, 'q_phone' => $like, 'q_mobile' => $like, 'q_tax' => $like, 'q_reference' => $like];
         }
         $whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
         $fields = $this->tableFields($pdo, 'contacts');

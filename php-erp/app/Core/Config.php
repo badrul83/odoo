@@ -101,11 +101,11 @@ final class Config
     private static function loadEnvironmentFile(string $rootPath): void
     {
         $path = rtrim($rootPath, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . '.env';
-        if (!is_file($path) || !is_readable($path)) {
+        if (!is_file($path)) {
             return;
         }
 
-        $lines = file($path, FILE_IGNORE_NEW_LINES);
+        $lines = @file($path, FILE_IGNORE_NEW_LINES);
         if ($lines === false) {
             return;
         }

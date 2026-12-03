@@ -150,9 +150,17 @@ $router->post('/api/v1/auth/login', static function (Request $request, array $pa
     if (!Session::verifyCsrf($request->header('x-csrf-token'))) {
         return Response::json(['ok' => false, 'error' => 'Your session expired. Reload the page and try again.'], 419);
     }
+    if (!$config->hasDatabaseCredentials()) {
+        return Response::json(['ok' => false, 'error' => 'Sign-in is unavailable because the ERP database is not configured. Set the ERP_DB_* values in php-erp/.env and restart Apache.'], 503);
+    }
     $input = $request->input();
-    $auth = new AuthService(Database::connection($config), $config->dataEncryptionKey());
-    $result = $auth->startLogin((string)($input['login'] ?? ''), (string)($input['password'] ?? ''), $request->remoteAddress());
+    try {
+        $auth = new AuthService(Database::connection($config), $config->dataEncryptionKey());
+        $result = $auth->startLogin((string)($input['login'] ?? ''), (string)($input['password'] ?? ''), $request->remoteAddress());
+    } catch (\PDOException $error) {
+        error_log('ERP login database connection failed: ' . $error->getMessage());
+        return Response::json(['ok' => false, 'error' => 'Sign-in is unavailable because the ERP database cannot be reached or its schema is not installed. Check MySQL and the ERP_DB_* settings, then apply the database migrations.'], 503);
+    }
     if (!$result['authenticated'] && !$result['requires_two_factor']) {
         return Response::json(['ok' => false, 'error' => 'The login details are incorrect or the account is not active.'], 401);
     }

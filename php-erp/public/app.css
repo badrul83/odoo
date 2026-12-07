@@ -56,6 +56,11 @@ main { max-width: 1680px; margin: 0 auto; padding: 28px 30px 54px; }
 .eyebrow { color: var(--teal); font-size: 11px; font-weight: 700; letter-spacing: .09em; }
 .page-actions { display: flex; gap: 8px; }
 .page-content { display: block; }
+.launcher-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(150px,1fr)); gap: 16px; }
+.launcher-tile { min-height: 146px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 13px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); font-weight: 600; box-shadow: 0 2px 7px rgb(31 41 55 / 4%); transition: border-color .15s, box-shadow .15s, transform .15s; }
+.launcher-tile:hover, .launcher-tile:focus-visible { border-color: #8dc7c5; box-shadow: 0 5px 16px rgb(8 127 131 / 12%); transform: translateY(-2px); outline: none; }
+.launcher-mark { width: 58px; height: 58px; display: grid; place-items: center; border-radius: 15px; background: var(--teal-soft); color: var(--teal); font-size: 28px; font-weight: 500; }
+.launcher-empty { grid-column: 1 / -1; padding: 24px; color: var(--muted); text-align: center; }
 .dashboard-toolbar { justify-content: flex-end; }
 .dashboard-toolbar label { color: var(--muted); font-size: 13px; }
 .dashboard-toolbar select { min-width: 240px; min-height: 38px; border: 1px solid #cbd3dc; border-radius: 6px; background: #fff; padding: 0 10px; color: #354052; }
@@ -1011,3 +1016,5 @@ body:has(#accounting-page:not([hidden])) main { max-width: none; padding: 14px 1
     background: #f5edf3;
     transform: scale(.92);
 }
+
+/* Purchase RFQ form follows the finalized Sales/Credit Note document sizing and palette. */

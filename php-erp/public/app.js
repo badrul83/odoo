@@ -11,7 +11,7 @@
         commissionPlans: [], commissionPlanOptions: {},
         invoices: [], totalInvoices: 0, invoicingOptions: {}, currentInvoice: null, currentPayment: null,
         purchaseRecords: [], totalPurchaseRecords: 0, purchaseStatusCounts: { draft: 0, sent: 0, purchase: 0, cancelled: 0 }, purchaseOptions: {}, currentPurchaseOrder: null, currentVendorBill: null, purchaseView: 'orders',
-        page: 'contacts', dashboard: null, currentContact: null, currentCompany: null, currentBranch: null, companySettingsOptions: { currencies: [], timezones: [] }, branchReturnParentId: null,
+        page: 'launcher', dashboard: null, currentContact: null, currentCompany: null, currentBranch: null, companySettingsOptions: { currencies: [], timezones: [] }, branchReturnParentId: null,
         bankRemoved: [], uboRemoved: [],
         contactChatter: { contactId: null, companyId: null, messages: [], activities: [], messageTotal: 0, activityTotal: 0 },
         contactMessageType: 'message',
@@ -31,7 +31,7 @@
     const $ = (selector, root = document) => root.querySelector(selector);
     const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
     const ROUTABLE_PAGES = new Set([
-        'dashboards', 'contacts', 'contracts', 'appointments', 'crm', 'todo',
+        'launcher', 'dashboards', 'contacts', 'contracts', 'appointments', 'crm', 'todo',
         'sales', 'purchase', 'invoicing', 'accounting', 'inventory', 'settings',
     ]);
     const configuredBasePath = document.querySelector('meta[name="erp-base-path"]')?.content || '';
@@ -93,6 +93,7 @@
     function can(permission) { return state.superuser || state.permissions.has(permission); }
     function canOpenPage(page) {
         const access = {
+            launcher: () => true,
             dashboards: () => can('dashboards.read'),
             contacts: () => can('contacts.read') || can('contact_master_data.create'),
             contracts: () => can('contracts.read'),
@@ -108,6 +109,47 @@
         };
         return Boolean(access[page]?.());
     }
+    function renderLauncher() {
+        const applications = [
+            { page: 'dashboards', label: 'Dashboards', icon: '▦' },
+            { page: 'sales', label: 'Sales', icon: '↗' },
+            { page: 'purchase', label: 'Purchase', icon: '▣' },
+            { page: 'inventory', label: 'Inventory', icon: '▤' },
+            { page: 'invoicing', label: 'Invoicing', icon: '▤' },
+            { page: 'crm', label: 'CRM', icon: '◇' },
+            { page: 'todo', label: 'To-do', icon: '✓' },
+            { page: 'accounting', label: 'Accounts', icon: '▥' },
+            { page: 'contacts', label: 'Contacts', icon: '♧' },
+            { page: 'contracts', label: 'Contracts', icon: '▧' },
+            { page: 'appointments', label: 'Appointments', icon: '▦' },
+            { page: 'settings', label: 'Settings', icon: '⚙' },
+        ];
+        const grid = $('#launcher-grid');
+        if (!grid) return;
+        grid.replaceChildren();
+        const available = applications.filter((application) => canOpenPage(application.page));
+        if (!available.length) {
+            const empty = document.createElement('p');
+            empty.className = 'launcher-empty card';
+            empty.textContent = 'No applications are available for this account.';
+            grid.append(empty);
+            return;
+        }
+        for (const application of available) {
+            const tile = document.createElement('button');
+            tile.type = 'button';
+            tile.className = 'launcher-tile';
+            tile.dataset.launcherPage = application.page;
+            const mark = document.createElement('span');
+            mark.className = 'launcher-mark';
+            mark.setAttribute('aria-hidden', 'true');
+            mark.textContent = application.icon;
+            const label = document.createElement('span');
+            label.textContent = application.label;
+            tile.append(mark, label);
+            grid.append(tile);
+        }
+    }
     function pageFromLocation() {
         let page = '';
         try { page = decodeURIComponent(window.location.hash.slice(1)).replace(/^\/+|\/+$/g, '').split(/[/?]/, 1)[0]; }
@@ -116,6 +158,10 @@
     }
     function syncPageLocation(page, mode) {
         if (!ROUTABLE_PAGES.has(page) || mode === 'none') return;
+        let currentPage = '';
+        try { currentPage = decodeURIComponent(window.location.hash.slice(1)).replace(/^\/+|\/+$/g, '').split(/[/?]/, 1)[0]; }
+        catch { currentPage = ''; }
+        if (mode === 'replace' && currentPage === page && window.location.hash.includes('?')) return;
         const hash = `#${page}`;
         if (window.location.hash === hash) return;
         const url = `${window.location.pathname}${window.location.search}${hash}`;
@@ -125,7 +171,12 @@
     function restorePageFromLocation() {
         if (!state.user) return;
         const page = pageFromLocation();
-        if (page && page !== state.page) selectPage(page, { historyMode: 'none' });
+        if (!page) return;
+        const query = window.location.hash.includes('?') ? window.location.hash.slice(window.location.hash.indexOf('?') + 1) : '';
+        const editor = new URLSearchParams(query).get('editor');
+        const openSalesEditor = page === 'sales' && editor === 'sales-order' && can('sales.write') && !$('#sales-dialog').open;
+        const openPurchaseEditor = page === 'purchase' && editor === 'purchase-order' && can('purchase.write') && !$('#purchase-dialog').open;
+        if (page !== state.page || openSalesEditor || openPurchaseEditor) selectPage(page, { historyMode: 'none' });
     }
     function currencyDecimals(currencyCode) {
         if (state.manualEntryOptions.company?.currency_code === currencyCode && Number.isInteger(Number(state.manualEntryOptions.company?.decimal_places))) {
@@ -331,6 +382,7 @@
         syncPageLocation(page, historyMode);
         $('#login-page').hidden = true;
         $('#workspace').hidden = false;
+        $('#launcher-page').hidden = page !== 'launcher';
         $('#contacts-page').hidden = page !== 'contacts';
         $('#contracts-page').hidden = page !== 'contracts';
         $('#dashboards-page').hidden = page !== 'dashboards';
@@ -348,7 +400,11 @@
         $('#approvals-page').hidden = page !== 'approvals';
         $('#settings-page').hidden = page !== 'settings';
         $$('.nav-button').forEach((button) => button.classList.toggle('active', button.dataset.page === page));
-        if (page === 'dashboards') {
+        if (page === 'launcher') {
+            setPageTitle('Applications', 'Choose an application to continue.');
+            $('#page-actions').replaceChildren();
+            renderLauncher();
+        } else if (page === 'dashboards') {
             setPageTitle('Dashboards', 'Company-scoped summaries from the ERP records you are allowed to read.');
             $('#page-actions').replaceChildren();
             initializeDashboard().catch((error) => showMessage($('#dashboard-message'), error.message, true));
@@ -411,7 +467,12 @@
             if (can('sales.write')) { const templates = document.createElement('button'); templates.className = 'button'; templates.type = 'button'; templates.textContent = 'Quotation Templates'; templates.addEventListener('click', () => openSalesTemplates().catch((error) => showMessage($('#sales-message'), error.message, true))); actions.push(templates); }
             if (can('accounting.write')) { const tax = document.createElement('button'); tax.className = 'button'; tax.type = 'button'; tax.textContent = 'New Tax'; tax.addEventListener('click', openSalesTax); actions.push(tax); }
             $('#page-actions').replaceChildren(...actions);
-            initializeSales().catch((error) => showMessage($('#sales-message'), error.message, true));
+            const loading = initializeSales();
+            const query = window.location.hash.includes('?') ? window.location.hash.slice(window.location.hash.indexOf('?') + 1) : '';
+            if (new URLSearchParams(query).get('editor') === 'sales-order' && can('sales.write')) {
+                loading.then(() => { if (!$('#sales-dialog').open) return openSalesOrder(); }).catch((error) => showMessage($('#sales-message'), error.message, true));
+            } else loading.catch((error) => showMessage($('#sales-message'), error.message, true));
+            if (waitForLoad) return loading;
         } else if (page === 'purchase') {
             setPageTitle('Purchase', 'RFQs, purchase orders, linked receipts, vendor bills, payments, and reconciliation.');
             const add = document.createElement('button'); add.className = 'button button-primary'; add.type = 'button'; add.textContent = 'New RFQ';
@@ -419,7 +480,12 @@
             const actions = [add];
             if (can('accounting.write')) { const tax = document.createElement('button'); tax.className = 'button'; tax.type = 'button'; tax.textContent = 'New Purchase Tax'; tax.addEventListener('click', openPurchaseTax); actions.push(tax); }
             $('#page-actions').replaceChildren(...actions);
-            initializePurchase().catch((error) => showMessage($('#purchase-message'), error.message, true));
+            const loading = initializePurchase();
+            const query = window.location.hash.includes('?') ? window.location.hash.slice(window.location.hash.indexOf('?') + 1) : '';
+            if (new URLSearchParams(query).get('editor') === 'purchase-order' && can('purchase.write')) {
+                loading.then(() => { if (!$('#purchase-dialog').open) return openPurchaseOrder(); }).catch((error) => showMessage($('#purchase-message'), error.message, true));
+            } else loading.catch((error) => showMessage($('#purchase-message'), error.message, true));
+            if (waitForLoad) return loading;
         } else if (page === 'inventory') {
             setPageTitle('Inventory', 'Products, stock operations, traceability, and company-specific on-hand quantities.');
             const loading = initializeInventory();
@@ -471,6 +537,8 @@
     function showSignedOut() {
         state.user = null; state.permissions.clear();
         state.notifications = []; state.notificationTotal = 0; state.notificationUnread = 0;
+        state.page = 'launcher';
+        syncPageLocation('launcher', 'replace');
         setHeader(); $('#workspace').hidden = true; $('#login-page').hidden = false;
         showMessage($('#system-notice'), 'Sign in to load company and contact data.');
     }
@@ -548,6 +616,7 @@
         approvalsButton.hidden=!(can('approvals.read')||can('approvals.write')||can('sales.approve')||can('purchase.approve'));
         const dashboardsButton=$('.nav-button[data-page="dashboards"]');
         dashboardsButton.hidden=!can('dashboards.read');
+        renderLauncher();
         // Keep the application menu aligned to the agreed 12-module DEPO scope.
         // Shared backend capabilities remain available to linked workflows; these
         // standalone apps are not exposed in the main navigation.
@@ -6637,6 +6706,7 @@
             try { await loadNotifications(true); } catch (error) { showMessage($('#notification-message'), error.message, true); button.disabled = false; }
         });
         $$('.nav-button').forEach((button) => button.addEventListener('click', () => {
+            if (button.dataset.page === 'launcher') { selectPage('launcher'); return; }
             if (button.dataset.page === 'dashboards' && !can('dashboards.read')) return;
             if (button.dataset.page === 'settings' && !can('settings.read')) return;
             if (button.dataset.page === 'contracts' && !can('contracts.read')) return;
@@ -6654,6 +6724,10 @@
             if (button.dataset.page === 'approvals' && !(can('approvals.read')||can('approvals.write')||can('sales.approve')||can('purchase.approve'))) return;
             selectPage(button.dataset.page);
         }));
+        $('#launcher-grid').addEventListener('click', (event) => {
+            const tile = event.target.closest('[data-launcher-page]');
+            if (tile) selectPage(tile.dataset.launcherPage);
+        });
         $('#contracts-company').addEventListener('change', () => initializeContracts($('#contracts-company').value).catch((error) => showMessage($('#contracts-message'), error.message, true)));
         $('#contracts-type').addEventListener('change', () => initializeContracts().catch((error) => showMessage($('#contracts-message'), error.message, true)));
         $('#contracts-status').addEventListener('change', () => initializeContracts().catch((error) => showMessage($('#contracts-message'), error.message, true)));

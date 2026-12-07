@@ -17,10 +17,11 @@
 </head>
 <body>
     <header class="topbar">
-        <a class="brand" href="#contacts" aria-label="ERP home"><span class="brand-mark">◆</span><span>ERP</span></a>
+        <a class="brand" href="#launcher" aria-label="ERP home"><span class="brand-mark">◆</span><span>ERP</span></a>
         <nav class="app-nav" aria-label="Applications">
+            <button class="nav-button active" data-page="launcher">Apps</button>
             <button class="nav-button" data-page="dashboards" hidden>Dashboards</button>
-            <button class="nav-button active" data-page="contacts">Contacts</button>
+            <button class="nav-button" data-page="contacts">Contacts</button>
             <button class="nav-button" data-page="contracts" hidden>Contracts</button>
             <button class="nav-button" data-page="discuss" hidden>Discuss</button>
             <button class="nav-button" data-page="appointments" hidden>Appointments</button>
@@ -72,6 +73,10 @@
                 </div>
                 <div id="page-actions" class="page-actions"></div>
             </div>
+
+            <section id="launcher-page" class="page-content launcher-page" hidden>
+                <div id="launcher-grid" class="launcher-grid" aria-label="Available applications"></div>
+            </section>
 
             <section id="contacts-page" class="page-content">
                 <div id="contacts-toolbar" class="toolbar card">

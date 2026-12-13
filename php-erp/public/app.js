@@ -11,14 +11,19 @@
         commissionPlans: [], commissionPlanOptions: {},
         invoices: [], totalInvoices: 0, invoicingOptions: {}, currentInvoice: null, currentPayment: null,
         purchaseRecords: [], totalPurchaseRecords: 0, purchaseStatusCounts: { draft: 0, sent: 0, purchase: 0, cancelled: 0 }, purchaseOptions: {}, currentPurchaseOrder: null, currentVendorBill: null, purchaseView: 'orders',
-        page: 'launcher', dashboard: null, currentContact: null, currentCompany: null, currentBranch: null, companySettingsOptions: { currencies: [], timezones: [] }, branchReturnParentId: null,
+        page: 'launcher', settingsSection: 'settings-general', settingsHistorySkipClose: new Set(), dashboard: null, currentContact: null, currentCompany: null, currentBranch: null, companySettingsOptions: { currencies: [], timezones: [] }, branchReturnParentId: null,
+        appSettings: { primary_color: '#714B67', accent_color: '#087F83', font_family: 'inter', font_size: 15, logo_size: 'medium', timezone: 'Asia/Dhaka', number_format: 'en-BD', fiscal_year_start: '07-01', working_days_mask: 31, multi_warehouse_enabled: true, bin_tracking_enabled: false, lot_tracking_enabled: false, low_stock_alerts_enabled: true, taxes_enabled: true, invoice_auto_numbering_enabled: true, sales_approval_enabled: false, purchase_approval_enabled: false, email_notifications_enabled: true, inventory_settings: {} },
+        inventorySettingsSchema: [], inventorySettings: {},
         bankRemoved: [], uboRemoved: [],
         contactChatter: { contactId: null, companyId: null, messages: [], activities: [], messageTotal: 0, activityTotal: 0 },
         contactMessageType: 'message',
         userRecords: [], currentUserProfile: null, userPermissionCatalog: [], userSessionOffset: 0, userSessionTotal: 0, userSessionLimit: 40,
+        loginHistoryOffset: 0, loginHistoryTotal: 0, loginHistoryLimit: 25, loginHistoryRequestSequence: 0,
         approvalApprovers: [], approvalPolicyRecords: [], approvalRecords: [],
         accountingOptions: {}, accountingRecords: [], accountingReport: 'trial_balance', accountingTotal: 0, accountingDashboard: null,
+        accountingBalanceResult: null, accountingBalanceExpanded: new Set(),
         accountingView: 'overview', manualEntryOptions: {}, manualEntries: [], manualEntryTotal: 0, currentManualEntry: null,
+        dayBookResult: null, dayBookInitialized: false, dayBookOffset: 0, dayBookLimit: 50, dayBookTotal: 0, dayBookRecords: [], dayBookDetails: false, dayBookSelectedKey: '', dayBookHiddenKeys: new Set(), dayBookToday: '',
         bankStatementOptions: {}, bankStatements: [], bankStatementTotal: 0, bankStatementDetail: null, bankStatementLineTotal: 0, bankStatementCandidates: [], currentStatementLine: null,
         todoOptions: {}, todoRecords: [], todoTotal: 0, todoStageCounts: {}, todoOffset: 0, todoState: 'open', todoCompanyId: null, currentTodo: null, todoFoldedStages: new Set(),
         discussOptions: {}, discussConversations: [], discussCurrent: null, discussMessages: [], discussMembers: [], discussFilter: 'inbox', discussCompanyId: null, discussHasOlder: false,
@@ -34,6 +39,11 @@
         'launcher', 'dashboards', 'contacts', 'contracts', 'appointments', 'crm', 'todo',
         'sales', 'purchase', 'invoicing', 'accounting', 'inventory', 'settings',
     ]);
+    const SETTINGS_SECTIONS = new Set([
+        'settings-general', 'settings-inventory', 'settings-sales', 'settings-purchasing',
+        'settings-localization', 'settings-organization',
+    ]);
+    const SETTINGS_DIALOGS = new Set(['company-dialog', 'branch-dialog', 'user-access-dialog']);
     const configuredBasePath = document.querySelector('meta[name="erp-base-path"]')?.content || '';
     const appUrl = (path) => path.startsWith('/') && !path.startsWith('//') ? `${configuredBasePath}${path}` : path;
     const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
@@ -91,6 +101,21 @@
     }
 
     function can(permission) { return state.superuser || state.permissions.has(permission); }
+    function applySystemSettings(settings = {}) {
+        const allowedFonts = { inter: 'Inter, "Segoe UI", Arial, sans-serif', segoe: '"Segoe UI", Arial, sans-serif', roboto: 'Roboto, Arial, sans-serif', arial: 'Arial, sans-serif', system: 'system-ui, sans-serif' };
+        const merged = { ...state.appSettings, ...settings };
+        if (/^#[0-9a-f]{6}$/i.test(String(merged.primary_color))) document.documentElement.style.setProperty('--purple', merged.primary_color);
+        if (/^#[0-9a-f]{6}$/i.test(String(merged.accent_color))) {
+            document.documentElement.style.setProperty('--teal', merged.accent_color);
+            const channels = merged.accent_color.slice(1).match(/.{2}/g).map((value) => Number.parseInt(value, 16));
+            document.documentElement.style.setProperty('--teal-soft', `rgba(${channels.join(',')},.12)`);
+        }
+        document.documentElement.style.setProperty('--erp-font', allowedFonts[merged.font_family] || allowedFonts.inter);
+        document.documentElement.style.setProperty('--erp-font-size', `${[13,14,15,16].includes(Number(merged.font_size)) ? Number(merged.font_size) : 15}px`);
+        document.documentElement.style.setProperty('--company-logo-dimension', ({ compact: '72px', medium: '96px', large: '128px' })[merged.logo_size] || '96px');
+        state.appSettings = merged;
+        updateSettingsLivePreview();
+    }
     function canOpenPage(page) {
         const access = {
             launcher: () => true,
@@ -120,7 +145,6 @@
             { page: 'todo', label: 'To-do', icon: '✓' },
             { page: 'accounting', label: 'Accounts', icon: '▥' },
             { page: 'contacts', label: 'Contacts', icon: '♧' },
-            { page: 'contracts', label: 'Contracts', icon: '▧' },
             { page: 'appointments', label: 'Appointments', icon: '▦' },
             { page: 'settings', label: 'Settings', icon: '⚙' },
         ];
@@ -143,7 +167,22 @@
             const mark = document.createElement('span');
             mark.className = 'launcher-mark';
             mark.setAttribute('aria-hidden', 'true');
-            mark.textContent = application.icon;
+            if (application.page === 'contacts' || application.page === 'settings') {
+                const isSettings = application.page === 'settings';
+                mark.classList.add(isSettings ? 'launcher-mark-settings' : 'launcher-mark-contact');
+                const logo = document.createElement('img');
+                logo.className = isSettings ? 'launcher-settings-logo' : 'launcher-contact-logo';
+                logo.src = appUrl(isSettings ? '/settings-logo.svg' : '/contacts-logo.svg');
+                logo.alt = '';
+                logo.draggable = false;
+                logo.addEventListener('error', () => {
+                    mark.classList.remove(isSettings ? 'launcher-mark-settings' : 'launcher-mark-contact');
+                    mark.textContent = application.icon;
+                }, { once: true });
+                mark.append(logo);
+            } else {
+                mark.textContent = application.icon;
+            }
             const label = document.createElement('span');
             label.textContent = application.label;
             tile.append(mark, label);
@@ -161,22 +200,76 @@
         let currentPage = '';
         try { currentPage = decodeURIComponent(window.location.hash.slice(1)).replace(/^\/+|\/+$/g, '').split(/[/?]/, 1)[0]; }
         catch { currentPage = ''; }
-        if (mode === 'replace' && currentPage === page && window.location.hash.includes('?')) return;
         const hash = `#${page}`;
-        if (window.location.hash === hash) return;
+        const historyState = { erpPage: page };
+        if (page === 'settings') historyState.erpSettingsSection = SETTINGS_SECTIONS.has(state.settingsSection) ? state.settingsSection : 'settings-general';
+        if (mode === 'replace' && currentPage === page && window.location.hash.includes('?')) return;
+        if (window.location.hash === hash) {
+            if (mode === 'replace') window.history.replaceState(historyState, '', `${window.location.pathname}${window.location.search}${hash}`);
+            return;
+        }
         const url = `${window.location.pathname}${window.location.search}${hash}`;
-        if (mode === 'replace') window.history.replaceState({ erpPage: page }, '', url);
-        else window.history.pushState({ erpPage: page }, '', url);
+        if (mode === 'replace') window.history.replaceState(historyState, '', url);
+        else window.history.pushState(historyState, '', url);
     }
-    function restorePageFromLocation() {
+    function activateSettingsSection(sectionId, { scroll = true, pushHistory = false } = {}) {
+        const section = SETTINGS_SECTIONS.has(sectionId) ? sectionId : 'settings-general';
+        if (pushHistory && state.page === 'settings' && section !== state.settingsSection) {
+            const historyState = { ...(window.history.state || {}), erpPage: 'settings', erpSettingsSection: section };
+            delete historyState.erpSettingsDialog;
+            window.history.pushState(historyState, '', `${window.location.pathname}${window.location.search}${window.location.hash || '#settings'}`);
+        }
+        state.settingsSection = section;
+        $$('.settings-sidebar-link').forEach((link) => link.classList.toggle('active', link.dataset.settingsTarget === section));
+        const target = document.getElementById(section);
+        if (scroll && target) target.scrollIntoView({ behavior: 'auto', block: 'start' });
+    }
+    function showSettingsDialog(dialog) {
+        if (dialog.open) return;
+        if (dialog.id === 'user-access-dialog') renderUserInvitationPanel(state.currentUserProfile);
+        if (state.page === 'settings' && SETTINGS_DIALOGS.has(dialog.id) && !dialog.open) {
+            const current = window.history.state || {};
+            if (current.erpSettingsDialog !== dialog.id) {
+                const historyState = {
+                    ...current,
+                    erpPage: 'settings',
+                    erpSettingsSection: SETTINGS_SECTIONS.has(state.settingsSection) ? state.settingsSection : 'settings-general',
+                    erpSettingsDialog: dialog.id,
+                };
+                window.history.pushState(historyState, '', `${window.location.pathname}${window.location.search}${window.location.hash || '#settings'}`);
+            }
+        }
+        dialog.showModal();
+    }
+    async function closeSettingsDialogForNavigation(dialog) {
+        const shouldReturnToSettings = state.page === 'settings' && window.history.state?.erpSettingsDialog === dialog.id;
+        if (dialog.open) {
+            if (shouldReturnToSettings) state.settingsHistorySkipClose.add(dialog.id);
+            dialog.close();
+        }
+        if (!shouldReturnToSettings) return;
+        await new Promise((resolve) => {
+            const timeout = window.setTimeout(resolve, 250);
+            window.addEventListener('popstate', () => { window.clearTimeout(timeout); resolve(); }, { once: true });
+            window.history.back();
+        });
+    }
+    function restorePageFromLocation(event = null) {
         if (!state.user) return;
         const page = pageFromLocation();
         if (!page) return;
+        const historyState = event?.state || window.history.state || {};
+        const activeSettingsDialog = page === 'settings' ? historyState.erpSettingsDialog : null;
+        for (const dialogId of SETTINGS_DIALOGS) {
+            const dialog = document.getElementById(dialogId);
+            if (dialog?.open && activeSettingsDialog !== dialogId) dialog.close();
+        }
         const query = window.location.hash.includes('?') ? window.location.hash.slice(window.location.hash.indexOf('?') + 1) : '';
         const editor = new URLSearchParams(query).get('editor');
         const openSalesEditor = page === 'sales' && editor === 'sales-order' && can('sales.write') && !$('#sales-dialog').open;
         const openPurchaseEditor = page === 'purchase' && editor === 'purchase-order' && can('purchase.write') && !$('#purchase-dialog').open;
         if (page !== state.page || openSalesEditor || openPurchaseEditor) selectPage(page, { historyMode: 'none' });
+        if (page === 'settings') activateSettingsSection(historyState.erpSettingsSection, { scroll: true });
     }
     function currencyDecimals(currencyCode) {
         if (state.manualEntryOptions.company?.currency_code === currencyCode && Number.isInteger(Number(state.manualEntryOptions.company?.decimal_places))) {
@@ -190,7 +283,7 @@
     }
     function formatCurrencyAmount(value, currencyCode) {
         const places = currencyDecimals(currencyCode);
-        return `${currencyCode} ${Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: places, maximumFractionDigits: places })}`;
+        return `${currencyCode} ${Number(value || 0).toLocaleString(state.appSettings.number_format || undefined, { minimumFractionDigits: places, maximumFractionDigits: places })}`;
     }
     function showMessage(element, message = '', isError = false) {
         element.textContent = message;
@@ -318,6 +411,20 @@
     function setHeader() {
         $('#user-menu').hidden = !state.user;
         $('#user-label').textContent = state.user?.name || '';
+        const avatar = $('#user-menu-avatar');
+        const avatarInitial = $('#user-menu-avatar-initial');
+        const avatarUrl = state.user?.avatar_url ? appUrl(state.user.avatar_url) : '';
+        avatar.hidden = !avatarUrl;
+        avatarInitial.hidden = Boolean(avatarUrl);
+        avatarInitial.textContent = (state.user?.name || 'U').trim().slice(0, 1).toLocaleUpperCase() || 'U';
+        if (avatarUrl && avatar.dataset.source !== avatarUrl) {
+            avatar.dataset.source = avatarUrl;
+            avatar.onerror = () => { avatar.hidden = true; };
+            avatar.src = avatarUrl;
+        } else if (!avatarUrl) {
+            avatar.removeAttribute('src');
+            avatar.dataset.source = '';
+        }
         const company = [...state.companies, ...state.contactCreateCompanies, ...state.inventoryCompanies, ...state.productCompanies].find((row) => Number(row.id) === Number(state.defaultCompanyId));
         $('#company-label').textContent = company?.name || '';
         $('#notification-button').hidden = !state.user || !can('todo.read');
@@ -522,16 +629,23 @@
             $('#page-actions').replaceChildren(refresh);
             loadApprovalInbox().catch((error)=>showMessage($('#approvals-message'),error.message,true));
         } else {
-            setPageTitle('Users & Companies', 'Manage user access profiles, company records, and branches.');
+            setPageTitle('Settings', 'Configure workspace appearance, localization, and DEPO defaults.');
             $('#users-card').hidden = !can('settings.write');
+            $('#login-history-card').hidden = !can('settings.write');
             $('#approval-policy-card').hidden = !can('settings.write');
             $('#document-prefixes-card').hidden = !can('settings.read');
-            const add = document.createElement('button');
-            add.className = 'button button-primary'; add.type = 'button'; add.textContent = 'New Company';
+            const save = document.createElement('button'); save.className = 'button button-primary'; save.type = 'submit'; save.textContent = 'Save'; save.setAttribute('form', 'system-settings-form'); save.disabled = !can('settings.write');
+            const discard = document.createElement('button'); discard.className = 'button'; discard.type = 'button'; discard.textContent = 'Discard'; discard.disabled = !can('settings.write'); discard.addEventListener('click', discardSystemSettings);
+            const add = document.createElement('button'); add.className = 'button'; add.type = 'button'; add.textContent = 'New Company';
             add.disabled = !can('settings.write'); add.addEventListener('click', () => openCompany());
-            $('#page-actions').replaceChildren(add);
-            const tasks = [loadCompanies()]; if (can('settings.write')) tasks.push(loadUsers());
+            $('#page-actions').replaceChildren(save, discard, add);
+            const tasks = [loadCompanies(), loadSystemSettings()];
+            if (can('settings.write')) {
+                tasks.push(loadUsers());
+                tasks.push(loadLoginHistory().catch((error) => showMessage($('#login-history-message'), error.message, true)));
+            }
             Promise.all(tasks).then(()=>{if(can('settings.write'))initializeApprovalSettings().catch((error)=>showMessage($('#approval-policy-message'),error.message,true));}).catch((error) => showMessage($('#settings-message'), error.message, true));
+            setSystemSettingsEditable(can('settings.write'));
         }
     }
     function showSignedOut() {
@@ -566,6 +680,7 @@
         state.defaultWarehouseId = result.user?.default_warehouse_id ? Number(result.user.default_warehouse_id) : null;
         state.companies = (result.companies || []).map((id) => ({ id: Number(id), name: `Company ${id}` }));
         if (!state.user) { showSignedOut(); return false; }
+        applySystemSettings(result.system_settings || {});
         setHeader();
         if (can('contacts.read')) {
             try {
@@ -912,7 +1027,7 @@
                 contactCell.append(contactButton);
             } else contactCell.textContent = lead.partner_name || '—';
             row.insertCell().textContent = lead.stage_name || '—';
-            row.insertCell().textContent = `${lead.currency_code} ${Number(lead.expected_revenue || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            row.insertCell().textContent = `${lead.currency_code} ${Number(lead.expected_revenue || 0).toLocaleString(state.appSettings.number_format || undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
             row.insertCell().textContent = `${Number(lead.probability || 0)}%`;
             row.insertCell().textContent = lead.team_name || '—'; row.insertCell().textContent = lead.salesperson_name || 'Unassigned';
             const status = document.createElement('span'); status.className = `status-pill ${lead.state === 'won' ? 'done' : lead.state === 'lost' ? 'cancelled' : ''}`; status.textContent = lead.state; row.insertCell().append(status);
@@ -1268,7 +1383,7 @@
             if (order.crm_lead_id && can('crm.read')) { const openCrmButton = document.createElement('button'); openCrmButton.type = 'button'; openCrmButton.className = 'text-link'; openCrmButton.textContent = order.opportunity_name || 'Open opportunity'; openCrmButton.addEventListener('click', () => { selectPage('crm'); openCrmRecord(Number(order.crm_lead_id)); }); opportunity.append(openCrmButton); }
             else opportunity.textContent = order.opportunity_name || '—';
             row.insertCell().textContent = order.order_date || '—'; row.insertCell().textContent = order.salesperson_name || 'Unassigned';
-            row.insertCell().textContent = `${order.currency_code} ${Number(order.total_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+            row.insertCell().textContent = `${order.currency_code} ${Number(order.total_amount || 0).toLocaleString(state.appSettings.number_format || undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
             const deliveryCount = Number(order.delivery_move_count || 0); const delivered = Number(order.delivered_move_count || 0); row.insertCell().textContent = deliveryCount ? `${delivered}/${deliveryCount} moves done` : (order.state === 'sale' ? 'No goods delivery' : '—');
             const status = document.createElement('span'); status.className = `status-pill ${order.state === 'sale' ? 'done' : order.state === 'cancelled' ? 'cancelled' : order.state === 'sent' ? 'confirmed' : ''}`; status.textContent = order.state === 'draft' ? 'Quotation' : order.state === 'sent' ? 'Quotation Sent' : order.state === 'sale' ? 'Sales Order' : 'Cancelled'; row.insertCell().append(status);
             const action = row.insertCell(); const open = document.createElement('button'); open.type = 'button'; open.className = 'button button-small'; open.textContent = 'Open'; open.addEventListener('click', () => openSalesOrder(Number(order.id))); action.append(open);
@@ -1635,7 +1750,7 @@
             {state:'purchase',label:'Purchase Orders',count:counts.purchase||0},
             {state:'all',label:'All Documents',count:total},
         ];
-        for(const item of cards){const button=document.createElement('button');button.type='button';button.className=`purchase-status-card${$('#purchase-state').value===item.state?' active':''}`;button.setAttribute('aria-pressed',String($('#purchase-state').value===item.state));const label=document.createElement('span');label.textContent=item.label;const value=document.createElement('strong');value.textContent=Number(item.count).toLocaleString();button.append(label,value);button.addEventListener('click',()=>{if($('#purchase-state').value===item.state)return;$('#purchase-state').value=item.state;loadPurchaseRecords().catch((error)=>showMessage($('#purchase-message'),error.message,true));});root.append(button);}
+        for(const item of cards){const button=document.createElement('button');button.type='button';button.className=`purchase-status-card${$('#purchase-state').value===item.state?' active':''}`;button.setAttribute('aria-pressed',String($('#purchase-state').value===item.state));const label=document.createElement('span');label.textContent=item.label;const value=document.createElement('strong');value.textContent=Number(item.count).toLocaleString(state.appSettings.number_format || undefined);button.append(label,value);button.addEventListener('click',()=>{if($('#purchase-state').value===item.state)return;$('#purchase-state').value=item.state;loadPurchaseRecords().catch((error)=>showMessage($('#purchase-message'),error.message,true));});root.append(button);}
     }
 
     function renderPurchaseRecords() {
@@ -1689,7 +1804,7 @@
     }
 
     async function openPurchaseDetail(id) {
-        if(!can('purchase.read'))return;$('#purchase-print').hidden=true;setFormError('purchase-detail-error');try{const order=(await api(`/api/v1/purchase/${id}`)).order;state.currentPurchaseOrder=order;$('#purchase-print').hidden=false;$('#purchase-detail-title').textContent=`${order.name} · ${order.supplier_name}`;const approvalText=order.approval?.status==='pending'?` · Waiting for approval (layer ${order.approval.current_sequence}/${order.approval.steps.length})`:order.approval?.status==='approved'?' · Approved; confirm again to create receipt records':order.approval?.status==='rejected'?' · Approval rejected':'';$('#purchase-detail-summary').textContent=`${order.state.toUpperCase()}${approvalText} · ${order.order_date} · ${order.currency_code} ${Number(order.total_amount).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})} · Vendor Ref ${order.vendor_reference||'—'} · Buyer ${order.buyer_name||'Unassigned'} · Terms ${order.payment_terms_name||'—'} · Billing ${order.bill_control_policy}${Number(order.three_way_match)?' · Three-way match':''}`;
+        if(!can('purchase.read'))return;$('#purchase-print').hidden=true;setFormError('purchase-detail-error');try{const order=(await api(`/api/v1/purchase/${id}`)).order;state.currentPurchaseOrder=order;$('#purchase-print').hidden=false;$('#purchase-detail-title').textContent=`${order.name} · ${order.supplier_name}`;const approvalText=order.approval?.status==='pending'?` · Waiting for approval (layer ${order.approval.current_sequence}/${order.approval.steps.length})`:order.approval?.status==='approved'?' · Approved; confirm again to create receipt records':order.approval?.status==='rejected'?' · Approval rejected':'';$('#purchase-detail-summary').textContent=`${order.state.toUpperCase()}${approvalText} · ${order.order_date} · ${order.currency_code} ${Number(order.total_amount).toLocaleString(state.appSettings.number_format || undefined,{minimumFractionDigits:2,maximumFractionDigits:2})} · Vendor Ref ${order.vendor_reference||'—'} · Buyer ${order.buyer_name||'Unassigned'} · Terms ${order.payment_terms_name||'—'} · Billing ${order.bill_control_policy}${Number(order.three_way_match)?' · Three-way match':''}`;
             const lines=$('#purchase-detail-lines');lines.replaceChildren();for(const line of order.lines||[]){const row=lines.insertRow();row.insertCell().textContent=line.description||line.product_name;row.insertCell().textContent=`${line.quantity} ${line.uom_abbreviation||''}`;row.insertCell().textContent=`${line.received_quantity||'0'} ${line.uom_abbreviation||''}`;row.insertCell().textContent=`${line.billed_quantity||'0'} ${line.uom_abbreviation||''}`;row.insertCell().textContent=formatCurrencyAmount(line.unit_price,order.currency_code);row.insertCell().textContent=`${line.tax_name_snapshot||'—'} ${Number(line.tax_rate_snapshot||0)}%`;row.insertCell().textContent=formatCurrencyAmount(line.total,order.currency_code);}
             const receipts=$('#purchase-detail-receipts');receipts.replaceChildren();if(!order.receipts?.length){const row=receipts.insertRow();const cell=row.insertCell();cell.colSpan=6;cell.className='empty-cell';cell.textContent='Receipts are created when this RFQ is confirmed.';}for(const move of order.receipts||[]){const row=receipts.insertRow();row.insertCell().textContent=move.return_of_move_id?`${move.reference} · Return to supplier from ${move.return_of_reference||'receipt'}`:move.reference;row.insertCell().textContent=move.product_name;row.insertCell().textContent=move.demand_quantity;row.insertCell().textContent=move.done_quantity;row.insertCell().textContent=move.state;const cell=row.insertCell();if(can('inventory.read')){const open=document.createElement('button');open.type='button';open.className='button button-small';open.textContent=move.return_of_move_id?'Open Return':'Open Receipt';open.addEventListener('click',()=>{const moveId=Number(move.id);$('#purchase-detail-dialog').close();openInventoryMoveForCompany(moveId,order.company_id);});cell.append(open);}else cell.textContent='—';}
             const bills=$('#purchase-detail-bills');bills.replaceChildren();if(!order.bills?.length){const row=bills.insertRow();const cell=row.insertCell();cell.colSpan=8;cell.className='empty-cell';cell.textContent='No vendor bill created yet.';}for(const bill of order.bills||[]){const row=bills.insertRow();const name=row.insertCell();const openName=document.createElement('button');openName.type='button';openName.className='contact-link';openName.textContent=bill.name;openName.addEventListener('click',()=>openVendorBill(Number(bill.id)));name.append(openName);row.insertCell().textContent=bill.bill_date;row.insertCell().textContent=bill.due_date;row.insertCell().textContent=formatCurrencyAmount(bill.total_amount,order.currency_code);row.insertCell().textContent=formatCurrencyAmount(bill.amount_residual,order.currency_code);row.insertCell().textContent=bill.state;row.insertCell().textContent=bill.payment_state;const cell=row.insertCell();const open=document.createElement('button');open.type='button';open.className='button button-small';open.textContent='Open Bill';open.addEventListener('click',()=>openVendorBill(Number(bill.id)));cell.append(open);}
@@ -1945,7 +2060,7 @@
             const body=$('#invoice-lines');
             for(const line of invoice.lines||[]){const row=body.insertRow();row.insertCell().textContent=line.product_name||'—';row.insertCell().textContent=line.description||'—';row.insertCell().textContent=String(line.quantity);row.insertCell().textContent=invoice.sales_order_id?(line.invoice_policy==='delivered'?'Delivered quantities':'Ordered quantities'):'Direct invoice';row.insertCell().textContent=line.uom_name||'—';row.insertCell().textContent=formatCurrencyAmount(line.unit_price,invoice.currency_code);row.insertCell().textContent=formatCurrencyAmount(line.total,invoice.currency_code);const returnCell=row.insertCell();if(isCreditNote){returnCell.append(document.createTextNode(`${line.returned_quantity||'0.000000'} ${line.uom_name||''}${line.return_references?` · ${line.return_references}`:''}`));if(can('inventory.read')&&line.return_move_ids){for(const returnId of String(line.return_move_ids).split(',').map(Number).filter((value)=>value>0)){const openReturn=document.createElement('button');openReturn.type='button';openReturn.className='text-link';openReturn.textContent='Open Return';openReturn.addEventListener('click',async()=>{try{const companyId=Number(invoice.company_id);$('#invoice-dialog').close();selectPage('inventory');$('#inventory-company').value=String(companyId);await initializeInventory();selectInventoryView('moves');await openStockMove(returnId);}catch(error){setFormError('invoice-form-error',error.message);$('#invoice-dialog').showModal();}});returnCell.append(document.createElement('br'),openReturn);}}}else{returnCell.textContent=`${line.available_return_quantity||'0.000000'} ${line.uom_name||''}`;}const costCell=row.insertCell();if(line.cost_source){costCell.append(document.createTextNode(formatCurrencyAmount(line.cost_amount,invoice.currency_code)));const details=document.createElement('small');details.className='help-text';details.textContent=`${String(line.costing_method||'').toUpperCase()} · ${String(line.cost_source).replaceAll('_',' ')} · ${line.cost_quantity} ${line.product_uom_name||''}`;costCell.append(document.createElement('br'),details);}else costCell.textContent='—';}
             $('#invoice-total-amount').textContent=formatCurrencyAmount(invoice.total_amount,invoice.currency_code);
-            if(invoice.journal_items?.length){const journalBody=$('#invoice-journal-lines');for(const item of invoice.journal_items){const row=journalBody.insertRow();row.insertCell().textContent=`${item.account_code} · ${item.account_name}`;row.insertCell().textContent=item.contact_id?invoice.customer_name:'—';row.insertCell().textContent=item.label;row.insertCell().textContent=Number(item.debit||0).toLocaleString(undefined,{minimumFractionDigits:currencyDecimals(item.currency_code),maximumFractionDigits:currencyDecimals(item.currency_code)});row.insertCell().textContent=Number(item.credit||0).toLocaleString(undefined,{minimumFractionDigits:currencyDecimals(item.currency_code),maximumFractionDigits:currencyDecimals(item.currency_code)});row.insertCell().textContent=formatCurrencyAmount(item.amount_currency,item.currency_code);}$('#invoice-journal-panel').hidden=false;}
+            if(invoice.journal_items?.length){const journalBody=$('#invoice-journal-lines');for(const item of invoice.journal_items){const row=journalBody.insertRow();row.insertCell().textContent=`${item.account_code} · ${item.account_name}`;row.insertCell().textContent=item.contact_id?invoice.customer_name:'—';row.insertCell().textContent=item.label;row.insertCell().textContent=Number(item.debit||0).toLocaleString(state.appSettings.number_format || undefined,{minimumFractionDigits:currencyDecimals(item.currency_code),maximumFractionDigits:currencyDecimals(item.currency_code)});row.insertCell().textContent=Number(item.credit||0).toLocaleString(state.appSettings.number_format || undefined,{minimumFractionDigits:currencyDecimals(item.currency_code),maximumFractionDigits:currencyDecimals(item.currency_code)});row.insertCell().textContent=formatCurrencyAmount(item.amount_currency,item.currency_code);}$('#invoice-journal-panel').hidden=false;}
             $('#invoice-payment-rows').replaceChildren();
             const payments=invoice.payments||[];$('#invoice-payment-panel').hidden=payments.length===0;
             for(const payment of payments){const row=$('#invoice-payment-rows').insertRow();row.insertCell().textContent=payment.name;row.insertCell().textContent=payment.payment_date;row.insertCell().textContent=payment.journal_name;row.insertCell().textContent=formatCurrencyAmount(payment.amount,invoice.currency_code);row.insertCell().textContent=payment.state;row.insertCell().textContent=payment.bank_reference||'Awaiting statement match';row.insertCell().append(accountingMoveLink(payment.accounting_move_id,payment.accounting_move_name,payment.accounting_move_state));row.insertCell().append(accountingMoveLink(payment.bank_move_id,payment.bank_move_name,payment.bank_move_state));const action=row.insertCell();if(payment.state==='in_payment'&&can('accounting.post')){const match=document.createElement('button');match.type='button';match.className='button button-small';match.textContent='Match Bank';match.addEventListener('click',()=>openBankReconcile(payment));action.append(match);}}
@@ -2220,7 +2335,7 @@
         if(!selected){showMessage($('#accounting-message'),'Select an allowed company to load its chart of accounts.',true);return;}
         const [result,entryOptions]=await Promise.all([api(`/api/v1/accounting/options?company_id=${encodeURIComponent(selected)}`),api(`/api/v1/accounting/manual-entries/options?company_id=${encodeURIComponent(selected)}`)]);state.accountingOptions=result.options;state.manualEntryOptions=entryOptions.options||{};
         const companyOption=[...companySelect.options].find((option)=>option.value===selected);if(companyOption&&companyOption.text.startsWith('Company '))companyOption.text=result.options.company.name;
-        fillSelect($('#accounting-account'),result.options.accounts||[],{placeholder:'Select an account',label:(row)=>`${row.code} · ${row.name}`});
+        fillSelect($('#accounting-account'),result.options.accounts||[],{placeholder:'Select an account',label:(row)=>`${row.code} · ${row.name}${Number(row.active)===1?'':' (archived)'}`});
         fillSelect($('#accounting-entry-company'),state.companies,{placeholder:'Select company',keepValue:selected});$('#accounting-entry-company').value=selected;
         fillSelect($('#accounting-entry-journal'),state.manualEntryOptions.journals||[],{placeholder:'Select General Journal',label:(row)=>`${row.code} · ${row.name}`});
         syncAccountingReportControls();
@@ -2231,24 +2346,43 @@
     function syncAccountingReportControls() {
         const report=$('#accounting-report-type').value;$('#accounting-account-wrap').hidden=report!=='general_ledger';
         $('#accounting-from-wrap').hidden=!['general_ledger','profit_loss'].includes(report);
+        $('#accounting-standard-report-view').hidden=report==='balance_sheet';
+        $('#accounting-balance-sheet-view').hidden=report!=='balance_sheet';
+        if(report==='balance_sheet'){
+            const asOf=$('#accounting-bs-as-of');
+            if(!asOf.value)asOf.value=$('#accounting-date-to').value||accountingToday();
+            $('#accounting-date-to').value=asOf.value;
+            if(!$('#accounting-bs-compare-date').value)$('#accounting-bs-compare-date').value=accountingPreviousYearDate(asOf.value);
+        }
         state.accountingReport=report;
+        $$('[data-accounting-report]').forEach((button)=>button.classList.toggle('is-current',button.dataset.accountingReport===report));
     }
     function clearAccountingReport() {
         state.accountingRecords=[];state.accountingTotal=0;
+        state.accountingBalanceResult=null;
         $('#accounting-report-title').textContent='';$('#accounting-summary').replaceChildren();
         $('#accounting-report-head').replaceChildren();$('#accounting-report-rows').replaceChildren();
         $('#accounting-report-count').textContent='0 account lines';
+        $('#accounting-bs-table thead').replaceChildren();
+        $('#accounting-bs-table tbody').replaceChildren();
+        $('#accounting-bs-warning').hidden=true;
         const more=$('#accounting-report-more');more.hidden=true;more.disabled=false;more.textContent='Load more';
     }
     async function loadAccountingReport(offset=0,append=false) {
         if(!can('accounting.read'))return;const companyId=$('#accounting-company').value;const report=$('#accounting-report-type').value;
         if(!companyId){clearAccountingReport();showMessage($('#accounting-message'),'Select an allowed company to run a report.',true);return;}
         if(report==='general_ledger'&&!$('#accounting-account').value){clearAccountingReport();showMessage($('#accounting-message'),'Select an account to open its General Ledger.',true);return;}
-        const query=new URLSearchParams({company_id:companyId,report,date_to:$('#accounting-date-to').value,limit:'100',offset:String(offset)});
+        const dateTo=report==='balance_sheet'?($('#accounting-bs-as-of').value||accountingToday()):$('#accounting-date-to').value;
+        const query=new URLSearchParams({company_id:companyId,report,date_to:dateTo,limit:'100',offset:String(offset)});
         if(['general_ledger','profit_loss'].includes(report))query.set('date_from',$('#accounting-date-from').value);
         if(report==='general_ledger')query.set('account_id',$('#accounting-account').value);
-        const button=$('#accounting-run');button.disabled=true;showMessage($('#accounting-message'),'');
-        if(!append){clearAccountingReport();$('#accounting-summary').textContent='Loading report…';}
+        if(report==='balance_sheet'&&$('#accounting-bs-compare-toggle').checked){
+            const comparisonDate=$('#accounting-bs-compare-date').value;
+            if(!comparisonDate){showMessage($('#accounting-message'),'Choose a comparison date.',true);return;}
+            query.set('comparison_date',comparisonDate);
+        }
+        const button=$(report==='balance_sheet'?'#accounting-bs-run':'#accounting-run');button.disabled=true;showMessage($('#accounting-message'),'');
+        if(!append){clearAccountingReport();if(report!=='balance_sheet')$('#accounting-summary').textContent='Loading report…';}
         try{
             const result=await api(`/api/v1/accounting/reports?${query}`);state.accountingOptions.company=result.company;
             state.accountingRecords=append?[...state.accountingRecords,...(result.records||[])]:result.records||[];state.accountingTotal=Number(result.total||0);
@@ -2257,6 +2391,14 @@
         finally{button.disabled=false;if(append)$('#accounting-report-more').disabled=false;}
     }
     function renderAccountingReport(result) {
+        if(result.report==='balance_sheet'&&Array.isArray(result.hierarchy)){
+            $('#accounting-standard-report-view').hidden=true;
+            $('#accounting-balance-sheet-view').hidden=false;
+            renderAccountingBalanceSheet(result);
+            return;
+        }
+        $('#accounting-standard-report-view').hidden=false;
+        $('#accounting-balance-sheet-view').hidden=true;
         const report=result.report;const currency=result.company.currency_code;const dates=report==='trial_balance'||report==='balance_sheet'?`As of ${result.date_to}`:`${result.date_from} to ${result.date_to}`;
         const titles={trial_balance:'Trial Balance',general_ledger:`General Ledger · ${result.account?.code||''} ${result.account?.name||''}`,profit_loss:'Profit and Loss',balance_sheet:'Balance Sheet'};
         $('#accounting-report-title').textContent=`${titles[report]} · ${result.company.name} · ${dates}`;
@@ -2272,15 +2414,252 @@
         const more=$('#accounting-report-more');more.hidden=state.accountingRecords.length>=state.accountingTotal;more.disabled=false;more.textContent=`Load more (${state.accountingTotal-state.accountingRecords.length} remaining)`;
     }
 
+    function dayBookHiddenStorageKey() { return `erp-day-book-hidden:${$('#accounting-company')?.value||''}`; }
+    function loadDayBookHiddenRows() {
+        try { const values=JSON.parse(localStorage.getItem(dayBookHiddenStorageKey())||'[]');state.dayBookHiddenKeys=new Set(Array.isArray(values)?values.map(String):[]); }
+        catch { state.dayBookHiddenKeys=new Set(); }
+    }
+    function saveDayBookHiddenRows() {
+        try { localStorage.setItem(dayBookHiddenStorageKey(),JSON.stringify([...state.dayBookHiddenKeys])); }
+        catch { showMessage($('#day-book-message'),'Hidden-row preferences could not be saved in this browser.',true); }
+    }
+    function dayBookFilterParams(offset=0,limit=state.dayBookLimit,details=state.dayBookDetails) {
+        const params=new URLSearchParams({company_id:String($('#accounting-company').value||state.defaultCompanyId||''),voucher_type:$('#day-book-voucher-type').value,view:$('#day-book-view-filter').value,party:$('#day-book-party').value.trim(),ledger:$('#day-book-ledger').value.trim(),voucher_number:$('#day-book-voucher-number').value.trim(),narration:$('#day-book-narration-filter').value.trim(),amount_min:$('#day-book-amount-min').value.trim(),amount_max:$('#day-book-amount-max').value.trim(),limit:String(limit),offset:String(offset),details:details?'1':'0'});
+        if(state.dayBookInitialized){params.set('date_from',$('#day-book-date-from').value);params.set('date_to',$('#day-book-date-to').value);}
+        return params;
+    }
+    async function loadAccountingDayBook(offset=0) {
+        if(!can('accounting.read'))return;
+        const companyId=String($('#accounting-company').value||state.defaultCompanyId||'');
+        if(!companyId){state.dayBookRecords=[];state.dayBookTotal=0;renderAccountingDayBook();showMessage($('#day-book-message'),'Select a company to load the Day Book.',true);return;}
+        const requestId=state.dayBookRequestId=(state.dayBookRequestId||0)+1;
+        $('#day-book-message').hidden=true;
+        const params=dayBookFilterParams(offset);
+        try{
+            const result=await api(`/api/v1/accounting/day-book?${params}`);
+            if(requestId!==state.dayBookRequestId||companyId!==String($('#accounting-company').value))return;
+            state.dayBookResult=result;state.dayBookRecords=result.records||[];state.dayBookTotal=Number(result.total||0);state.dayBookOffset=Number(result.offset||0);state.dayBookToday=result.today||'';
+            if(!state.dayBookInitialized){$('#day-book-date-from').value=result.date_from||'';$('#day-book-date-to').value=result.date_to||'';state.dayBookInitialized=true;}
+            loadDayBookHiddenRows();renderAccountingDayBook();
+        }catch(error){showMessage($('#day-book-message'),error.message,true);}
+    }
+    function renderAccountingDayBook() {
+        const result=state.dayBookResult;const body=$('#day-book-rows');if(!body)return;body.replaceChildren();
+        const currency=result?.company?.currency_code||'BDT';const showNarration=$('#day-book-show-narration').checked;
+        $$('.day-book-narration-column').forEach((cell)=>cell.hidden=!showNarration);
+        $('#accounting-day-book-table').classList.toggle('is-striped',Boolean($('#day-book-striped').checked));
+        $('#day-book-new-journal').hidden=!can('accounting.write');
+        if(!state.dayBookRecords.some((record)=>dayBookRecordKey(record)===state.dayBookSelectedKey&&!state.dayBookHiddenKeys.has(dayBookRecordKey(record))))state.dayBookSelectedKey='';
+        const visibleRecords=state.dayBookRecords.filter((record)=>!state.dayBookHiddenKeys.has(dayBookRecordKey(record)));
+        if(!visibleRecords.length){const row=body.insertRow();const cell=row.insertCell();cell.colSpan=showNarration?7:6;cell.className='empty-cell';cell.textContent=state.dayBookTotal?'All vouchers on this page are hidden. Restore hidden rows to show them.':'No vouchers found';}
+        for(const record of visibleRecords){
+            const row=body.insertRow();const key=dayBookRecordKey(record);row.dataset.dayBookKey=key;row.tabIndex=0;row.className=record.is_cancelled?'day-book-cancelled-row':'';if(key===state.dayBookSelectedKey)row.classList.add('is-selected');
+            row.addEventListener('focus',()=>{const previous=body.querySelector('.is-selected');previous?.classList.remove('is-selected');state.dayBookSelectedKey=key;row.classList.add('is-selected');$('#day-book-hide-row').disabled=false;});
+            row.addEventListener('click',(event)=>{if(event.target.closest('button'))return;state.dayBookSelectedKey=key;$('#day-book-hide-row').disabled=false;openDayBookVoucher(record);});
+            row.addEventListener('keydown',(event)=>{if(event.key==='Enter'){event.preventDefault();state.dayBookSelectedKey=key;$('#day-book-hide-row').disabled=false;openDayBookVoucher(record);}});
+            row.insertCell().textContent=accountingDisplayDate(record.accounting_date);
+            const particular=row.insertCell();particular.textContent=record.particulars||'—';
+            row.insertCell().textContent=record.voucher_type||'—';
+            const numberCell=row.insertCell();const open=document.createElement('button');open.type='button';open.className='contact-link day-book-voucher-link';open.textContent=record.voucher_number||'—';open.addEventListener('click',()=>openDayBookVoucher(record));numberCell.append(open);
+            if(record.is_cancelled){const badge=document.createElement('span');badge.className='status-pill day-book-cancelled-badge';badge.textContent='Cancelled';numberCell.append(document.createTextNode(' '),badge);}
+            row.insertCell().className='number-cell';row.cells[4].textContent=Number(record.debit_amount||0)?formatCurrencyAmount(record.debit_amount,currency):'—';
+            row.insertCell().className='number-cell';row.cells[5].textContent=Number(record.credit_amount||0)?formatCurrencyAmount(record.credit_amount,currency):'—';
+            const narrationCell=row.insertCell();narrationCell.className='day-book-narration-column';narrationCell.hidden=!showNarration;narrationCell.textContent=record.narration||'—';
+            if(state.dayBookDetails&&!record.is_cancelled){const detailRow=body.insertRow();detailRow.className='day-book-detail-row';const detailCell=detailRow.insertCell();detailCell.colSpan=showNarration?7:6;const lines=record.lines||[];if(!lines.length){detailCell.textContent='No ledger lines available.';}else{const list=document.createElement('div');list.className='day-book-detail-lines';for(const line of lines){const item=document.createElement('div');item.className='day-book-detail-line';const ledger=document.createElement('strong');ledger.textContent=`${line.account_code||''} ${line.account_name||''}`.trim();const label=document.createElement('span');label.textContent=[line.contact_name,line.label].filter(Boolean).join(' · ');const debit=document.createElement('span');debit.className='number-cell';debit.textContent=Number(line.debit||0)?formatCurrencyAmount(line.debit,line.currency_code||currency):'—';const credit=document.createElement('span');credit.className='number-cell';credit.textContent=Number(line.credit||0)?formatCurrencyAmount(line.credit,line.currency_code||currency):'—';item.append(ledger,label,debit,credit);list.append(item);}detailCell.append(list);}}
+        }
+        const totals=result?.totals||{};$('#day-book-debit-total').textContent=formatCurrencyAmount(totals.debit||0,currency);$('#day-book-credit-total').textContent=formatCurrencyAmount(totals.credit||0,currency);$('#day-book-debit-footer').textContent=formatCurrencyAmount(totals.debit||0,currency);$('#day-book-credit-footer').textContent=formatCurrencyAmount(totals.credit||0,currency);
+        const dateCaption=result?.date_from&&result?.date_to?(result.date_from===result.date_to?accountingDisplayDate(result.date_from):`${accountingDisplayDate(result.date_from)} – ${accountingDisplayDate(result.date_to)}`):'All dates';
+        $('#day-book-summary-caption').textContent=`${result?.company?.name||'Day Book'} · ${dateCaption} · ${result?.view==='main'?'Main Book':result?.view==='draft'?'Optional / Draft':result?.view==='postdated'?'Post-Dated':'Cancelled'}`;
+        const hiddenCount=state.dayBookHiddenKeys.size;$('#day-book-hidden-note').textContent=`${hiddenCount?`${hiddenCount} row${hiddenCount===1?' is':'s are'} hidden. `:''}Totals include hidden rows.`;
+        $('#day-book-restore-rows').hidden=!hiddenCount;$('#day-book-hide-row').disabled=!state.dayBookSelectedKey||state.dayBookHiddenKeys.has(state.dayBookSelectedKey);
+        const from=state.dayBookTotal?state.dayBookOffset+1:0;const to=Math.min(state.dayBookOffset+state.dayBookLimit,state.dayBookTotal);$('#day-book-count').textContent=`${from}–${to} of ${state.dayBookTotal} voucher${state.dayBookTotal===1?'':'s'}`;
+        $('#day-book-prev').disabled=state.dayBookOffset<=0;$('#day-book-next').disabled=state.dayBookOffset+state.dayBookLimit>=state.dayBookTotal;
+    }
+    function dayBookRecordKey(record){return record.move_id?`move:${record.move_id}`:`cancel:${record.reference_model}:${record.source_id}`;}
+    function openDayBookVoucher(record){
+        if(record.move_id){openAccountingMove(Number(record.move_id));return;}
+        if(record.reference_model==='customer_invoice'){selectPage('invoicing');openInvoice(Number(record.source_id));return;}
+        if(record.reference_model==='vendor_bill'){selectPage('purchase');setPurchaseView('bills');openVendorBill(Number(record.source_id));return;}
+        if(record.reference_model==='vendor_credit_note'&&record.source_parent_id){selectPage('purchase');setPurchaseView('bills');openVendorBill(Number(record.source_parent_id));}
+    }
+    function hideSelectedDayBookRow(){if(!state.dayBookSelectedKey)return;state.dayBookHiddenKeys.add(state.dayBookSelectedKey);saveDayBookHiddenRows();state.dayBookSelectedKey='';renderAccountingDayBook();}
+    function restoreDayBookRows(all=true){if(!state.dayBookHiddenKeys.size)return;if(all)state.dayBookHiddenKeys.clear();else state.dayBookHiddenKeys.delete([...state.dayBookHiddenKeys].at(-1));saveDayBookHiddenRows();renderAccountingDayBook();}
+    async function fetchAllDayBookRows(){
+        const companyId=String($('#accounting-company').value||'');if(!companyId)throw new Error('Select a company to export or print.');
+        const pageSize=100;const all=[];let total=0;let totals={};let company={};let today='';let timezone='Asia/Dhaka';
+        do{const params=dayBookFilterParams(all.length,pageSize,false);const result=await api(`/api/v1/accounting/day-book?${params}`);total=Number(result.total||0);totals=result.totals||totals;company=result.company||company;today=result.today||today;timezone=result.timezone||timezone;all.push(...(result.records||[]));if(!(result.records||[]).length)break;}while(all.length<total);
+        return {records:all,totals,company,today,timezone,from:$('#day-book-date-from').value,to:$('#day-book-date-to').value};
+    }
+    function csvCell(value){return `"${String(value??'').replaceAll('"','""')}"`;}
+    async function exportDayBookCsv(){try{const data=await fetchAllDayBookRows();const rows=[['Date','Particulars','Vch Type','Vch No.','Debit Amount','Credit Amount',...($('#day-book-show-narration').checked?['Narration']:[])]];for(const record of data.records)rows.push([record.accounting_date,record.particulars,record.voucher_type,`${record.voucher_number||''}${record.is_cancelled?' (Cancelled)':''}`,record.debit_amount,record.credit_amount,...($('#day-book-show-narration').checked?[record.narration]:[])]);rows.push(['','','','Totals · filtered results',data.totals.debit||'0',data.totals.credit||'0']);const csv='\uFEFF'+rows.map((line)=>line.map(csvCell).join(',')).join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download=`day-book-${$('#accounting-company').value}-${$('#day-book-date-from').value||'all'}-${$('#day-book-date-to').value||'dates'}.csv`;link.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(error){showMessage($('#day-book-message'),error.message,true);}}
+    async function printDayBook(){
+        try{
+            const data=await fetchAllDayBookRows();let sheet=document.querySelector('#day-book-print-sheet');if(!sheet){sheet=document.createElement('section');sheet.id='day-book-print-sheet';document.body.append(sheet);}sheet.replaceChildren();
+            const header=document.createElement('header');const company=document.createElement('strong');company.textContent=data.company.name||'Company';const title=document.createElement('h1');title.textContent='Day Book';const period=document.createElement('p');period.textContent=data.from&&data.to?(data.from===data.to?data.from:`${data.from} – ${data.to}`):'All dates';header.append(company,title,period);sheet.append(header);
+            const table=document.createElement('table');const head=table.createTHead().insertRow();for(const label of ['Date','Particulars','Vch Type','Vch No.','Debit Amount','Credit Amount',...($('#day-book-show-narration').checked?['Narration']:[])]){const th=document.createElement('th');th.textContent=label;head.append(th);}const body=table.createTBody();for(const record of data.records){const row=body.insertRow();for(const value of [record.accounting_date,record.particulars,record.voucher_type,`${record.voucher_number||''}${record.is_cancelled?' (Cancelled)':''}`,record.debit_amount,record.credit_amount,...($('#day-book-show-narration').checked?[record.narration]:[])]){const cell=row.insertCell();cell.textContent=value??'';if(typeof value==='number'||value===record.debit_amount||value===record.credit_amount)cell.className='number-cell';}}
+            const foot=table.createTFoot().insertRow();const label=foot.insertCell();label.colSpan=4;label.textContent='Totals · filtered results';const debit=foot.insertCell();debit.textContent=formatCurrencyAmount(data.totals.debit||0,data.company.currency_code);debit.className='number-cell';const credit=foot.insertCell();credit.textContent=formatCurrencyAmount(data.totals.credit||0,data.company.currency_code);credit.className='number-cell';if($('#day-book-show-narration').checked)foot.insertCell();const timestamp=document.createElement('p');timestamp.className='day-book-print-timestamp';timestamp.textContent=`Printed ${new Intl.DateTimeFormat('en-GB',{dateStyle:'medium',timeStyle:'short',timeZone:data.timezone||'Asia/Dhaka'}).format(new Date())} (${data.timezone||'Asia/Dhaka'})`;sheet.append(table,timestamp);document.body.classList.add('accounting-printing-day-book');const cleanup=()=>{document.body.classList.remove('accounting-printing-day-book');sheet.replaceChildren();};window.addEventListener('afterprint',cleanup,{once:true});window.print();window.setTimeout(cleanup,2000);
+        }catch(error){showMessage($('#day-book-message'),error.message,true);}
+    }
+    function accountingPreviousYearDate(value) {
+        if(!/^\d{4}-\d{2}-\d{2}$/.test(value||''))return accountingToday();
+        const [year,month,day]=value.split('-').map(Number);
+        const previousYear=year-1;
+        const lastDay=new Date(Date.UTC(previousYear,month,0)).getUTCDate();
+        return `${previousYear}-${String(month).padStart(2,'0')}-${String(Math.min(day,lastDay)).padStart(2,'0')}`;
+    }
+    function accountingBalanceNumber(value) {
+        return formatAccountingAmount(value,'').trim();
+    }
+    function accountingDisplayDate(value) {
+        if(!/^\d{4}-\d{2}-\d{2}$/.test(value||''))return String(value||'');
+        const [year,month,day]=value.split('-');return `${day}/${month}/${year}`;
+    }
+    function accountingBalanceIsZero(value) {
+        return !String(value??'0').replace(/[-.]/g,'').split('').some((digit)=>digit!=='0');
+    }
+    function renderAccountingBalanceSheet(result) {
+        state.accountingBalanceResult=result;
+        const currency=result.company.currency_code||'BDT';
+        $('#accounting-bs-currency').textContent=`In ${currency}`;
+        if(result.date_to)$('#accounting-bs-as-of').value=result.date_to;
+        if(result.comparison_date)$('#accounting-bs-compare-date').value=result.comparison_date;
+        const fiscalYear=result.fiscal_year||{};
+        if(fiscalYear.name)$('#accounting-bs-note').textContent=`Balances use posted accrual entries in ${currency}. Draft entries are excluded and reported above. Earnings are split using ${fiscalYear.name} (${accountingDisplayDate(fiscalYear.date_start)}–${accountingDisplayDate(fiscalYear.date_end)}); account rows open the related General Ledger.`;
+        const warning=(result.warnings||[]).find((item)=>item.code==='unposted_journal_entries');
+        $('#accounting-bs-warning').hidden=!warning;
+        $('#accounting-bs-warning-text').textContent=warning?`There are ${warning.count} unposted Journal Entries prior to or included in this period.`:'';
+
+        const assetsNodes=(nodes)=>(nodes||[]).filter((node)=>node.key==='assets');
+        const assetsHierarchy=assetsNodes(result.hierarchy);
+        const comparisonNodes=new Map();
+        const indexNodes=(nodes)=>{for(const node of nodes||[]){comparisonNodes.set(node.key,node);indexNodes(node.children);}};
+        indexNodes(assetsNodes(result.comparison?.hierarchy));
+        const table=$('#accounting-bs-table');
+        const head=table.tHead||table.createTHead();head.replaceChildren();
+        const heading=head.insertRow();
+        const labelHeader=document.createElement('th');labelHeader.scope='col';labelHeader.textContent='';heading.append(labelHeader);
+        const balanceHeader=document.createElement('th');balanceHeader.scope='col';balanceHeader.textContent='Balance';heading.append(balanceHeader);
+        table.classList.toggle('has-comparison',Boolean(result.comparison));
+        if(result.comparison){const compareHeader=document.createElement('th');compareHeader.scope='col';compareHeader.textContent=`Balance · ${accountingDisplayDate(result.comparison.date_to)}`;heading.append(compareHeader);}
+        const body=table.tBodies[0]||table.createTBody();body.replaceChildren();
+        const spacer=body.insertRow();spacer.className='accounting-bs-row accounting-bs-row-spacer';
+        const spacerCell=spacer.insertCell();spacerCell.colSpan=result.comparison?3:2;spacerCell.setAttribute('aria-hidden','true');
+        const showZero=$('#accounting-bs-show-zero').checked;
+        const assetIndent=(node,level)=>{
+            if(node.key==='assets')return 12;
+            if(node.key==='assets.current')return 48;
+            if(node.key==='assets.current.total')return 48;
+            if(node.key==='assets.total')return 32;
+            if(node.row_type==='account')return 72;
+            if(node.row_type==='account_group')return (node.children||[]).length?44:48;
+            return level?48:12;
+        };
+        const appendBalance=(cell,value)=>{
+            cell.className='accounting-bs-amount';
+            if(value===null||value===undefined)return;
+            const amount=document.createElement('span');amount.textContent=accountingBalanceNumber(value);
+            if(String(value).trim().startsWith('-')&&!accountingBalanceIsZero(value))amount.classList.add('is-negative');
+            if(accountingBalanceIsZero(value))amount.classList.add('is-zero');
+            cell.append(amount);
+        };
+        const renderGroupTotal=(node,comparison,level)=>{
+            const totalRow=body.insertRow();totalRow.className='accounting-bs-row accounting-bs-row-subtotal accounting-bs-row-group-total';totalRow.dataset.rowKey=`${node.key}:total`;
+            const labelCell=totalRow.insertCell();labelCell.className='accounting-bs-label';labelCell.style.paddingLeft='64px';
+            const label=document.createElement('span');label.className='accounting-bs-line-label';label.textContent=`Total ${node.label||''}`;labelCell.append(label);
+            appendBalance(totalRow.insertCell(),node.balance);
+            if(result.comparison)appendBalance(totalRow.insertCell(),comparison?.balance??'0');
+        };
+        const renderNodes=(nodes,level=0)=>{
+            for(const node of nodes||[]){
+                const comparison=comparisonNodes.get(node.key);
+                const children=node.children||[];
+                const isDisclosure=children.length>0&&['account_group','calculated_group'].includes(node.row_type);
+                const rowHasNonzeroChildren=children.some((child)=>{
+                    const childComparison=comparisonNodes.get(child.key);
+                    return !accountingBalanceIsZero(child.balance)||(childComparison&&!accountingBalanceIsZero(childComparison.balance));
+                });
+                const keepStructural=['section','heading','subsection','subtotal','total'].includes(node.row_type);
+                if(!showZero&&!keepStructural&&accountingBalanceIsZero(node.balance)&&(!comparison||accountingBalanceIsZero(comparison.balance))&&(!children.length||!rowHasNonzeroChildren))continue;
+
+                const row=body.insertRow();
+                row.className=`accounting-bs-row accounting-bs-row-${String(node.row_type||'line').replaceAll('_','-')}`;
+                row.dataset.rowKey=node.key;
+                const labelCell=row.insertCell();labelCell.className='accounting-bs-label';labelCell.style.paddingLeft=`${assetIndent(node,level)}px`;
+                if(isDisclosure){
+                    const expanded=state.accountingBalanceExpanded.has(node.key);
+                    const toggle=document.createElement('button');toggle.type='button';toggle.className='accounting-bs-disclosure';toggle.dataset.bsToggle=node.key;toggle.setAttribute('aria-expanded',String(expanded));toggle.setAttribute('aria-label',`${expanded?'Collapse':'Expand'} ${node.label}`);
+                    labelCell.append(toggle);
+                }else if(children.length){
+                    const spacer=document.createElement('span');spacer.className='accounting-bs-disclosure-spacer';labelCell.append(spacer);
+                }
+                if(node.row_type==='account'){
+                    const accountLink=document.createElement('button');accountLink.type='button';accountLink.className='accounting-bs-account-link';accountLink.dataset.bsAccountId=String(node.account_id||'');
+                    if(node.code){const code=document.createElement('span');code.className='accounting-bs-account-code';code.textContent=node.code;accountLink.append(code,document.createTextNode(' '));}
+                    accountLink.append(document.createTextNode(node.label||''));labelCell.append(accountLink);
+                }else{
+                    const label=document.createElement('span');label.className='accounting-bs-line-label';label.textContent=node.label||'';labelCell.append(label);
+                }
+                appendBalance(row.insertCell(),isDisclosure&&state.accountingBalanceExpanded.has(node.key)?null:node.balance);
+                if(result.comparison)appendBalance(row.insertCell(),isDisclosure&&state.accountingBalanceExpanded.has(node.key)?null:(comparison?.balance??'0'));
+                if(children.length&&(!isDisclosure||state.accountingBalanceExpanded.has(node.key))){
+                    renderNodes(children,level+1);
+                    if(isDisclosure)renderGroupTotal(node,comparison,level);
+                }
+            }
+        };
+        renderNodes(assetsHierarchy);
+    }
+    function exportAccountingBalanceSheetCsv() {
+        const result=state.accountingBalanceResult;if(!result)return;
+        const comparisonNodes=new Map();
+        const indexNodes=(nodes)=>{for(const node of nodes||[]){comparisonNodes.set(node.key,node);indexNodes(node.children);}};
+        indexNodes((result.comparison?.hierarchy||[]).filter((node)=>node.key==='assets'));
+        const rows=[['Section / Account','Code','Balance',...(result.comparison?['Comparison balance']:[])]];
+        const flatten=(nodes,path=[])=>{for(const node of nodes||[]){const next=[...path,node.label||''];if(node.balance!==null&&node.balance!==undefined)rows.push([next.join(' / '),node.code||'',node.balance,...(result.comparison?[comparisonNodes.get(node.key)?.balance??'0']:[])]);flatten(node.children,next);}};
+        flatten((result.hierarchy||[]).filter((node)=>node.key==='assets'));
+        const escape=(value)=>`"${String(value??'').replaceAll('"','""')}"`;
+        const csv='\uFEFF'+rows.map((row)=>row.map(escape).join(',')).join('\r\n');
+        const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});const url=URL.createObjectURL(blob);const link=document.createElement('a');
+        link.href=url;link.download=`balance-sheet-${result.date_to||accountingToday()}.csv`;link.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }
+    function printAccountingBalanceSheet() {
+        if(!state.accountingBalanceResult)return;
+        document.body.classList.add('accounting-printing-balance-sheet');
+        const cleanup=()=>document.body.classList.remove('accounting-printing-balance-sheet');
+        window.addEventListener('afterprint',cleanup,{once:true});window.print();
+        window.setTimeout(cleanup,1500);
+    }
+    function closeAccountingReportMenu() {
+        const menu=$('#accounting-report-menu');const toggle=$('#accounting-report-menu-toggle');
+        if(menu)menu.hidden=true;if(toggle)toggle.setAttribute('aria-expanded','false');
+    }
+    function selectAccountingReport(report) {
+        const selector=$('#accounting-report-type');
+        if(![...selector.options].some((option)=>option.value===report))return;
+        selector.value=report;closeAccountingReportMenu();
+        if(state.accountingView!=='reports')setAccountingView('reports',false);
+        syncAccountingReportControls();loadAccountingReport(0,false);
+    }
+    function openBalanceSheetAccountLedger(accountId) {
+        const result=state.accountingBalanceResult;const account=Number(accountId);
+        if(!result||!Number.isSafeInteger(account)||account<1)return;
+        $('#accounting-report-type').value='general_ledger';
+        $('#accounting-account').value=String(account);
+        $('#accounting-date-from').value=result.fiscal_year?.date_start||`${result.date_to.slice(0,4)}-01-01`;
+        $('#accounting-date-to').value=result.date_to;
+        syncAccountingReportControls();loadAccountingReport(0,false);
+    }
+
     function setAccountingView(view, load = true) {
+        closeAccountingReportMenu();
         if(view==='configuration'&&(!can('accounting.write')||!can('invoicing.read')))return;
-        state.accountingView=['overview','entries','bank-statements','configuration'].includes(view)?view:'reports';
+        state.accountingView=['overview','day-book','entries','bank-statements','configuration'].includes(view)?view:'reports';
         showMessage($('#accounting-message'));
-        $('#accounting-overview-view').hidden=state.accountingView!=='overview';$('#accounting-reports-view').hidden=state.accountingView!=='reports';$('#accounting-entries-view').hidden=state.accountingView!=='entries';$('#accounting-bank-statements-view').hidden=state.accountingView!=='bank-statements';$('#accounting-configuration-view').hidden=state.accountingView!=='configuration';
+        $('#accounting-overview-view').hidden=state.accountingView!=='overview';$('#accounting-day-book-view').hidden=state.accountingView!=='day-book';$('#accounting-reports-view').hidden=state.accountingView!=='reports';$('#accounting-entries-view').hidden=state.accountingView!=='entries';$('#accounting-bank-statements-view').hidden=state.accountingView!=='bank-statements';$('#accounting-configuration-view').hidden=state.accountingView!=='configuration';
         $$('.accounting-module-nav-button[data-accounting-view]').forEach((button)=>button.classList.toggle('active',button.dataset.accountingView===state.accountingView));
         const addEntry=$('#accounting-new-entry-action');if(addEntry)addEntry.hidden=state.accountingView!=='entries';
         if (!load) return;
-        if(state.accountingView==='entries')loadManualJournalEntries(0,false).catch((error)=>showMessage($('#accounting-entry-message'),error.message,true));else if(state.accountingView==='bank-statements')loadBankStatements(0,false).catch((error)=>showMessage($('#bank-statement-message'),error.message,true));else if(state.accountingView==='reports')loadAccountingReport(0,false);else if(state.accountingView==='configuration')initializeAccountingSetup($('#accounting-company').value).catch((error)=>showMessage($('#accounting-message'),error.message,true));else if(state.accountingView==='overview')loadAccountingDashboard($('#accounting-company').value);
+        if(state.accountingView==='day-book')loadAccountingDayBook(0).catch((error)=>showMessage($('#day-book-message'),error.message,true));else if(state.accountingView==='entries')loadManualJournalEntries(0,false).catch((error)=>showMessage($('#accounting-entry-message'),error.message,true));else if(state.accountingView==='bank-statements')loadBankStatements(0,false).catch((error)=>showMessage($('#bank-statement-message'),error.message,true));else if(state.accountingView==='reports')loadAccountingReport(0,false);else if(state.accountingView==='configuration')initializeAccountingSetup($('#accounting-company').value).catch((error)=>showMessage($('#accounting-message'),error.message,true));else if(state.accountingView==='overview')loadAccountingDashboard($('#accounting-company').value);
     }
 
     function syncAccountingWorkspaceAccess() {
@@ -2684,6 +3063,8 @@
         $('#cycle-counts-view').hidden = view !== 'cycle-counts';
         $('#warehouses-view').hidden = view !== 'warehouses';
         $('#inventory-master-data-view').hidden = view !== 'master-data';
+        $('#inventory-settings-view').hidden = view !== 'settings';
+        $('#inventory-page .toolbar').hidden = view === 'settings';
         $('#product-search-wrap').hidden = view !== 'products' || createOnlyProductPage;
         $('#product-status').hidden = view !== 'products' || createOnlyProductPage;
         $('#export-products').hidden = view !== 'products' || createOnlyProductPage || !can('data_export.allowed');
@@ -2695,13 +3076,13 @@
         $('#cycle-count-status').hidden = view !== 'cycle-counts';
         $('#warehouse-search-wrap').hidden = view !== 'warehouses';
         $('#inventory-master-search-wrap').hidden = view !== 'master-data';
-        $('#refresh-inventory').hidden = view === 'accounting-setup' || createOnlyProductPage;
-        $('#inventory-note').hidden = view === 'accounting-setup' || view === 'warehouses' || view === 'master-data';
+        $('#refresh-inventory').hidden = view === 'accounting-setup' || view === 'settings' || createOnlyProductPage;
+        $('#inventory-note').hidden = view === 'accounting-setup' || view === 'warehouses' || view === 'master-data' || view === 'settings';
         $$('.inventory-view-button').forEach((button) => {
             button.classList.toggle('active', button.dataset.inventoryView === view);
             button.hidden = !can('inventory.read') && button.dataset.inventoryView !== 'products';
         });
-        const onHandColumn = $('#products-view thead th:nth-child(7)');
+        const onHandColumn = $('#products-view thead th[data-inventory-column-key="on_hand"]') || $('#products-view thead th:nth-child(7)');
         if (onHandColumn) onHandColumn.hidden = !can('inventory.read');
         const actions = $('#page-actions'); actions.replaceChildren();
         if (view === 'products' && can('products.create') && state.inventoryOptions.product_create_access) {
@@ -2721,6 +3102,11 @@
             add.addEventListener('click', openWarehouseCreate); actions.append(add);
             const addLocation = document.createElement('button'); addLocation.className = 'button'; addLocation.type = 'button'; addLocation.textContent = 'New Location';
             addLocation.addEventListener('click', openLocationCreate); actions.append(addLocation);
+        } else if (view === 'settings') {
+            const save = document.createElement('button'); save.className = 'button button-primary'; save.type = 'button'; save.textContent = 'Save'; save.disabled = !can('inventory.write');
+            save.addEventListener('click', saveInventorySettings); actions.append(save);
+            const discard = document.createElement('button'); discard.className = 'button'; discard.type = 'button'; discard.textContent = 'Discard'; discard.disabled = !can('inventory.write');
+            discard.addEventListener('click', discardInventorySettings); actions.append(discard);
         }
         if (view === 'moves') loadStockMoves().catch((error) => showMessage($('#inventory-message'), error.message, true));
         if (view === 'levels') loadStockLevels().catch((error) => showMessage($('#inventory-message'), error.message, true));
@@ -2729,6 +3115,7 @@
         if (view === 'accounting-setup') loadInventoryAccounting().catch((error) => showMessage($('#inventory-message'), error.message, true));
         if (view === 'warehouses') renderInventoryWarehouses();
         if (view === 'master-data') renderInventoryMasterData();
+        if (view === 'settings') loadInventorySettings().catch((error) => showMessage($('#inventory-message'), error.message, true));
     }
 
     async function loadInventoryOptions(companyId) {
@@ -3174,6 +3561,249 @@
         renderProducts();
     }
 
+    const INVENTORY_TABLE_LAYOUTS = {
+        products: {
+            label: 'Products', storageKey: 'products', body: '#product-rows',
+            columns: [
+                { key: 'reference', label: 'Internal Reference', fixed: true }, { key: 'product', label: 'Product', fixed: true },
+                { key: 'category', label: 'Category' }, { key: 'product_class', label: 'Product Class' }, { key: 'type', label: 'Type' },
+                { key: 'sales_uom', label: 'Sales UoM' }, { key: 'on_hand', label: 'On Hand' }, { key: 'cost', label: 'Cost' },
+                { key: 'piece_price', label: 'Piece Price' }, { key: 'carton_price', label: 'Carton Price' },
+                { key: 'tracking', label: 'Tracking' }, { key: 'status', label: 'Status' }, { key: 'actions', label: 'Actions', fixed: true, fixedEnd: true },
+            ],
+            bodyKeys: () => can('inventory.read')
+                ? ['reference', 'product', 'category', 'product_class', 'type', 'sales_uom', 'on_hand', 'cost', 'piece_price', 'carton_price', 'tracking', 'status', 'actions']
+                : ['reference', 'product', 'category', 'product_class', 'type', 'sales_uom', 'cost', 'piece_price', 'carton_price', 'tracking', 'status', 'actions'],
+        },
+        moves: {
+            label: 'Stock Moves', storageKey: 'moves', body: '#move-rows',
+            columns: [
+                { key: 'reference', label: 'Reference', fixed: true }, { key: 'product', label: 'Product', fixed: true },
+                { key: 'from', label: 'From' }, { key: 'to', label: 'To' }, { key: 'demand', label: 'Demand' },
+                { key: 'done', label: 'Done' }, { key: 'valuation', label: 'Valuation' }, { key: 'status', label: 'Status' },
+                { key: 'origin', label: 'Origin' }, { key: 'actions', label: 'Actions', fixed: true, fixedEnd: true },
+            ],
+            bodyKeys: () => ['reference', 'product', 'from', 'to', 'demand', 'done', 'valuation', 'status', 'origin', 'actions'],
+        },
+        levels: {
+            label: 'On Hand', storageKey: 'levels', body: '#stock-level-rows',
+            columns: [
+                { key: 'reference', label: 'Internal Reference', fixed: true }, { key: 'product', label: 'Product', fixed: true },
+                { key: 'location', label: 'Location' }, { key: 'lot', label: 'Lot / Serial' }, { key: 'on_hand', label: 'On Hand' },
+                { key: 'reserved', label: 'Reserved' }, { key: 'available', label: 'Available' }, { key: 'unit', label: 'Unit', fixed: true, fixedEnd: true },
+            ],
+            bodyKeys: () => ['reference', 'product', 'location', 'lot', 'on_hand', 'reserved', 'available', 'unit'],
+        },
+    };
+    let activeInventoryColumnPopover = null;
+
+    function inventoryLayoutStorageKey(tableKey) {
+        return `erp.inventory.columns.v1.${state.user?.id || 'session'}.${tableKey}.${$('#inventory-company')?.value || 'all'}`;
+    }
+
+    function readInventoryTableLayout(tableKey) {
+        const definition = INVENTORY_TABLE_LAYOUTS[tableKey];
+        const allowed = new Set(definition.columns.map((column) => column.key));
+        let saved = {};
+        try { saved = JSON.parse(localStorage.getItem(inventoryLayoutStorageKey(tableKey)) || '{}') || {}; } catch (_) { saved = {}; }
+        const movable = definition.columns.filter((column) => !column.fixed && !column.fixedEnd).map((column) => column.key);
+        const requested = Array.isArray(saved.order) ? saved.order.filter((key, index, values) => movable.includes(key) && values.indexOf(key) === index) : [];
+        const order = [
+            ...definition.columns.filter((column) => column.fixed && !column.fixedEnd).map((column) => column.key),
+            ...movable.filter((key) => requested.includes(key)), ...movable.filter((key) => !requested.includes(key)),
+            ...definition.columns.filter((column) => column.fixedEnd).map((column) => column.key),
+        ];
+        const hidden = Array.isArray(saved.hidden) ? [...new Set(saved.hidden.filter((key) => allowed.has(key) && !definition.columns.find((column) => column.key === key)?.fixed))] : [];
+        const widths = {};
+        if (saved.widths && typeof saved.widths === 'object') for (const [key, width] of Object.entries(saved.widths)) {
+            const value = Number(width);
+            if (allowed.has(key) && Number.isFinite(value) && value >= 72 && value <= 1400) widths[key] = Math.round(value);
+        }
+        return { order, hidden, widths };
+    }
+
+    function saveInventoryTableLayout(tableKey, layout) {
+        try { localStorage.setItem(inventoryLayoutStorageKey(tableKey), JSON.stringify(layout)); } catch (_) { /* Layout still works for this page load if storage is unavailable. */ }
+    }
+
+    function inventoryColumnIsVisible(tableKey, key, layout) {
+        return !layout.hidden.includes(key) && !(tableKey === 'products' && key === 'on_hand' && !can('inventory.read'));
+    }
+
+    function applyInventoryTableLayout(tableKey) {
+        const definition = INVENTORY_TABLE_LAYOUTS[tableKey];
+        const table = $(`[data-inventory-table="${tableKey}"]`);
+        if (!definition || !table?.tHead?.rows?.[0]) return;
+        const layout = readInventoryTableLayout(tableKey);
+        const headerRow = table.tHead.rows[0];
+        const headerByKey = new Map([...headerRow.cells].map((cell) => [cell.dataset.inventoryColumnKey, cell]));
+        const columns = table.querySelector(':scope > colgroup');
+        if (columns) {
+            const colByKey = new Map([...columns.children].map((col) => [col.dataset.inventoryColumnKey, col]));
+            for (const key of layout.order) if (colByKey.has(key)) columns.append(colByKey.get(key));
+            for (const col of columns.children) {
+                const key = col.dataset.inventoryColumnKey;
+                col.hidden = !inventoryColumnIsVisible(tableKey, key, layout);
+                col.style.width = layout.widths[key] ? `${layout.widths[key]}px` : '';
+            }
+            table.style.tableLayout = Object.keys(layout.widths).length ? 'fixed' : '';
+        }
+        for (const key of layout.order) if (headerByKey.has(key)) headerRow.append(headerByKey.get(key));
+        for (const key of layout.order) if (headerByKey.has(key)) headerByKey.get(key).hidden = !inventoryColumnIsVisible(tableKey, key, layout);
+
+        const bodyKeys = definition.bodyKeys();
+        const body = $(definition.body);
+        for (const row of body?.rows || []) {
+            if (row.cells.length === 1 && row.cells[0].colSpan > 1) continue;
+            if ([...row.cells].some((cell) => !cell.dataset.inventoryColumnKey)) {
+                [...row.cells].forEach((cell, index) => { cell.dataset.inventoryColumnKey = bodyKeys[index] || ''; });
+            }
+            const cellByKey = new Map([...row.cells].map((cell) => [cell.dataset.inventoryColumnKey, cell]));
+            for (const key of layout.order) if (cellByKey.has(key)) row.append(cellByKey.get(key));
+            for (const [key, cell] of cellByKey) cell.hidden = !inventoryColumnIsVisible(tableKey, key, layout);
+        }
+    }
+
+    function moveInventoryOptionalColumn(tableKey, movingKey, targetKey) {
+        const definition = INVENTORY_TABLE_LAYOUTS[tableKey];
+        const layout = readInventoryTableLayout(tableKey);
+        const movable = layout.order.filter((key) => definition.columns.some((column) => column.key === key && !column.fixed && !column.fixedEnd));
+        const from = movable.indexOf(movingKey); const to = movable.indexOf(targetKey);
+        if (from < 0 || to < 0 || from === to) return;
+        movable.splice(to, 0, movable.splice(from, 1)[0]);
+        layout.order = [
+            ...definition.columns.filter((column) => column.fixed && !column.fixedEnd).map((column) => column.key),
+            ...movable, ...definition.columns.filter((column) => column.fixedEnd).map((column) => column.key),
+        ];
+        saveInventoryTableLayout(tableKey, layout); applyInventoryTableLayout(tableKey);
+        if (activeInventoryColumnPopover?.tableKey === tableKey) renderInventoryColumnPopover(tableKey, activeInventoryColumnPopover.button);
+    }
+
+    function positionInventoryColumnPopover(popover, button) {
+        const rect = button.getBoundingClientRect();
+        const width = Math.min(300, window.innerWidth - 16);
+        popover.style.width = `${width}px`;
+        popover.style.left = `${Math.max(8, Math.min(window.innerWidth - width - 8, rect.right - width))}px`;
+        const estimatedHeight = Math.min(popover.scrollHeight || 440, window.innerHeight - 24);
+        const top = rect.bottom + estimatedHeight + 8 <= window.innerHeight ? rect.bottom + 6 : Math.max(8, rect.top - estimatedHeight - 6);
+        popover.style.top = `${top}px`;
+    }
+
+    function closeInventoryColumnPopover() {
+        if (activeInventoryColumnPopover?.button) activeInventoryColumnPopover.button.setAttribute('aria-expanded', 'false');
+        activeInventoryColumnPopover?.element.remove();
+        activeInventoryColumnPopover = null;
+    }
+
+    function renderInventoryColumnPopover(tableKey, button) {
+        closeInventoryColumnPopover();
+        const definition = INVENTORY_TABLE_LAYOUTS[tableKey]; const layout = readInventoryTableLayout(tableKey);
+        const popover = document.createElement('div'); popover.className = 'inventory-columns-popover';
+        popover.setAttribute('role', 'dialog'); popover.setAttribute('aria-label', `${definition.label} columns`);
+        const header = document.createElement('div'); header.className = 'inventory-columns-popover-head';
+        const title = document.createElement('strong'); title.textContent = 'Customize Columns'; header.append(title);
+        const help = document.createElement('p'); help.textContent = 'Show, hide, or arrange columns. Drag a field or use the arrows.'; header.append(help); popover.append(header);
+        const options = document.createElement('div'); options.className = 'inventory-columns-options';
+        const movableColumns = definition.columns.filter((column) => !column.fixed && !column.fixedEnd);
+        for (const key of layout.order.filter((entry) => movableColumns.some((column) => column.key === entry))) {
+            const column = movableColumns.find((item) => item.key === key); const row = document.createElement('div');
+            row.className = 'inventory-column-option'; row.draggable = true; row.dataset.columnKey = key;
+            const label = document.createElement('label'); const checkbox = document.createElement('input'); checkbox.type = 'checkbox';
+            checkbox.checked = inventoryColumnIsVisible(tableKey, key, layout); checkbox.setAttribute('aria-label', `Show ${column.label}`);
+            checkbox.addEventListener('change', () => {
+                const next = readInventoryTableLayout(tableKey);
+                next.hidden = checkbox.checked ? next.hidden.filter((hidden) => hidden !== key) : [...new Set([...next.hidden, key])];
+                saveInventoryTableLayout(tableKey, next); applyInventoryTableLayout(tableKey);
+            });
+            const name = document.createElement('span'); name.textContent = column.label; label.append(checkbox, name); row.append(label);
+            const move = document.createElement('span'); move.className = 'inventory-column-option-actions';
+            for (const [direction, glyph, text] of [['up', '↑', `Move ${column.label} up`], ['down', '↓', `Move ${column.label} down`]]) {
+                const control = document.createElement('button'); control.type = 'button'; control.className = 'inventory-column-order-button';
+                control.textContent = glyph; control.setAttribute('aria-label', text);
+                control.addEventListener('click', () => {
+                    const current = readInventoryTableLayout(tableKey).order.filter((entry) => movableColumns.some((item) => item.key === entry));
+                    const index = current.indexOf(key); const targetIndex = direction === 'up' ? index - 1 : index + 1;
+                    if (targetIndex >= 0 && targetIndex < current.length) moveInventoryOptionalColumn(tableKey, key, current[targetIndex]);
+                }); move.append(control);
+            }
+            const grip = document.createElement('span'); grip.className = 'inventory-column-drag-handle'; grip.textContent = '⋮⋮'; grip.title = 'Drag to arrange'; grip.setAttribute('aria-hidden', 'true'); move.append(grip); row.append(move);
+            row.addEventListener('dragstart', (event) => { event.dataTransfer?.setData('text/plain', key); if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'; row.classList.add('is-dragging'); });
+            row.addEventListener('dragend', () => row.classList.remove('is-dragging'));
+            row.addEventListener('dragover', (event) => { event.preventDefault(); row.classList.add('drag-target'); });
+            row.addEventListener('dragleave', () => row.classList.remove('drag-target'));
+            row.addEventListener('drop', (event) => { event.preventDefault(); row.classList.remove('drag-target'); const movingKey = event.dataTransfer?.getData('text/plain'); if (movingKey) moveInventoryOptionalColumn(tableKey, movingKey, key); });
+            options.append(row);
+        }
+        popover.append(options);
+        const footer = document.createElement('div'); footer.className = 'inventory-columns-popover-foot';
+        const reset = document.createElement('button'); reset.type = 'button'; reset.className = 'text-link'; reset.textContent = 'Reset to default';
+        reset.addEventListener('click', () => { try { localStorage.removeItem(inventoryLayoutStorageKey(tableKey)); } catch (_) {} applyInventoryTableLayout(tableKey); renderInventoryColumnPopover(tableKey, button); });
+        footer.append(reset); popover.append(footer); document.body.append(popover); positionInventoryColumnPopover(popover, button);
+        button.setAttribute('aria-expanded', 'true');
+        activeInventoryColumnPopover = { element: popover, tableKey, button };
+    }
+
+    function initializeInventoryTableLayout(tableKey) {
+        const definition = INVENTORY_TABLE_LAYOUTS[tableKey]; const table = $(`[data-inventory-table="${tableKey}"]`);
+        if (!definition || !table?.tHead?.rows?.[0]) return;
+        const headerRow = table.tHead.rows[0];
+        if (!table.dataset.inventoryLayoutInitialized) {
+            [...headerRow.cells].forEach((cell, index) => { cell.dataset.inventoryColumnKey = definition.columns[index]?.key || ''; });
+            let colgroup = table.querySelector(':scope > colgroup');
+            if (!colgroup) { colgroup = document.createElement('colgroup'); table.insertBefore(colgroup, table.tHead); }
+            for (const column of definition.columns) { const col = document.createElement('col'); col.dataset.inventoryColumnKey = column.key; colgroup.append(col); }
+            const button = document.createElement('button'); button.type = 'button'; button.className = 'inventory-columns-button';
+            button.setAttribute('aria-label', `Customize ${definition.label} columns`); button.setAttribute('aria-expanded', 'false'); button.title = 'Customize columns';
+            button.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/><circle cx="7" cy="5" r="1.6"/><circle cx="12" cy="10" r="1.6"/><circle cx="8" cy="15" r="1.6"/></svg>';
+            const lastHeader = headerRow.cells[headerRow.cells.length - 1]; lastHeader.classList.add('inventory-columns-header'); lastHeader.append(button);
+            button.addEventListener('click', () => activeInventoryColumnPopover?.button === button ? closeInventoryColumnPopover() : renderInventoryColumnPopover(tableKey, button));
+            for (const headerCell of headerRow.cells) {
+                headerCell.classList.add('inventory-resizable-header');
+                const key = headerCell.dataset.inventoryColumnKey;
+                const handle = document.createElement('span'); handle.className = 'inventory-column-resize-handle'; handle.setAttribute('role', 'separator');
+                handle.setAttribute('aria-label', `Resize ${definition.columns.find((column) => column.key === key)?.label || 'column'}`); handle.tabIndex = 0;
+                handle.addEventListener('pointerdown', (event) => {
+                    if (event.button !== 0) return; event.preventDefault(); closeInventoryColumnPopover();
+                    const currentLayout = readInventoryTableLayout(tableKey); const currentOrder = currentLayout.order;
+                    const visibleKeys = currentOrder.filter((entry) => inventoryColumnIsVisible(tableKey, entry, currentLayout));
+                    const nextKey = visibleKeys[visibleKeys.indexOf(key) + 1]; const widths = { ...currentLayout.widths };
+                    for (const entry of visibleKeys) {
+                        const cell = [...headerRow.cells].find((candidate) => candidate.dataset.inventoryColumnKey === entry);
+                        if (cell && !widths[entry]) widths[entry] = Math.min(1400, Math.max(72, Math.round(cell.getBoundingClientRect().width)));
+                    }
+                    const startWidth = widths[key] || 120; const nextWidth = nextKey ? (widths[nextKey] || 120) : 0; const startX = event.clientX;
+                    const update = (moveEvent) => {
+                        const delta = moveEvent.clientX - startX; const newWidth = Math.min(1400, Math.max(72, startWidth + delta));
+                        widths[key] = Math.round(newWidth);
+                        if (nextKey) widths[nextKey] = Math.min(1400, Math.max(72, Math.round(nextWidth - (newWidth - startWidth))));
+                        table.style.tableLayout = 'fixed'; for (const col of table.querySelectorAll(':scope > colgroup > col')) if (widths[col.dataset.inventoryColumnKey]) col.style.width = `${widths[col.dataset.inventoryColumnKey]}px`;
+                    };
+                    const finish = () => {
+                        document.removeEventListener('pointermove', update); document.removeEventListener('pointerup', finish);
+                        const nextLayout = readInventoryTableLayout(tableKey); nextLayout.widths = widths; saveInventoryTableLayout(tableKey, nextLayout);
+                    };
+                    document.addEventListener('pointermove', update); document.addEventListener('pointerup', finish, { once: true });
+                });
+                handle.addEventListener('keydown', (event) => {
+                    if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return; event.preventDefault();
+                    const currentLayout = readInventoryTableLayout(tableKey); const currentWidth = currentLayout.widths[key] || Math.max(72, Math.round(headerCell.getBoundingClientRect().width));
+                    currentLayout.widths[key] = Math.max(72, Math.min(1400, currentWidth + (event.key === 'ArrowRight' ? 16 : -16)));
+                    saveInventoryTableLayout(tableKey, currentLayout); applyInventoryTableLayout(tableKey);
+                });
+                headerCell.append(handle);
+            }
+            table.dataset.inventoryLayoutInitialized = 'true';
+        }
+        applyInventoryTableLayout(tableKey);
+        if (!document.documentElement.dataset.inventoryColumnEvents) {
+            document.addEventListener('pointerdown', (event) => { if (activeInventoryColumnPopover && !activeInventoryColumnPopover.element.contains(event.target) && !activeInventoryColumnPopover.button.contains(event.target)) closeInventoryColumnPopover(); }, true);
+            document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeInventoryColumnPopover(); });
+            window.addEventListener('resize', closeInventoryColumnPopover);
+            window.addEventListener('scroll', (event) => { if (activeInventoryColumnPopover && !activeInventoryColumnPopover.element.contains(event.target)) closeInventoryColumnPopover(); }, true);
+            document.documentElement.dataset.inventoryColumnEvents = 'true';
+        }
+    }
+
     function renderProducts() {
         const body = $('#product-rows'); body.replaceChildren();
         if (!state.products.length) {
@@ -3190,7 +3820,7 @@
             row.insertCell().textContent = product.product_class === 'cp' ? 'CP' : product.product_class === 'non_cp' ? 'Non-CP' : 'Unclassified';
             row.insertCell().textContent = String(product.product_type || '').replace(/^./, (letter) => letter.toUpperCase());
             row.insertCell().textContent = product.uom_name || '—';
-            if (can('inventory.read')) row.insertCell().textContent = Number(product.on_hand_quantity || 0).toLocaleString(undefined, { maximumFractionDigits: 6 });
+            if (can('inventory.read')) row.insertCell().textContent = Number(product.on_hand_quantity || 0).toLocaleString(state.appSettings.number_format || undefined, { maximumFractionDigits: 6 });
             row.insertCell().textContent = product.cost_price;
             row.insertCell().textContent = product.list_price;
             row.insertCell().textContent = product.carton_price ?? '—';
@@ -3200,6 +3830,7 @@
             const edit = document.createElement('button'); edit.type = 'button'; edit.className = 'button button-small'; edit.textContent = 'Open';
             edit.disabled = !(can('inventory.read') || can('products.create')); edit.addEventListener('click', () => openProduct(Number(product.id))); action.append(edit);
         }
+        initializeInventoryTableLayout('products');
         $('#product-total').textContent = `${state.totalProducts} product${state.totalProducts === 1 ? '' : 's'}`;
         const grid = $('#products-catalog-grid');
         if (grid) grid.innerHTML = state.products.length
@@ -3234,7 +3865,7 @@
             : state.sharedProductCatalog && !state.sharedProductCatalog.onSelect
                 ? '<button type="button" class="button button-small" disabled aria-disabled="true">View only</button>'
                 : `<button type="button" class="button button-small button-primary" ${actionAttribute}="${escapeHtml(product.id)}">${escapeHtml(actionLabel)}</button>`;
-        return `<article class="shared-product-card"><header><div class="shared-product-card-title"><strong title="${escapeHtml(name)}">${escapeHtml(name)}</strong><small>${escapeHtml(sku)}</small></div><span class="shared-product-card-image" aria-hidden="true">${image}</span></header><div class="shared-product-card-badges"><span class="shared-product-badge shared-product-category" title="${escapeHtml(category)}">${escapeHtml(category)}</span><span class="shared-product-badge product-class-${classTone}">${escapeHtml(className)}</span><span class="shared-product-badge">${escapeHtml(String(product.product_type || 'goods').replace(/^./, (letter) => letter.toUpperCase()))}</span></div><div class="shared-product-card-prices">${primaryPriceMarkup}${secondaryPrice}${carton}</div><div class="shared-product-card-stock"><span><strong>${escapeHtml(Number(onHand).toLocaleString(undefined, { maximumFractionDigits: 3 }))}</strong> ${escapeHtml(unit)} on hand</span><span><strong>${escapeHtml(Number(forecast).toLocaleString(undefined, { maximumFractionDigits: 3 }))}</strong> forecasted</span></div><div class="shared-product-card-meta"><span>Sales ${escapeHtml(unit)}</span><span>Purchase ${escapeHtml(purchaseUnit)}</span>${product.barcode ? `<span>Barcode ${escapeHtml(product.barcode)}</span>` : ''}</div><footer>${action}</footer></article>`;
+        return `<article class="shared-product-card"><header><div class="shared-product-card-title"><strong title="${escapeHtml(name)}">${escapeHtml(name)}</strong><small>${escapeHtml(sku)}</small></div><span class="shared-product-card-image" aria-hidden="true">${image}</span></header><div class="shared-product-card-badges"><span class="shared-product-badge shared-product-category" title="${escapeHtml(category)}">${escapeHtml(category)}</span><span class="shared-product-badge product-class-${classTone}">${escapeHtml(className)}</span><span class="shared-product-badge">${escapeHtml(String(product.product_type || 'goods').replace(/^./, (letter) => letter.toUpperCase()))}</span></div><div class="shared-product-card-prices">${primaryPriceMarkup}${secondaryPrice}${carton}</div><div class="shared-product-card-stock"><span><strong>${escapeHtml(Number(onHand).toLocaleString(state.appSettings.number_format || undefined, { maximumFractionDigits: 3 }))}</strong> ${escapeHtml(unit)} on hand</span><span><strong>${escapeHtml(Number(forecast).toLocaleString(state.appSettings.number_format || undefined, { maximumFractionDigits: 3 }))}</strong> forecasted</span></div><div class="shared-product-card-meta"><span>Sales ${escapeHtml(unit)}</span><span>Purchase ${escapeHtml(purchaseUnit)}</span>${product.barcode ? `<span>Barcode ${escapeHtml(product.barcode)}</span>` : ''}</div><footer>${action}</footer></article>`;
     }
 
     async function openSharedProductCatalog({ channel, companyId, productType = '', title = '', description = '', onSelect = null } = {}) {
@@ -3763,6 +4394,7 @@
             if (move.state === 'confirmed') addAction('Process / Validate', () => openStockMove(Number(move.id)), !can('inventory.validate'));
             if (['draft', 'confirmed'].includes(move.state)) addAction('Cancel', () => runStockMoveAction(move.id, 'cancel'), !can('inventory.write'));
         }
+        initializeInventoryTableLayout('moves');
         $('#move-total').textContent = `${state.totalStockMoves} stock move${state.totalStockMoves === 1 ? '' : 's'}`;
     }
 
@@ -4517,6 +5149,7 @@
             row.insertCell().textContent = quant.quantity; row.insertCell().textContent = quant.reserved_quantity;
             row.insertCell().textContent = quant.available_quantity; row.insertCell().textContent = quant.uom;
         }
+        initializeInventoryTableLayout('levels');
         $('#stock-level-total').textContent = `${state.stockLevels.length} stock position${state.stockLevels.length === 1 ? '' : 's'}`;
     }
 
@@ -5273,8 +5906,62 @@
         const query=$('#user-search').value.trim().toLocaleLowerCase();
         const records=state.userRecords.filter((user)=>!query||[user.name,user.login,user.email].some((value)=>String(value||'').toLocaleLowerCase().includes(query)));
         if(!records.length){const row=body.insertRow();const cell=row.insertCell();cell.colSpan=6;cell.className='empty-cell';cell.textContent=state.userRecords.length?'No users match this search.':'No users are available in your companies.';}
-        for(const user of records){const row=body.insertRow();const name=row.insertCell();const open=document.createElement('button');open.type='button';open.className='contact-link';open.textContent=user.name;open.addEventListener('click',()=>openUserProfile(Number(user.id)));name.append(open);row.insertCell().textContent=user.login;row.insertCell().textContent=user.role_name||'No access profile';row.insertCell().textContent=(user.companies||[]).map((company)=>company.name).join(', ')||'—';const status=row.insertCell();const pill=document.createElement('span');pill.className=`status-pill ${user.status==='inactive'?'cancelled':user.status==='confirmed'||user.status==='active'?'done':'confirmed'}`;pill.textContent=user.status==='active'||user.status==='confirmed'?'Confirmed':user.status==='inactive'?'Inactive':'Invited';status.append(pill);const action=row.insertCell();const button=document.createElement('button');button.type='button';button.className='button button-small';button.textContent='Open';button.addEventListener('click',()=>openUserProfile(Number(user.id)));action.append(button);}
+        for(const user of records){
+            const row=body.insertRow();
+            const name=row.insertCell();const open=document.createElement('button');open.type='button';open.className='contact-link';open.textContent=user.name;open.addEventListener('click',()=>openUserProfile(Number(user.id)));name.append(open);
+            row.insertCell().textContent=user.login;row.insertCell().textContent=user.role_name||'No access profile';row.insertCell().textContent=(user.companies||[]).map((company)=>company.name).join(', ')||'—';
+            const status=row.insertCell();const pill=document.createElement('span');pill.className=`status-pill ${user.status==='inactive'?'cancelled':user.status==='confirmed'||user.status==='active'?'done':'confirmed'}`;pill.textContent=user.status==='active'||user.status==='confirmed'?'Confirmed':user.status==='inactive'?'Inactive':'Invited';status.append(pill);
+            const action=row.insertCell();const actions=document.createElement('div');actions.className='user-row-actions';
+            const button=document.createElement('button');button.type='button';button.className='button button-small';button.textContent='Open';button.addEventListener('click',()=>openUserProfile(Number(user.id)));actions.append(button);
+            if(['active','confirmed','inactive'].includes(user.status)){
+                const archived=user.status==='inactive';const archive=document.createElement('button');archive.type='button';archive.className='button button-small';archive.textContent=archived?'Unarchive':'Archive';
+                const protectedAccount=Number(user.id)===Number(state.user?.id)||Boolean(user.is_superuser);const outOfScope=Number(user.unmanaged_company_count||0)>0;archive.disabled=protectedAccount||outOfScope;archive.title=protectedAccount?'Your own account and the superuser account cannot be archived here.':outOfScope?'Ask a full administrator to change an account that also belongs to companies outside your scope.':archived?'Restore this user account.':'Archive this user and revoke active sessions and API keys.';
+                archive.addEventListener('click',()=>changeUserLifecycle(user,archived?'active':'inactive',archive));actions.append(archive);
+            }
+            action.append(actions);
+        }
         $('#user-total').textContent=`${state.userRecords.length} user${state.userRecords.length===1?'':'s'}`;
+    }
+    async function changeUserLifecycle(user,nextStatus,button){
+        const archiving=nextStatus==='inactive';
+        const message=archiving?`Archive ${user.name}? Their active browser sessions and API keys will be revoked.`:`Unarchive ${user.name} and allow sign-in again?`;
+        if(!window.confirm(message))return;
+        button.disabled=true;
+        try{
+            await api(`/api/v1/users/${Number(user.id)}/status`,{method:'PATCH',body:JSON.stringify({status:nextStatus})});
+            await loadUsers();
+            showMessage($('#users-message'),archiving?'User archived; active sessions and API keys were revoked.':'User unarchived.');
+        }catch(error){button.disabled=false;showMessage($('#users-message'),error.message,true);}
+    }
+    async function loadLoginHistory(offset=state.loginHistoryOffset){
+        if(!can('settings.write'))return;
+        const request=++state.loginHistoryRequestSequence;const refresh=$('#login-history-refresh');refresh.disabled=true;showMessage($('#login-history-message'));
+        const limit=Number($('#login-history-limit').value||25);const safeOffset=Math.max(0,Number(offset)||0);
+        const query=new URLSearchParams({limit:String(limit),offset:String(safeOffset),result:$('#login-history-result').value,sort:$('#login-history-sort').value});
+        if($('#login-history-from').value)query.set('date_from',$('#login-history-from').value);
+        if($('#login-history-to').value)query.set('date_to',$('#login-history-to').value);
+        try{
+            const result=await api(`/api/v1/users/login-history?${query}`);if(request!==state.loginHistoryRequestSequence)return;
+            const total=Number(result.total||0);if(safeOffset>0&&safeOffset>=total){const previous=total?Math.floor((total-1)/limit)*limit:0;return await loadLoginHistory(previous);}
+            state.loginHistoryOffset=safeOffset;state.loginHistoryTotal=total;state.loginHistoryLimit=limit;renderLoginHistory(result.records||[]);
+        }catch(error){
+            if(request!==state.loginHistoryRequestSequence)return;
+            const body=$('#login-history-rows');body.replaceChildren();const row=body.insertRow();const cell=row.insertCell();cell.colSpan=5;cell.className='empty-cell';cell.textContent=error.message;
+            state.loginHistoryTotal=0;state.loginHistoryOffset=0;$('#login-history-page-label').textContent='0-0 / 0';$('#login-history-previous').disabled=true;$('#login-history-next').disabled=true;
+            showMessage($('#login-history-message'),error.message,true);
+        }finally{if(request===state.loginHistoryRequestSequence)refresh.disabled=false;}
+    }
+    function renderLoginHistory(records){
+        const body=$('#login-history-rows');body.replaceChildren();const total=state.loginHistoryTotal;const offset=state.loginHistoryOffset;const limit=state.loginHistoryLimit;
+        const first=total?offset+1:0;const last=total?Math.min(total,offset+records.length):0;$('#login-history-page-label').textContent=`${first}-${last} / ${total}`;
+        $('#login-history-previous').disabled=offset<=0;$('#login-history-next').disabled=offset+limit>=total;
+        if(!records.length){const row=body.insertRow();const cell=row.insertCell();cell.colSpan=5;cell.className='empty-cell';cell.textContent='No login attempts match these filters.';return;}
+        for(const item of records){
+            const row=body.insertRow();const timestamp=row.insertCell();const date=new Date(`${item.attempted_at}Z`);timestamp.textContent=Number.isNaN(date.getTime())?'Time unavailable':new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short',timeZone:state.appSettings.timezone||'Asia/Dhaka'}).format(date);
+            const userCell=row.insertCell();if(item.user_id){const userLink=document.createElement('button');userLink.type='button';userLink.className='contact-link';userLink.textContent=item.user_name||'User';userLink.addEventListener('click',()=>openUserProfile(Number(item.user_id)));userCell.append(userLink);}else userCell.textContent=item.user_name||'Unrecognized account';
+            const resultCell=row.insertCell();const resultPill=document.createElement('span');resultPill.className=`status-pill ${item.succeeded?'done':'cancelled'}`;resultPill.textContent=item.succeeded?'Successful':'Failed';resultCell.append(resultPill);
+            row.insertCell().textContent=item.ip_address||'Unavailable';const device=row.insertCell();device.textContent=userDeviceLabel(item.user_agent||'');if(item.user_agent)device.title=item.user_agent;
+        }
     }
     function moduleLabel(module){return({contacts:'Contacts',contact_master_data:'Contact',partner_commissions:'Partner Commissions',data_export:'Export',crm:'CRM',sales:'Sales',purchase:'Purchase',inventory:'Inventory',products:'Products',invoicing:'Invoice',accounting:'Accounts',contracts:'Contract',settings:'Settings',discuss:'Discuss',todo:'To-do',appointments:'Appointment',dashboards:'Dashboard'})[module]||module.replaceAll('_',' ').replace(/\b\w/g,(letter)=>letter.toUpperCase());}
     function modulePermissions(module){return state.userPermissionCatalog.filter((row)=>row.module_key===module).map((row)=>row.permission_key);}
@@ -5318,19 +6005,74 @@
         }finally{if(request===userWarehouseOptionsRequest){select.disabled=false;form.dataset.warehouseLoading='0';}}
     }
     function setUserStatus(status){const normalized=status==='active'||status==='confirmed'?'confirmed':status==='inactive'?'inactive':'invited';const root=$('#user-status-bar');root.replaceChildren();for(const [key,label] of [['invited','Invited'],['confirmed','Confirmed'],['inactive','Inactive']]){const item=document.createElement('span');item.className=`user-status-step ${normalized===key?'active':''}`;item.textContent=label;root.append(item);}}
-    function populateUserProfileForm(profile){const form=$('#user-access-form');for(const field of ['name','login','email','phone','mobile','language_code','email_signature','live_chat_name'])if(form.elements[field])form.elements[field].value=profile[field]||'';form.elements.calendar_default_view.value=profile.calendar_default_view||'month';form.elements.calendar_show_weekends.checked=profile.calendar_show_weekends!==false&&profile.calendar_show_weekends!==0;$$('input[name="theme"]',form).forEach((radio)=>{radio.checked=radio.value===(profile.theme||'system');});$$('input[name="notification_preference"]',form).forEach((radio)=>{radio.checked=radio.value===(profile.notification_preference||'email');});form.elements.spoken_languages_text.value=(profile.spoken_languages||[]).join(', ');form.elements.expertise_text.value=(profile.expertise||[]).join(', ');setUserStatus(profile.status||'invited');$('#user-phone-summary').textContent=[profile.phone,profile.mobile].filter(Boolean).join(' · ')||'No phone details on the linked Contact.';const isSelf=Number(profile.id||0)===Number(state.user?.id||0);$('#user-security-summary').textContent=`Two-factor authentication: ${Number(profile.two_factor_enabled)?'Enabled':'Not enabled'}. Password and device management are available for your own active account.`;$('#user-change-password').hidden=!isSelf||!['active','confirmed'].includes(profile.status);$('#user-two-factor-button').hidden=!isSelf||!['active','confirmed'].includes(profile.status);$('#user-two-factor-button').textContent=Number(profile.two_factor_enabled)?'Disable 2FA':'Set up 2FA';$('#user-two-factor-description').textContent=Number(profile.two_factor_enabled)?'Enabled. Use authenticator codes or single-use recovery codes at sign in.':'Use an authenticator app and single-use recovery codes at sign in.';$('#user-passkeys-button').hidden=!isSelf||!['active','confirmed'].includes(profile.status);$('#user-passkeys-button').disabled=!passkeySupported();$('#user-passkey-list').replaceChildren();$('#user-sessions-refresh').disabled=!isSelf;$('#user-session-pagination').hidden=!isSelf;$('#user-session-list').replaceChildren();if(!isSelf){const note=document.createElement('p');note.className='help-text';note.textContent='Only your own signed-in devices are visible and manageable here.';$('#user-session-list').append(note);}renderUserCompanies(profile);renderUserPermissionGroups();}
-    async function openNewUserProfile(){if(!can('settings.write'))return;const form=$('#user-access-form');form.reset();form.dataset.id='';state.currentUserProfile=null;setFormError('user-access-error');$('#user-access-save-state').textContent='';$('#user-access-rights-tab').hidden=false;$('#user-access-rights').hidden=false;$('#user-profile-help').hidden=false;form.querySelector('[data-close="user-access-dialog"]').textContent='Discard';form.querySelector('button[type="submit"]').disabled=true;switchTabs($('#user-access-dialog'),'user-access-rights');try{const options=await api('/api/v1/users/options');state.userPermissionCatalog=options.permissions||[];const companies=options.companies||[];const preferred=companies.find((company)=>Number(company.id)===Number(state.user?.default_company_id))||companies[0]||null;const profile={id:null,contact_id:null,name:'',login:'',email:'',phone:'',mobile:'',status:'invited',language_code:'en_US',theme:'system',notification_preference:'email',email_signature:'',live_chat_name:'',spoken_languages:[],expertise:[],calendar_default_view:'month',calendar_show_weekends:true,default_warehouse_id:null,companies:preferred?[preferred]:[],available_companies:companies,default_company_id:preferred?Number(preferred.id):null,selectedPermissions:permissionTemplateKeys('user')};state.currentUserProfile=profile;$('#user-access-title').textContent='New User';$('#user-avatar').textContent='U';populateUserProfileForm(profile);await loadUserWarehouseOptions(profile.default_company_id,'');$('#user-contact-open').hidden=true;$('#user-contact-open').onclick=null;$$('input,select,textarea',form).forEach((control)=>{control.disabled=false;});form.querySelector('button[type="submit"]').disabled=false;form.querySelector('button[type="submit"]').textContent='Create User';$('#user-access-dialog').showModal();}catch(error){setFormError('user-access-error',error.message);$('#user-access-dialog').showModal();}}
+    function renderUserAvatar(profile){const root=$('#user-avatar');const image=$('#user-avatar-image');const initial=$('#user-avatar-initial');const hasPhoto=Boolean(profile?.avatar_url);initial.textContent=(profile?.name||'U').trim().slice(0,1).toLocaleUpperCase()||'U';image.hidden=!hasPhoto;if(hasPhoto){const source=appUrl(profile.avatar_url);if(image.dataset.source!==source){image.dataset.source=source;image.src=source;}}else{image.removeAttribute('src');image.dataset.source='';}const isSelf=Number(profile?.id||0)===Number(state.user?.id||0);const canEdit=Boolean(profile?.id)&&(isSelf||(can('settings.write')&&!profile?.read_only));$('#user-avatar-edit').disabled=!canEdit;$('#user-avatar-clear').disabled=!canEdit;$('#user-avatar-clear').hidden=!hasPhoto;root.setAttribute('aria-label',hasPhoto?`${profile.name} profile photo`:`${initial.textContent} profile photo placeholder`);}
+    function renderUserPreferenceTags(name){const target=$(`#user-access-form [name="${name}"]`);const field=target?.closest(`[data-user-preference-tags="${name}"]`);const list=field?.querySelector('.user-preference-tag-list');if(!target||!list)return;const values=[...new Map(target.value.split(',').map((value)=>value.trim()).filter(Boolean).map((value)=>[value.toLocaleLowerCase(),value])).values()];target.value=values.join(', ');list.replaceChildren();for(const value of values){const chip=document.createElement('span');chip.className='user-preference-chip';const text=document.createElement('span');text.textContent=value;const remove=document.createElement('button');remove.type='button';remove.dataset.userPreferenceTagRemove='';remove.dataset.value=value;remove.setAttribute('aria-label',`Remove ${value}`);remove.textContent='×';chip.append(text,remove);list.append(chip);}}
+    function commitUserPreferenceTag(entry){const field=entry.closest('[data-user-preference-tags]');const name=field?.dataset.userPreferenceTags;const target=name?field.querySelector(`input[name="${name}"]`):null;if(!target)return;const values=target.value.split(',').map((value)=>value.trim()).filter(Boolean);const seen=new Set(values.map((value)=>value.toLocaleLowerCase()));for(const value of entry.value.split(/[,;\n]+/).map((item)=>item.trim()).filter(Boolean)){const key=value.toLocaleLowerCase();if(!seen.has(key)){values.push(value);seen.add(key);}}target.value=values.join(', ');entry.value='';renderUserPreferenceTags(name);}
+    function commitUserPreferenceTag(entry){const field=entry.closest('[data-user-preference-tags]');const name=field?.dataset.userPreferenceTags;const target=name?field.querySelector(`input[name="${name}"]`):null;if(!target)return;const values=target.value.split(',').map((value)=>value.trim()).filter(Boolean);const seen=new Set(values.map((value)=>value.toLocaleLowerCase()));for(const value of entry.value.split(/[,;\n]+/).map((item)=>item.trim()).filter(Boolean)){const key=value.toLocaleLowerCase();if(!seen.has(key)){values.push(value);seen.add(key);}}target.value=values.join(', ');entry.value='';renderUserPreferenceTags(name);}
+    function populateUserProfileForm(profile){const form=$('#user-access-form');for(const field of ['name','login','email','phone','mobile','language_code','email_signature','live_chat_name'])if(form.elements[field])form.elements[field].value=profile[field]||'';$$('input[name="theme"]',form).forEach((radio)=>{radio.checked=radio.value===(profile.theme||'system');});$$('input[name="notification_preference"]',form).forEach((radio)=>{radio.checked=radio.value===(profile.notification_preference||'email');});form.elements.spoken_languages_text.value=(profile.spoken_languages||[]).join(', ');form.elements.expertise_text.value=(profile.expertise||[]).join(', ');renderUserPreferenceTags('spoken_languages_text');renderUserPreferenceTags('expertise_text');renderUserAvatar(profile);setUserStatus(profile.status||'invited');const isSelf=Number(profile.id||0)===Number(state.user?.id||0);const canResetPassword=can('settings.write')&&!isSelf&&!profile.read_only&&['active','confirmed'].includes(profile.status);$('#admin-password-reset-action').hidden=!canResetPassword;$('#user-login-history-section').hidden=!isSelf;$('#user-security-summary').textContent=`Two-factor authentication: ${Number(profile.two_factor_enabled)?'Enabled':'Not enabled'}. ${isSelf&&can('settings.write')?'As a Settings administrator, you can reset your password without the old password.':'Password and device management are available for your own active account.'}`;$('#user-change-password').hidden=!isSelf||!['active','confirmed'].includes(profile.status);$('#user-change-password').textContent=isSelf&&can('settings.write')?'Reset Password':'Change Password';$('#user-two-factor-button').hidden=!isSelf||!['active','confirmed'].includes(profile.status);$('#user-two-factor-button').textContent=Number(profile.two_factor_enabled)?'Disable 2FA':'Set up 2FA';$('#user-two-factor-description').textContent=Number(profile.two_factor_enabled)?'Enabled. Use authenticator codes or single-use recovery codes at sign in.':'Use an authenticator app and single-use recovery codes at sign in.';$('#user-passkeys-button').hidden=!isSelf||!['active','confirmed'].includes(profile.status);$('#user-passkeys-button').disabled=!passkeySupported();$('#user-passkey-list').replaceChildren();$('#user-sessions-refresh').disabled=!isSelf;$('#user-session-pagination').hidden=!isSelf;$('#user-session-list').replaceChildren();if(!isSelf){const note=document.createElement('p');note.className='help-text';note.textContent='Only your own signed-in devices are visible and manageable here.';$('#user-session-list').append(note);}renderUserCompanies(profile);renderUserPermissionGroups();const unmanaged=Number(profile.unmanaged_permission_count||0);const unmanagedCompanies=Number(profile.unmanaged_company_count||0);const note=$('#user-unmanaged-rights-note');const scopeLocked=!state.superuser&&(unmanaged>0||unmanagedCompanies>0);note.hidden=!scopeLocked;note.textContent=scopeLocked?'This user has company access or application rights outside your management scope. Those assignments are preserved; ask a full administrator to change them.':'';}
+    async function openNewUserProfile(){if(!can('settings.write'))return;const form=$('#user-access-form');form.classList.remove('is-own-profile');$('#user-access-dialog').classList.remove('is-own-preferences');$('#user-status-bar').hidden=false;form.reset();form.dataset.id='';state.currentUserProfile=null;setFormError('user-access-error');$('#user-access-save-state').textContent='';$('#user-access-rights-tab').hidden=false;$('#user-access-rights').hidden=false;$('#user-profile-help').hidden=false;form.querySelector('[data-close="user-access-dialog"]').textContent='Discard';form.querySelector('button[type="submit"]').disabled=true;switchTabs($('#user-access-dialog'),'user-access-rights');try{const options=await api('/api/v1/users/options');state.userPermissionCatalog=options.permissions||[];const companies=options.companies||[];const preferred=companies.find((company)=>Number(company.id)===Number(state.user?.default_company_id))||companies[0]||null;const profile={id:null,contact_id:null,name:'',login:'',email:'',phone:'',mobile:'',status:'invited',language_code:'en_US',theme:'system',notification_preference:'email',email_signature:'',live_chat_name:'',spoken_languages:[],expertise:[],calendar_default_view:'month',calendar_show_weekends:true,default_warehouse_id:null,avatar_url:null,companies:preferred?[preferred]:[],available_companies:companies,default_company_id:preferred?Number(preferred.id):null,selectedPermissions:permissionTemplateKeys('user')};state.currentUserProfile=profile;$('#user-access-title').textContent='New User';populateUserProfileForm(profile);await loadUserWarehouseOptions(profile.default_company_id,'');$('#user-contact-open').hidden=true;$('#user-contact-open').onclick=null;$$('input,select,textarea',form).forEach((control)=>{control.disabled=false;});form.querySelector('button[type="submit"]').disabled=false;form.querySelector('button[type="submit"]').textContent='Create User';showSettingsDialog($('#user-access-dialog'));}catch(error){setFormError('user-access-error',error.message);showSettingsDialog($('#user-access-dialog'));}}
     async function openMyPreferences(){if(!state.user?.id)return;await openUserProfile(Number(state.user.id));}
-    async function openUserProfile(id){const isSelf=Number(id)===Number(state.user?.id);if(!can('settings.write')&&!isSelf)return;const form=$('#user-access-form');form.reset();form.dataset.id=String(id);state.currentUserProfile=null;setFormError('user-access-error');$('#user-access-save-state').textContent='';$('#user-access-rights-tab').hidden=false;$('#user-access-rights').hidden=false;$('#user-profile-help').hidden=true;$('#user-contact-open').hidden=true;form.querySelector('[data-close="user-access-dialog"]').textContent='Discard';form.querySelector('button[type="submit"]').disabled=true;switchTabs($('#user-access-dialog'),isSelf&&!can('settings.write')?'user-preferences':'user-access-rights');try{const result=await api(`/api/v1/users/${id}`);const profile=result.user;profile.selectedPermissions=new Set(profile.permission_keys||[]);state.currentUserProfile=profile;state.userPermissionCatalog=result.permissions||[];$('#user-access-title').textContent=profile.name;$('#user-avatar').textContent=(profile.name||'U').trim().slice(0,1).toLocaleUpperCase();populateUserProfileForm(profile);await loadUserWarehouseOptions(profile.default_company_id,profile.default_warehouse_id);const canManage=can('settings.write')&&!profile.read_only;const preferenceOnly=isSelf&&!canManage;$('#user-access-rights-tab').hidden=preferenceOnly;$('#user-access-rights').hidden=preferenceOnly;$('#user-profile-help').hidden=true;$('#user-contact-open').hidden=!can('contacts.read')||!profile.contact_id;$('#user-contact-open').onclick=()=>{if(profile.contact_id){$('#user-access-dialog').close();openContact(Number(profile.contact_id));}};const editablePreferences=new Set(['language_code','email_signature','live_chat_name','theme','notification_preference','spoken_languages_text','expertise_text','calendar_default_view','calendar_show_weekends','default_warehouse_id']);$$('input,select,textarea',form).forEach((control)=>{control.disabled=canManage?Boolean(profile.read_only):!(isSelf&&editablePreferences.has(control.name));});const save=form.querySelector('button[type="submit"]');save.disabled=!(canManage||isSelf);save.textContent=preferenceOnly?'Save Preferences':'Save';form.querySelector('[data-close="user-access-dialog"]').textContent=preferenceOnly?'Close':'Discard';if(preferenceOnly)switchTabs($('#user-access-dialog'),'user-preferences');$('#user-access-dialog').showModal();if(isSelf)loadOwnSessions();}catch(error){setFormError('user-access-error',error.message);$('#user-access-dialog').showModal();}}
-    function userProfilePreferencesPayload(form){return{language_code:form.elements.language_code.value.trim()||'en_US',theme:form.elements.theme.value||'system',notification_preference:form.elements.notification_preference.value||'email',email_signature:form.elements.email_signature.value,live_chat_name:form.elements.live_chat_name.value.trim()||null,spoken_languages:form.elements.spoken_languages_text.value.split(',').map((value)=>value.trim()).filter(Boolean),expertise:form.elements.expertise_text.value.split(',').map((value)=>value.trim()).filter(Boolean),calendar_default_view:form.elements.calendar_default_view.value||'month',calendar_show_weekends:form.elements.calendar_show_weekends.checked,default_warehouse_id:form.elements.default_warehouse_id.value?Number(form.elements.default_warehouse_id.value):null};}
+    async function openUserProfile(id){const isSelf=Number(id)===Number(state.user?.id);if(!can('settings.write')&&!isSelf)return;const form=$('#user-access-form');form.classList.toggle('is-own-profile',isSelf);$('#user-access-dialog').classList.toggle('is-own-preferences',isSelf);$('#user-status-bar').hidden=isSelf;form.reset();form.dataset.id=String(id);state.currentUserProfile=null;setFormError('user-access-error');$('#user-access-save-state').textContent='';$('#user-access-rights-tab').hidden=false;$('#user-access-rights').hidden=false;$('#user-profile-help').hidden=true;$('#user-contact-open').hidden=true;form.querySelector('[data-close="user-access-dialog"]').textContent='Discard';form.querySelector('button[type="submit"]').disabled=true;switchTabs($('#user-access-dialog'),isSelf&&!can('settings.write')?'user-preferences':'user-access-rights');try{const result=await api(`/api/v1/users/${id}`);const profile=result.user;profile.selectedPermissions=new Set(profile.permission_keys||[]);state.currentUserProfile=profile;state.userPermissionCatalog=result.permissions||[];$('#user-access-title').textContent=isSelf?'Change my Preferences':profile.name;populateUserProfileForm(profile);await loadUserWarehouseOptions(profile.default_company_id,profile.default_warehouse_id);const canManage=can('settings.write')&&!profile.read_only;const preferenceOnly=isSelf;const hideAccessRights=isSelf;const scopeLocked=!state.superuser&&!isSelf&&(Number(profile.unmanaged_permission_count||0)>0||Number(profile.unmanaged_company_count||0)>0);$('#user-access-rights-tab').hidden=hideAccessRights;$('#user-access-rights').hidden=hideAccessRights;$('#user-profile-help').hidden=true;$('#user-contact-open').hidden=!can('contacts.read')||!profile.contact_id;$('#user-contact-open').onclick=async()=>{if(profile.contact_id){await closeSettingsDialogForNavigation($('#user-access-dialog'));openContact(Number(profile.contact_id));}};const editablePreferences=new Set(['email','phone','mobile','language_code','email_signature','live_chat_name','theme','notification_preference','spoken_languages_text','expertise_text','default_warehouse_id']);$$('input,select,textarea',form).forEach((control)=>{control.disabled=canManage&&!isSelf?Boolean(profile.read_only):!(isSelf&&editablePreferences.has(control.name));});$$("[data-user-preference-tag-entry]",form).forEach((entry)=>{const key=entry.closest("[data-user-preference-tags]")?.dataset.userPreferenceTags;entry.disabled=canManage&&!isSelf?Boolean(profile.read_only):!(isSelf&&editablePreferences.has(key));});$('#user-avatar-file').disabled=!(isSelf||(can('settings.write')&&!profile.read_only));if(isSelf||scopeLocked)$$('input[name="user_company_id"],#user-default-company,[data-user-permission-key],.user-module-level,input[name="access_template"]',form).forEach((control)=>{control.disabled=true;});const save=form.querySelector('button[type="submit"]');save.disabled=!(canManage||isSelf);save.textContent=preferenceOnly?'Update Preferences':'Save';form.querySelector('[data-close="user-access-dialog"]').textContent='Discard';if(isSelf)switchTabs($('#user-access-dialog'),'user-preferences');showSettingsDialog($('#user-access-dialog'));if(isSelf){loadOwnSessions();loadOwnLoginHistory();}}catch(error){setFormError('user-access-error',error.message);showSettingsDialog($('#user-access-dialog'));}}
+    function userProfilePreferencesPayload(form){const current=state.currentUserProfile||{};return{email:form.elements.email.value.trim()||null,phone:form.elements.phone.value.trim()||null,mobile:form.elements.mobile.value.trim()||null,language_code:form.elements.language_code.value.trim()||'en_US',theme:form.elements.theme.value||'system',notification_preference:form.elements.notification_preference.value||'email',email_signature:form.elements.email_signature.value,live_chat_name:form.elements.live_chat_name.value.trim()||null,spoken_languages:form.elements.spoken_languages_text.value.split(',').map((value)=>value.trim()).filter(Boolean),expertise:form.elements.expertise_text.value.split(',').map((value)=>value.trim()).filter(Boolean),calendar_default_view:form.elements.calendar_default_view?.value||current.calendar_default_view||'month',calendar_show_weekends:form.elements.calendar_show_weekends?form.elements.calendar_show_weekends.checked:current.calendar_show_weekends!==false,default_warehouse_id:form.elements.default_warehouse_id.value?Number(form.elements.default_warehouse_id.value):null};}
     function userProfilePayload(form){const preferences=userProfilePreferencesPayload(form);return{name:form.elements.name.value.trim(),login:form.elements.login.value.trim(),email:form.elements.email.value.trim()||null,phone:form.elements.phone.value.trim()||null,mobile:form.elements.mobile.value.trim()||null,company_ids:$$('.user-company-option input:checked',$('#user-company-access')).map((checkbox)=>Number(checkbox.value)),default_company_id:form.elements.default_company_id.value?Number(form.elements.default_company_id.value):null,permission_keys:[...(state.currentUserProfile.selectedPermissions||new Set())],...preferences};}
-    async function saveUserProfile(event){event.preventDefault();const form=$('#user-access-form');if(!form.reportValidity()||!state.currentUserProfile)return;if(form.dataset.warehouseLoading==='1'){setFormError('user-access-error','Wait for the Default Warehouse choices to finish loading before saving.');return;}setFormError('user-access-error');$('#user-access-save-state').textContent='Saving…';try{const creating=!form.dataset.id;const savedId=Number(form.dataset.id);const isSelf=!creating&&savedId===Number(state.user?.id);const preferenceOnly=isSelf&&(!can('settings.write')||Boolean(state.currentUserProfile.read_only));const result=preferenceOnly?await api('/api/v1/users/me/preferences',{method:'PATCH',body:JSON.stringify(userProfilePreferencesPayload(form))}):await api(creating?'/api/v1/users':`/api/v1/users/${savedId}`,{method:creating?'POST':'PATCH',body:JSON.stringify(userProfilePayload(form))});state.currentUserProfile={...result.user,selectedPermissions:new Set(result.user.permission_keys||[])};$('#user-access-dialog').close();if(isSelf)await loadSession();if(can('settings.write'))await loadUsers();const message=creating?'User record created as a pending invitation. Email delivery is not connected yet.':preferenceOnly?'Your preferences were saved.':'User profile and access rights saved.';showMessage($('#users-message'),message);showMessage($('#system-notice'),message);}catch(error){setFormError('user-access-error',error.message);}finally{$('#user-access-save-state').textContent='';}}
+    async function uploadUserAvatar(file){const profile=state.currentUserProfile;if(!profile?.id||!file)return;const edit=$('#user-avatar-edit');edit.disabled=true;$('#user-access-save-state').textContent='Uploading photo…';setFormError('user-access-error');try{const body=new FormData();body.append('avatar',file);const result=await api(`/api/v1/users/${Number(profile.id)}/avatar`,{method:'POST',body});state.currentUserProfile={...profile,...result.user};renderUserAvatar(state.currentUserProfile);if(Number(profile.id)===Number(state.user?.id)){state.user.avatar_url=result.user.avatar_url;$('#user-menu-avatar').dataset.source='';setHeader();}showMessage($('#system-notice'),'Profile photo updated.');}catch(error){setFormError('user-access-error',error.message);}finally{$('#user-avatar-file').value='';$('#user-access-save-state').textContent='';renderUserAvatar(state.currentUserProfile||profile);}}
+    async function clearUserAvatar(){const profile=state.currentUserProfile;if(!profile?.id||!profile.avatar_url)return;if(!window.confirm('Remove this profile photo?'))return;const clear=$('#user-avatar-clear');clear.disabled=true;$('#user-access-save-state').textContent='Removing photo…';setFormError('user-access-error');try{await api(`/api/v1/users/${Number(profile.id)}/avatar`,{method:'DELETE'});state.currentUserProfile={...profile,avatar_url:null};renderUserAvatar(state.currentUserProfile);if(Number(profile.id)===Number(state.user?.id)){state.user.avatar_url=null;$('#user-menu-avatar').dataset.source='';setHeader();}showMessage($('#system-notice'),'Profile photo removed.');}catch(error){setFormError('user-access-error',error.message);}finally{$('#user-access-save-state').textContent='';renderUserAvatar(state.currentUserProfile||profile);}}
+    function renderUserInvitationPanel(profile){const panel=$('#user-invitation-panel');if(!panel)return;const visible=Boolean(can('settings.write')&&profile?.id&&profile.status==='invited');panel.hidden=!visible;const email=String(profile?.email||'').trim();$('#user-invitation-create').disabled=!email;$('#user-invitation-help').textContent=email?'Create a one-time link and share it with this user. They confirm the account by setting a password; the link expires in 7 days.':'Add an email address and save the user before creating an invitation link.';$('#user-invitation-link').value='';$('#user-invitation-link').hidden=true;$('#user-invitation-copy').hidden=true;$('#user-invitation-state').textContent='';}
+    async function createUserInvitationLink(){const button=$('#user-invitation-create');button.disabled=true;$('#user-invitation-state').textContent='Creating a secure link…';try{const result=await api(`/api/v1/users/${Number(state.currentUserProfile?.id)}/invitation`,{method:'POST',body:JSON.stringify({})});const link=new URL(result.invitation.url,window.location.origin).href;const input=$('#user-invitation-link');input.value=link;input.hidden=false;$('#user-invitation-copy').hidden=false;const expires=new Date(`${result.invitation.expires_at.replace(' ','T')}Z`);$('#user-invitation-state').textContent=`Share this link with ${result.invitation.email}. Expires ${Number.isNaN(expires.getTime())?'in 7 days':expires.toLocaleString()}. Creating another link invalidates this one.`;}catch(error){$('#user-invitation-state').textContent=error.message;setFormError('user-access-error',error.message);}finally{button.disabled=!String(state.currentUserProfile?.email||'').trim();}}
+    async function copyUserInvitationLink(){const input=$('#user-invitation-link');if(!input.value)return;try{await navigator.clipboard.writeText(input.value);$('#user-invitation-state').textContent='Invitation link copied. Share it privately with the user.';}catch(error){input.focus();input.select();const copied=document.execCommand('copy');$('#user-invitation-state').textContent=copied?'Invitation link copied. Share it privately with the user.':'Select and copy the invitation link above.';}}
+    async function saveUserProfile(event){event.preventDefault();const form=$('#user-access-form');if(!form.reportValidity()||!state.currentUserProfile)return;if(form.dataset.warehouseLoading==='1'){setFormError('user-access-error','Wait for the Default Warehouse choices to finish loading before saving.');return;}setFormError('user-access-error');$('#user-access-save-state').textContent='Saving…';try{const creating=!form.dataset.id;const savedId=Number(form.dataset.id);const isSelf=!creating&&savedId===Number(state.user?.id);const preferenceOnly=isSelf;const result=preferenceOnly?await api('/api/v1/users/me/preferences',{method:'PATCH',body:JSON.stringify(userProfilePreferencesPayload(form))}):await api(creating?'/api/v1/users':`/api/v1/users/${savedId}`,{method:creating?'POST':'PATCH',body:JSON.stringify(userProfilePayload(form))});state.currentUserProfile={...result.user,selectedPermissions:new Set(result.user.permission_keys||[])};$('#user-access-dialog').close();if(isSelf)await loadSession();if(can('settings.write'))await loadUsers();const message=creating?'User record created with Invited status. Open the user profile and choose Create Invitation Link; the invitee confirms by setting a password from that link.':preferenceOnly?'Your preferences were saved.':'User profile and access rights saved.';showMessage($('#users-message'),message);showMessage($('#system-notice'),message);}catch(error){setFormError('user-access-error',error.message);}finally{$('#user-access-save-state').textContent='';}}
 
     function userDeviceLabel(userAgent){const browser=/Edg\//.test(userAgent)?'Edge':/OPR\//.test(userAgent)?'Opera':/Firefox\//.test(userAgent)?'Firefox':/Chrome\//.test(userAgent)?'Chrome':/Safari\//.test(userAgent)?'Safari':'Browser';const platform=/Windows/i.test(userAgent)?'Windows':/Android/i.test(userAgent)?'Android':/iPhone|iPad|iPod/i.test(userAgent)?'iOS':/Mac OS|Macintosh/i.test(userAgent)?'macOS':/Linux/i.test(userAgent)?'Linux':'Unknown device';return`${platform} · ${browser}`;}
     function renderOwnSessions(sessions,total,offset,limit){const root=$('#user-session-list');root.replaceChildren();const first=total?offset+1:0;const last=total?Math.min(total,offset+sessions.length):0;$('#user-session-page-label').textContent=`${first}-${last} / ${total}`;$('#user-session-previous').disabled=offset<=0;$('#user-session-next').disabled=offset+limit>=total;if(!sessions.length){const empty=document.createElement('p');empty.className='help-text';empty.textContent='No active device sessions were found.';root.append(empty);return;}for(const session of sessions){const row=document.createElement('div');row.className='user-session-row';const details=document.createElement('div');details.className='user-session-device';const device=document.createElement('strong');device.textContent=userDeviceLabel(session.user_agent||'');const address=document.createElement('span');address.textContent=session.ip_address||'IP address unavailable';const seen=document.createElement('small');const date=new Date(`${session.last_seen_at}Z`);seen.textContent=`${session.is_current?'This device · ':''}${Number.isNaN(date.getTime())?'Last seen time unavailable':`Last active ${date.toLocaleString()}`}`;details.append(device,address,seen);row.append(details);if(!session.is_current){const logout=document.createElement('button');logout.type='button';logout.className='button button-small';logout.textContent='Log out';logout.addEventListener('click',async()=>{logout.disabled=true;try{await api(`/api/v1/users/me/sessions/${Number(session.id)}/logout`,{method:'POST',body:JSON.stringify({})});await loadOwnSessions();showMessage($('#users-message'),'Device session ended.');}catch(error){logout.disabled=false;showMessage($('#users-message'),error.message,true);}});row.append(logout);}root.append(row);}}
     async function loadOwnSessions(offset=state.userSessionOffset){const profile=state.currentUserProfile;if(!profile||Number(profile.id)!==Number(state.user?.id))return;const refresh=$('#user-sessions-refresh');refresh.disabled=true;try{const safeOffset=Math.max(0,Number(offset)||0);const query=new URLSearchParams({offset:String(safeOffset)});const result=await api(`/api/v1/users/me/sessions?${query}`);const total=Number(result.total||0);if(safeOffset>0&&safeOffset>=total){const previous=total?Math.floor((total-1)/state.userSessionLimit)*state.userSessionLimit:0;return await loadOwnSessions(previous);}state.userSessionOffset=safeOffset;state.userSessionTotal=total;state.userSessionLimit=Number(result.limit||40);renderOwnSessions(result.sessions||[],total,safeOffset,state.userSessionLimit);}catch(error){const root=$('#user-session-list');root.replaceChildren();const note=document.createElement('p');note.className='inline-message error';note.textContent=error.message;root.append(note);}finally{refresh.disabled=false;}}
-    function openPasswordChange(){if(Number(state.currentUserProfile?.id)!==Number(state.user?.id)||!state.user?.id)return;const form=$('#password-change-form');form.reset();setFormError('password-change-error');$('#password-change-state').textContent='';$('#password-change-dialog').showModal();}
-    async function saveOwnPassword(event){event.preventDefault();const form=$('#password-change-form');if(!form.reportValidity())return;setFormError('password-change-error');$('#password-change-state').textContent='Saving…';try{const payload=Object.fromEntries(new FormData(form).entries());const result=await api('/api/v1/users/me/password',{method:'POST',body:JSON.stringify(payload)});$('#password-change-dialog').close();form.reset();await loadOwnSessions();showMessage($('#users-message'),`Password updated. ${Number(result.other_sessions_revoked||0)} other device session(s) signed out.`);}catch(error){setFormError('password-change-error',error.message);}finally{$('#password-change-state').textContent='';}}
+    function openPasswordChange(){if(Number(state.currentUserProfile?.id)!==Number(state.user?.id)||!state.user?.id)return;const form=$('#password-change-form');const isAdministrator=can('settings.write');const currentLabel=$('#password-current-label');const currentInput=form.elements.current_password;form.reset();currentLabel.hidden=isAdministrator;currentInput.required=!isAdministrator;currentInput.disabled=isAdministrator;$('#password-change-dialog h2').textContent=isAdministrator?'Reset Password':'Change Password';$('#password-change-help').textContent=isAdministrator?'As a Settings administrator, you can set a new password without the old password. Other active sessions will be signed out.':'Confirm your current password first. A successful change ends your other active sessions.';form.querySelector('[type="submit"]').textContent=isAdministrator?'Set Password':'Confirm Password';setFormError('password-change-error');$('#password-change-state').textContent='';$('#password-change-dialog').showModal();}
+    async function saveOwnPassword(event){event.preventDefault();const form=$('#password-change-form');if(!form.reportValidity())return;const isAdministrator=can('settings.write');setFormError('password-change-error');$('#password-change-state').textContent='Saving…';try{const payload=Object.fromEntries(new FormData(form).entries());const result=await api('/api/v1/users/me/password',{method:'POST',body:JSON.stringify(payload)});$('#password-change-dialog').close();form.reset();await loadOwnSessions();showMessage($('#users-message'),`${isAdministrator?'Password reset':'Password updated'}. ${Number(result.other_sessions_revoked||0)} other device session(s) signed out.`);}catch(error){setFormError('password-change-error',error.message);}finally{$('#password-change-state').textContent='';}}
+
+    function openAdminPasswordReset(){
+        const profile=state.currentUserProfile;
+        if(!profile||!can('settings.write')||profile.read_only||Number(profile.id)===Number(state.user?.id)||!['active','confirmed'].includes(profile.status))return;
+        const form=$('#admin-password-reset-form');form.reset();form.dataset.userId=String(profile.id);
+        $('#admin-password-reset-target').textContent='Set a new password for '+(profile.name||profile.login)+'.';
+        setFormError('admin-password-reset-error');$('#admin-password-reset-state').textContent='';
+        $('#admin-password-reset-dialog').showModal();
+    }
+
+    async function saveAdminPasswordReset(event){
+        event.preventDefault();const form=$('#admin-password-reset-form');if(!form.reportValidity())return;
+        const userId=Number(form.dataset.userId);if(!userId||userId===Number(state.user?.id)||!can('settings.write'))return;
+        const submit=form.querySelector('[type="submit"]');submit.disabled=true;setFormError('admin-password-reset-error');$('#admin-password-reset-state').textContent='Saving…';
+        try{
+            const payload=Object.fromEntries(new FormData(form).entries());
+            const result=await api('/api/v1/users/'+userId+'/password',{method:'POST',body:JSON.stringify(payload)});
+            $('#admin-password-reset-dialog').close();form.reset();
+            showMessage($('#users-message'),'Password reset. '+Number(result.sessions_revoked||0)+' active user session(s) signed out.');
+        }catch(error){setFormError('admin-password-reset-error',error.message);}
+        finally{submit.disabled=false;$('#admin-password-reset-state').textContent='';}
+    }
+
+    function renderOwnLoginHistory(records){
+        const body=$('#user-login-history-rows');body.replaceChildren();
+        if(!records.length){const row=body.insertRow();const cell=row.insertCell();cell.colSpan=4;cell.className='empty-cell';cell.textContent='No login history is available.';return;}
+        const formatter=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Dhaka',dateStyle:'medium',timeStyle:'short'});
+        for(const record of records.slice(0,10)){
+            const row=body.insertRow();
+            const attemptedAt=String(record.attempted_at||'').replace(' ','T')+'Z';const date=new Date(attemptedAt);
+            row.insertCell().textContent=Number.isNaN(date.getTime())?'Time unavailable':formatter.format(date);
+            const resultCell=row.insertCell();resultCell.textContent=record.succeeded?'Successful':'Failed';resultCell.className=record.succeeded?'login-result-success':'login-result-failed';
+            row.insertCell().textContent=record.ip_address||'IP unavailable';
+            row.insertCell().textContent=userDeviceLabel(record.user_agent||'Unknown device');
+        }
+    }
+
+    async function loadOwnLoginHistory(){
+        const profile=state.currentUserProfile;if(!profile||Number(profile.id)!==Number(state.user?.id))return;
+        const button=$('#user-login-history-refresh');if(button)button.disabled=true;showMessage($('#user-login-history-message'));
+        try{const result=await api('/api/v1/users/me/login-history');renderOwnLoginHistory(result.records||[]);}
+        catch(error){
+            const body=$('#user-login-history-rows');body.replaceChildren();const row=body.insertRow();const cell=row.insertCell();cell.colSpan=4;cell.className='empty-cell';cell.textContent=error.message;
+            showMessage($('#user-login-history-message'),error.message,true);
+        }finally{if(button)button.disabled=false;}
+    }
 
     async function loadTwoFactorStatus(){if(Number(state.currentUserProfile?.id)!==Number(state.user?.id))return;try{const result=await api('/api/v1/users/me/two-factor');const profile=state.currentUserProfile;profile.two_factor_enabled=Boolean(result.enabled);$('#user-security-summary').textContent=`Two-factor authentication: ${result.enabled?'Enabled':'Not enabled'}${result.enabled?` · ${Number(result.recovery_codes_remaining)} recovery code(s) remain`:''}. Password and device management are available for your own active account.`;$('#user-two-factor-button').textContent=result.enabled?'Disable 2FA':'Set up 2FA';$('#user-two-factor-description').textContent=result.enabled?'Enabled. Use authenticator codes or single-use recovery codes at sign in.':'Use an authenticator app and single-use recovery codes at sign in.';}catch(error){$('#user-security-summary').textContent=error.message;}}
     function openTwoFactorSetup(){if(Number(state.currentUserProfile?.id)!==Number(state.user?.id))return;const form=$('#two-factor-form');form.reset();form.elements.enrollment_code.required=false;setFormError('two-factor-error');$('#two-factor-state').textContent='';$('#two-factor-enroll-step').hidden=false;$('#two-factor-confirm-step').hidden=true;$('#two-factor-recovery-step').hidden=true;$('#two-factor-dialog').showModal();}
@@ -5421,7 +6163,233 @@
         state.companies = state.companyRecords.map((company) => ({ id: Number(company.id), name: company.name }));
         setHeader();
         renderCompanies();
+        renderSettingsCompanySummary();
         await loadDocumentPrefixes();
+    }
+
+    async function loadSystemSettings() {
+        const result = await api('/api/v1/settings/app');
+        state.appSettings = result.settings || state.appSettings;
+        state.inventorySettings = state.appSettings.inventory_settings || {};
+        state.inventorySettingsSchema = result.inventory_schema || state.inventorySettingsSchema;
+        const form = $('#system-settings-form');
+        await loadCompanySettingsOptions();
+        fillSelect(form.elements.timezone, state.companySettingsOptions.timezones || [], { valueKey: 'value', placeholder: 'Select timezone', keepValue: state.appSettings.timezone, label: (row) => row.name });
+        renderSystemSettingsForm();
+        renderSettingsCompanySummary();
+    }
+    function setSystemSettingsEditable(editable) {
+        const form = $('#system-settings-form');
+        if (!form) return;
+        $$('input,select', form).forEach((control) => { control.disabled = !editable; });
+        const save = $('#page-actions [form="system-settings-form"]');
+        const discard = [...$('#page-actions').querySelectorAll('button')].find((button) => button.textContent === 'Discard');
+        if (save) save.disabled = !editable;
+        if (discard) discard.disabled = !editable;
+    }
+    function updateSettingsLivePreview() {
+        const preview = $('#settings-live-preview');
+        if (!preview) return;
+        const form = $('#system-settings-form');
+        const primary = form?.elements.primary_color?.value || state.appSettings.primary_color || '#714B67';
+        const accent = form?.elements.accent_color?.value || state.appSettings.accent_color || '#087F83';
+        const font = form?.elements.font_family?.value || state.appSettings.font_family || 'inter';
+        const size = Number(form?.elements.font_size?.value || state.appSettings.font_size || 15);
+        const fontMap = { inter: 'Inter, "Segoe UI", Arial, sans-serif', segoe: '"Segoe UI", Arial, sans-serif', roboto: 'Roboto, Arial, sans-serif', arial: 'Arial, sans-serif', system: 'system-ui, sans-serif' };
+        preview.style.setProperty('--preview-primary', primary);
+        preview.style.setProperty('--preview-accent', accent);
+        preview.style.fontFamily = fontMap[font] || fontMap.inter;
+        preview.style.fontSize = `${size}px`;
+        const sample = preview.querySelector('.settings-live-preview > div > span');
+        if (sample) sample.textContent = `${size}px · ${fontMap[font] ? font.replace(/^./, (letter) => letter.toUpperCase()) : 'Inter'} · selected theme`;
+    }
+    function renderSettingsCompanySummary() {
+        const root = $('#settings-company-summary');
+        if (!root) return;
+        root.replaceChildren();
+        $('#settings-edit-company').disabled = true;
+        const company = state.companyRecords.find((row) => Number(row.id) === Number(state.defaultCompanyId)) || state.companyRecords[0];
+        if (!company) {
+            const empty = document.createElement('p'); empty.className = 'help-text'; empty.textContent = 'No company or depot is currently available to this user.'; root.append(empty); return;
+        }
+        const identity = document.createElement('div'); identity.className = 'settings-company-identity';
+        if (company.logo_url) {
+            const logo = document.createElement('img'); logo.className = 'settings-company-logo'; logo.src = appUrl(company.logo_url); logo.alt = `${company.name} logo`; identity.append(logo);
+        } else {
+            const mark = document.createElement('span'); mark.className = 'settings-company-logo settings-company-logo-placeholder'; mark.textContent = 'DEPO'; identity.append(mark);
+        }
+        const details = document.createElement('div');
+        const name = document.createElement('strong'); name.textContent = company.name;
+        const address = document.createElement('span'); address.textContent = [company.street, company.street2, company.city, company.state, company.postal_code, company.country_code].filter(Boolean).join(', ') || 'Company address not configured';
+        const contact = document.createElement('small'); contact.textContent = [company.email, company.phone, company.currency_code, company.timezone].filter(Boolean).join(' · ');
+        details.append(name, address, contact); identity.append(details); root.append(identity);
+        const edit = $('#settings-edit-company');
+        edit.disabled = !can('settings.read');
+    }
+    async function saveSystemSettings(event) {
+        event.preventDefault();
+        if (!can('settings.write')) return;
+        const form = $('#system-settings-form');
+        if (!form.reportValidity()) return;
+        const payload = {};
+        for (const control of $$('[data-system-setting]', form)) {
+            if (control.name === 'fiscal_year_start') payload[control.name] = control.value.trim();
+            else if (control.type === 'checkbox') payload[control.name] = control.checked;
+            else if (control.name === 'font_size') payload[control.name] = Number(control.value);
+            else payload[control.name] = control.value;
+        }
+        payload.working_days_mask = $$('input[name="working_day"]:checked', form).reduce((mask, control) => mask | Number(control.value), 0);
+        payload.inventory_settings = collectInventorySettings($('[data-inventory-settings-root="global"]'));
+        const save = $('#page-actions [form="system-settings-form"]');
+        if (save) { save.disabled = true; save.textContent = 'Saving…'; }
+        showMessage($('#settings-message'));
+        try {
+            const result = await api('/api/v1/settings/app', { method: 'PUT', body: JSON.stringify(payload) });
+            state.appSettings = result.settings;
+            state.inventorySettings = state.appSettings.inventory_settings || {};
+            state.inventorySettingsSchema = result.inventory_schema || state.inventorySettingsSchema;
+            applySystemSettings(state.appSettings);
+            renderSystemSettingsForm();
+            showMessage($('#settings-message'), 'Settings saved. The selected timezone will be used by the server on the next request.');
+        } catch (error) {
+            showMessage($('#settings-message'), error.message, true);
+        } finally {
+            if (save) { save.disabled = !can('settings.write'); save.textContent = 'Save'; }
+        }
+    }
+    function renderSystemSettingsForm() {
+        const form = $('#system-settings-form');
+        for (const control of $$('[data-system-setting]', form)) {
+            const value = state.appSettings[control.name];
+            if (control.type === 'checkbox') control.checked = Boolean(value);
+            else if (control.name === 'fiscal_year_start') control.value = String(value || '07-01');
+            else control.value = String(value ?? '');
+        }
+        const mask = Number(state.appSettings.working_days_mask || 0);
+        $$('input[name="working_day"]', form).forEach((control) => { control.checked = (mask & Number(control.value)) !== 0; });
+        renderInventorySettings($('[data-inventory-settings-root="global"]'), state.inventorySettingsSchema, state.inventorySettings || state.appSettings.inventory_settings || {}, can('settings.write'), 'global');
+        applySystemSettings(state.appSettings);
+        setSystemSettingsEditable(can('settings.write'));
+    }
+    function discardSystemSettings() {
+        renderSystemSettingsForm();
+        showMessage($('#settings-message'));
+    }
+
+    function renderInventorySettings(root, schema, settings, editable, prefix) {
+        if (!root) return;
+        root.replaceChildren();
+        if (!Array.isArray(schema) || !schema.length) {
+            const message = document.createElement('p'); message.className = 'help-text'; message.textContent = 'Inventory settings definition is unavailable. Reload Settings after applying the latest application files and database migration.'; root.append(message); return;
+        }
+        const notice = document.createElement('p'); notice.className = 'inventory-settings-notice'; notice.textContent = 'Settings marked UI-only are saved and shared between these two screens, but they do not yet change an Inventory workflow.'; root.append(notice);
+        for (const section of schema) {
+            const card = document.createElement('section'); card.className = 'inventory-settings-group';
+            const heading = document.createElement('h3'); heading.className = 'inventory-settings-heading'; heading.textContent = section.label; card.append(heading);
+            const fields = document.createElement('div'); fields.className = 'inventory-settings-fields';
+            for (const field of section.fields || []) {
+                const row = document.createElement('div'); row.className = field.type === 'toggle' ? 'inventory-setting-row' : 'inventory-setting-field';
+                row.dataset.inventorySettingRow = field.key;
+                if (field.depends_on) row.dataset.dependsOn = field.depends_on;
+                const description = document.createElement('label'); description.className = 'inventory-setting-copy';
+                const title = document.createElement('span'); title.className = 'inventory-setting-title'; title.textContent = field.label;
+                const status = document.createElement('span'); status.className = 'inventory-setting-status'; status.textContent = field.ui_only ? 'UI-only' : '';
+                title.append(document.createTextNode(' '), status); description.append(title);
+                if (field.helper) { const helper = document.createElement('small'); helper.textContent = field.helper; description.append(helper); }
+                const id = `inventory-setting-${prefix}-${field.key}`;
+                description.htmlFor = id;
+                let control;
+                if (field.type === 'toggle') {
+                    row.classList.add('inventory-setting-toggle');
+                    control = document.createElement('input'); control.type = 'checkbox'; control.checked = Boolean(settings[field.key] ?? field.default); control.setAttribute('aria-label', field.label);
+                } else if (field.type === 'choice') {
+                    row.append(description); control = document.createElement('select');
+                    for (const optionData of field.options || []) { const option = document.createElement('option'); option.value = optionData.value; option.textContent = optionData.label; control.append(option); }
+                    control.value = String(settings[field.key] ?? field.default ?? '');
+                } else {
+                    row.append(description); control = document.createElement('input'); control.type = field.type === 'number' ? 'number' : 'text';
+                    control.value = String(settings[field.key] ?? field.default ?? '');
+                    if (field.type === 'number') { control.min = String(field.min); control.max = String(field.max); control.step = '1'; }
+                    if (field.max && field.type === 'text') control.maxLength = Number(field.max);
+                }
+                control.id = id; control.name = field.key; control.dataset.inventorySetting = field.key;
+                control.disabled = !editable;
+                if (field.type === 'toggle') { row.append(description, control); }
+                else { const inputWrap = document.createElement('div'); inputWrap.className = 'inventory-setting-control'; inputWrap.append(control); if (field.unit) { const unit = document.createElement('span'); unit.textContent = field.unit; inputWrap.append(unit); } row.append(inputWrap); }
+                fields.append(row);
+            }
+            card.append(fields); root.append(card);
+        }
+        root.onchange = () => updateInventorySettingDependencies(root, editable);
+        updateInventorySettingDependencies(root, editable);
+    }
+
+    function updateInventorySettingDependencies(root, editable = true) {
+        if (!root) return;
+        const values = new Map($$('[data-inventory-setting]', root).map((control) => [control.name, control.type === 'checkbox' ? control.checked : control.value]));
+        for (const row of $$('[data-depends-on]', root)) {
+            const parent = row.dataset.dependsOn;
+            row.hidden = !values.get(parent);
+            const control = $('[data-inventory-setting]', row);
+            if (control) control.disabled = !editable || row.hidden;
+        }
+    }
+
+    function collectInventorySettings(root) {
+        const settings = {};
+        if (!root) return settings;
+        for (const control of $$('[data-inventory-setting]', root)) {
+            settings[control.name] = control.type === 'checkbox' ? control.checked : control.type === 'number' ? Number(control.value) : control.value;
+        }
+        return settings;
+    }
+
+    async function loadInventorySettings() {
+        const result = await api('/api/v1/inventory/settings');
+        state.inventorySettings = result.settings || {};
+        state.inventorySettingsSchema = result.schema || state.inventorySettingsSchema;
+        state.appSettings.inventory_settings = state.inventorySettings;
+        renderInventorySettings($('[data-inventory-settings-root="module"]'), state.inventorySettingsSchema, state.inventorySettings, can('inventory.write'), 'module');
+    }
+
+    async function saveInventorySettings() {
+        if (!can('inventory.write')) return;
+        const root = $('[data-inventory-settings-root="module"]');
+        const invalid = [...root.querySelectorAll(':invalid')].find((control) => !control.closest('[hidden]'));
+        if (invalid) { invalid.reportValidity(); return; }
+        const save = [...$('#page-actions').querySelectorAll('button')].find((button) => button.textContent === 'Save');
+        if (save) { save.disabled = true; save.textContent = 'Saving…'; }
+        showMessage($('#inventory-message'));
+        try {
+            const result = await api('/api/v1/inventory/settings', { method: 'PUT', body: JSON.stringify(collectInventorySettings(root)) });
+            state.inventorySettings = result.settings || {};
+            state.appSettings.inventory_settings = state.inventorySettings;
+            state.inventorySettingsSchema = result.schema || state.inventorySettingsSchema;
+            renderInventorySettings(root, state.inventorySettingsSchema, state.inventorySettings, can('inventory.write'), 'module');
+            renderInventorySettings($('[data-inventory-settings-root="global"]'), state.inventorySettingsSchema, state.inventorySettings, can('settings.write'), 'global');
+            showMessage($('#inventory-message'), 'Inventory settings saved. Shared controls in Global Settings use the same saved values.');
+        } catch (error) { showMessage($('#inventory-message'), error.message, true); }
+        finally { if (save) { save.disabled = !can('inventory.write'); save.textContent = 'Save'; } }
+    }
+
+    async function discardInventorySettings() {
+        try { await loadInventorySettings(); showMessage($('#inventory-message')); }
+        catch (error) { showMessage($('#inventory-message'), error.message, true); }
+    }
+    function filterSettings(query = '') {
+        const needle = query.trim().toLowerCase();
+        for (const card of $$('.settings-searchable')) {
+            const text = `${card.dataset.search || ''} ${card.textContent || ''}`.toLowerCase();
+            card.hidden = Boolean(needle) && !text.includes(needle);
+        }
+        for (const section of $$('.settings-anchor-section')) {
+            const hasVisibleCard = $$('.settings-searchable', section).some((card) => !card.hidden);
+            section.hidden = Boolean(needle) && !hasVisibleCard;
+        }
+        $$('.settings-sidebar-link').forEach((button) => {
+            const target = document.getElementById(button.dataset.settingsTarget);
+            button.hidden = Boolean(needle) && (!target || target.hidden);
+        });
     }
     async function loadDocumentPrefixes(companyId = null) {
         const select = $('#document-prefix-company');
@@ -5568,8 +6536,8 @@
                 $('#company-branches').hidden = false;
             } else $('#company-branches').hidden = true;
             setCompanyFormEditable(can('settings.write'));
-            dialog.showModal();
-        } catch (error) { setFormError('company-form-error', error.message); dialog.showModal(); }
+            showSettingsDialog(dialog);
+        } catch (error) { setFormError('company-form-error', error.message); showSettingsDialog(dialog); }
     }
     function setCompanyFormEditable(editable) {
         const form = $('#company-form');
@@ -5601,7 +6569,7 @@
             const actions = document.createElement('div'); actions.className = 'branch-row-actions';
             if (branch.partner_contact_id && can('contacts.read')) {
                 const contact = document.createElement('button'); contact.type = 'button'; contact.className = 'button button-small'; contact.textContent = 'Open Contact';
-                contact.addEventListener('click', () => { $('#company-dialog').close(); openContact(Number(branch.partner_contact_id)); }); actions.append(contact);
+                contact.addEventListener('click', async () => { await closeSettingsDialogForNavigation($('#company-dialog')); openContact(Number(branch.partner_contact_id)); }); actions.append(contact);
             }
             if (can('settings.write')) {
                 const edit = document.createElement('button'); edit.type = 'button'; edit.className = 'button button-small'; edit.textContent = 'Edit'; edit.addEventListener('click', () => openBranch(branch));
@@ -5659,7 +6627,7 @@
         if (branch?.partner_contact_id && ![...form.elements.partner_contact_id.options].some((option) => option.value === String(branch.partner_contact_id))) {
             form.elements.partner_contact_id.add(new Option(branch.partner_name || `Contact ${branch.partner_contact_id}`, String(branch.partner_contact_id)));
         }
-        dialog.showModal();
+        showSettingsDialog(dialog);
     }
     function branchPayload(form) {
         const payload = {};
@@ -5711,7 +6679,7 @@
                 catch (error) { logoError = error.message; }
             }
             const returnParentId = state.branchReturnParentId; state.branchReturnParentId = null;
-            $('#branch-dialog').close();
+            await closeSettingsDialogForNavigation($('#branch-dialog'));
             state.currentCompany = (await api(`/api/v1/companies/${companyId}`)).company;
             renderBranches(state.currentCompany.branches || []); await loadCompanies();
             if (returnParentId) {
@@ -6728,6 +7696,18 @@
             const tile = event.target.closest('[data-launcher-page]');
             if (tile) selectPage(tile.dataset.launcherPage);
         });
+        $('#system-settings-form').addEventListener('submit', saveSystemSettings);
+        $('#settings-search').addEventListener('input', (event) => filterSettings(event.currentTarget.value));
+        $$('.settings-sidebar-link').forEach((button) => button.addEventListener('click', () => {
+            const target = document.getElementById(button.dataset.settingsTarget);
+            if (!target || target.hidden) return;
+            activateSettingsSection(button.dataset.settingsTarget, { scroll: true, pushHistory: true });
+        }));
+        $$('[data-system-setting]', $('#system-settings-form')).forEach((control) => control.addEventListener('input', updateSettingsLivePreview));
+        $('#settings-edit-company').addEventListener('click', () => {
+            const company = state.companyRecords.find((row) => Number(row.id) === Number(state.defaultCompanyId)) || state.companyRecords[0];
+            if (company) openCompany(Number(company.id));
+        });
         $('#contracts-company').addEventListener('change', () => initializeContracts($('#contracts-company').value).catch((error) => showMessage($('#contracts-message'), error.message, true)));
         $('#contracts-type').addEventListener('change', () => initializeContracts().catch((error) => showMessage($('#contracts-message'), error.message, true)));
         $('#contracts-status').addEventListener('change', () => initializeContracts().catch((error) => showMessage($('#contracts-message'), error.message, true)));
@@ -7022,15 +8002,57 @@
         $('#credit-note-refund-reconcile-form').addEventListener('submit',reconcileCreditNoteRefund);
         $('#invoice-create-credit-note').addEventListener('click',openCreditNoteDialog);
         $('#credit-note-form').addEventListener('submit',createCreditNote);
-        $('#accounting-company').addEventListener('change',()=>initializeAccounting($('#accounting-company').value).catch((error)=>showMessage($('#accounting-message'),error.message,true)));
+        $('#accounting-company').addEventListener('change',async()=>{state.dayBookInitialized=false;state.dayBookResult=null;try{await initializeAccounting($('#accounting-company').value);if(state.accountingView==='day-book')await loadAccountingDayBook(0);}catch(error){showMessage($('#accounting-message'),error.message,true);}});
         $('#accounting-dashboard-search').addEventListener('input',filterAccountingDashboardCards);
         $('#accounting-dashboard-cards').addEventListener('click',(event)=>{const button=event.target.closest('[data-accounting-dashboard-action]');if(button&&!button.disabled)openAccountingDashboardAction(button.dataset.accountingDashboardAction);});
         $('#accounting-dashboard-kpis').addEventListener('click',(event)=>{const button=event.target.closest('[data-accounting-dashboard-action]');if(button&&!button.disabled)openAccountingDashboardAction(button.dataset.accountingDashboardAction);});
         $$('[data-accounting-view]').forEach((button)=>button.addEventListener('click',()=>setAccountingView(button.dataset.accountingView)));
+        $('#day-book-filter-form').addEventListener('submit',(event)=>{event.preventDefault();loadAccountingDayBook(0);});
+        $('#day-book-today').addEventListener('click',()=>{$('#day-book-date-from').value=state.dayBookToday||$('#day-book-date-to').value;$('#day-book-date-to').value=state.dayBookToday||$('#day-book-date-from').value;loadAccountingDayBook(0);});
+        $('#day-book-clear-dates').addEventListener('click',()=>{$('#day-book-date-from').value='';$('#day-book-date-to').value='';loadAccountingDayBook(0);});
+        $('#day-book-view-filter').addEventListener('change',()=>{const view=$('#day-book-view-filter').value;if(view==='main'){if(!$('#day-book-date-from').value&&!$('#day-book-date-to').value){$('#day-book-date-from').value=state.dayBookToday||'';$('#day-book-date-to').value=state.dayBookToday||'';}}else{$('#day-book-date-from').value='';$('#day-book-date-to').value='';}loadAccountingDayBook(0);});
+        $('#day-book-details-toggle').addEventListener('click',()=>{state.dayBookDetails=!state.dayBookDetails;$('#day-book-details-toggle').setAttribute('aria-pressed',String(state.dayBookDetails));$('#day-book-details-toggle').textContent=state.dayBookDetails?'Summary view':'Detailed view';loadAccountingDayBook(state.dayBookOffset);});
+        $('#day-book-show-narration').addEventListener('change',renderAccountingDayBook);
+        $('#day-book-striped').addEventListener('change',renderAccountingDayBook);
+        $('#day-book-hide-row').addEventListener('click',hideSelectedDayBookRow);
+        $('#day-book-restore-rows').addEventListener('click',()=>restoreDayBookRows(true));
+        $('#day-book-shortcuts').addEventListener('click',(event)=>{const help=$('#day-book-shortcut-help');help.hidden=!help.hidden;event.currentTarget.setAttribute('aria-expanded',String(!help.hidden));});
+        $('#day-book-new-journal').addEventListener('click',()=>{if(!can('accounting.write'))return;setAccountingView('entries',false);openManualJournalEntry();});
+        $('#day-book-print').addEventListener('click',printDayBook);
+        $('#day-book-export').addEventListener('click',exportDayBookCsv);
+        $('#day-book-prev').addEventListener('click',()=>loadAccountingDayBook(Math.max(0,state.dayBookOffset-state.dayBookLimit)));
+        $('#day-book-next').addEventListener('click',()=>loadAccountingDayBook(state.dayBookOffset+state.dayBookLimit));
+        document.addEventListener('keydown',(event)=>{
+            if(state.page!=='accounting'||state.accountingView!=='day-book')return;
+            const modified=event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey;
+            const altShift=event.altKey&&event.shiftKey&&!event.ctrlKey&&!event.metaKey;
+            if((event.key==='F2'||(modified&&event.key==='F2'))){event.preventDefault();$('#day-book-date-from').focus();return;}
+            if(event.key==='F4'&&!event.ctrlKey&&!event.altKey&&!event.metaKey){event.preventDefault();$('#day-book-voucher-type').focus();return;}
+            if(modified&&event.key==='F5'){event.preventDefault();$('#day-book-details-toggle').click();return;}
+            if(altShift&&event.key.toLowerCase()==='c'){event.preventDefault();const config=$('.accounting-day-book-config');config.open=!config.open;return;}
+            if(altShift&&event.key.toLowerCase()==='f'){event.preventDefault();$('#day-book-party').focus();return;}
+            if(altShift&&event.key.toLowerCase()==='j'){event.preventDefault();$('#day-book-view-filter').focus();return;}
+            if(altShift&&event.key.toLowerCase()==='r'){event.preventDefault();hideSelectedDayBookRow();return;}
+            if(altShift&&event.key.toLowerCase()==='u'){event.preventDefault();restoreDayBookRows(false);}
+        });
         $$('[data-accounting-destination]').forEach((button)=>button.addEventListener('click',()=>openAccountingDestination(button.dataset.accountingDestination)));
+        $('#accounting-report-menu-toggle').addEventListener('click',(event)=>{event.stopPropagation();const menu=$('#accounting-report-menu');menu.hidden=!menu.hidden;event.currentTarget.setAttribute('aria-expanded',String(!menu.hidden));});
+        $('#accounting-report-menu').addEventListener('click',(event)=>{const item=event.target.closest('[data-accounting-report]');if(item&&!item.disabled)selectAccountingReport(item.dataset.accountingReport);});
+        document.addEventListener('click',(event)=>{if(!event.target.closest('.accounting-report-nav'))closeAccountingReportMenu();});
+        document.addEventListener('keydown',(event)=>{if(event.key==='Escape')closeAccountingReportMenu();});
         $('#accounting-report-type').addEventListener('change',()=>{syncAccountingReportControls();loadAccountingReport(0,false);});
         $('#accounting-account').addEventListener('change',()=>{if($('#accounting-report-type').value==='general_ledger')loadAccountingReport(0,false);});
         $('#accounting-run').addEventListener('click',()=>loadAccountingReport(0,false));
+        $('#accounting-bs-run').addEventListener('click',()=>{$('#accounting-date-to').value=$('#accounting-bs-as-of').value;loadAccountingReport(0,false);});
+        $('#accounting-bs-as-of').addEventListener('change',()=>{const asOf=$('#accounting-bs-as-of').value;$('#accounting-date-to').value=asOf;if($('#accounting-bs-compare-toggle').checked)$('#accounting-bs-compare-date').value=accountingPreviousYearDate(asOf);loadAccountingReport(0,false);});
+        $('#accounting-bs-compare-toggle').addEventListener('change',(event)=>{const enabled=event.currentTarget.checked;$('#accounting-bs-compare-date-wrap').hidden=!enabled;if(enabled&&!$('#accounting-bs-compare-date').value)$('#accounting-bs-compare-date').value=accountingPreviousYearDate($('#accounting-bs-as-of').value);loadAccountingReport(0,false);});
+        $('#accounting-bs-compare-date').addEventListener('change',()=>{if($('#accounting-bs-compare-toggle').checked)loadAccountingReport(0,false);});
+        $('#accounting-bs-settings-toggle').addEventListener('click',(event)=>{const settings=$('#accounting-bs-settings');settings.hidden=!settings.hidden;event.currentTarget.setAttribute('aria-expanded',String(!settings.hidden));});
+        $('#accounting-bs-show-zero').addEventListener('change',()=>{if(state.accountingBalanceResult)renderAccountingBalanceSheet(state.accountingBalanceResult);});
+        $('#accounting-bs-warning-close').addEventListener('click',()=>{$('#accounting-bs-warning').hidden=true;});
+        $('#accounting-bs-table').addEventListener('click',(event)=>{const toggle=event.target.closest('[data-bs-toggle]');if(toggle){const key=toggle.dataset.bsToggle;if(state.accountingBalanceExpanded.has(key))state.accountingBalanceExpanded.delete(key);else state.accountingBalanceExpanded.add(key);if(state.accountingBalanceResult)renderAccountingBalanceSheet(state.accountingBalanceResult);return;}const account=event.target.closest('[data-bs-account-id]');if(account)openBalanceSheetAccountLedger(account.dataset.bsAccountId);});
+        $('#accounting-bs-pdf').addEventListener('click',printAccountingBalanceSheet);
+        $('#accounting-bs-csv').addEventListener('click',exportAccountingBalanceSheetCsv);
         $('#accounting-report-more').addEventListener('click',async(event)=>{const button=event.currentTarget;button.disabled=true;await loadAccountingReport(state.accountingRecords.length,true);});
         $('#accounting-entry-state').addEventListener('change',()=>loadManualJournalEntries(0,false).catch((error)=>showMessage($('#accounting-entry-message'),error.message,true)));
         $('#accounting-entry-search').addEventListener('input',()=>{window.clearTimeout(bindEvents.manualEntrySearchTimer);bindEvents.manualEntrySearchTimer=window.setTimeout(()=>loadManualJournalEntries(0,false).catch((error)=>showMessage($('#accounting-entry-message'),error.message,true)),250);});
@@ -7275,8 +8297,19 @@
         $('#company-logo-remove').addEventListener('click', () => removeCompanyLogo('company'));
         $('#branch-logo-remove').addEventListener('click', () => removeCompanyLogo('branch'));
         $('#user-access-form').addEventListener('submit', saveUserProfile);
+        $('#user-access-form').addEventListener('keydown',(event)=>{const entry=event.target.closest('[data-user-preference-tag-entry]');if(entry&&['Enter',',',';'].includes(event.key)){event.preventDefault();commitUserPreferenceTag(entry);}});
+        $('#user-access-form').addEventListener('blur',(event)=>{const entry=event.target.closest('[data-user-preference-tag-entry]');if(entry)commitUserPreferenceTag(entry);},true);
+        $('#user-access-form').addEventListener('click',(event)=>{const remove=event.target.closest('[data-user-preference-tag-remove]');if(remove){event.preventDefault();const field=remove.closest('[data-user-preference-tags]');const name=field.dataset.userPreferenceTags;const target=field.querySelector(`input[name="${name}"]`);target.value=target.value.split(',').map((value)=>value.trim()).filter((value)=>value&&value.toLocaleLowerCase()!==remove.dataset.value.toLocaleLowerCase()).join(', ');renderUserPreferenceTags(name);return;}const tags=event.target.closest('[data-user-preference-tags]');if(tags&&!event.target.closest('input'))tags.querySelector('[data-user-preference-tag-entry]').focus();});
+        $('#user-avatar-edit').addEventListener('click', () => $('#user-avatar-file').click());
+        $('#user-avatar-file').addEventListener('change', (event) => { const file=event.currentTarget.files?.[0]; if(file) uploadUserAvatar(file); });
+        $('#user-avatar-clear').addEventListener('click', clearUserAvatar);
+        $('#user-invitation-create').addEventListener('click', createUserInvitationLink);
+        $('#user-invitation-copy').addEventListener('click', copyUserInvitationLink);
         $('#user-default-company').addEventListener('change', () => loadUserWarehouseOptions($('#user-default-company').value, '').catch((error) => { const help = $('#user-warehouse-help'); if (help) help.textContent = error.message; }));
         $('#password-change-form').addEventListener('submit', saveOwnPassword);
+        $('#admin-password-reset-form').addEventListener('submit', saveAdminPasswordReset);
+        $('#user-reset-password').addEventListener('click', openAdminPasswordReset);
+        $('#user-login-history-refresh').addEventListener('click', loadOwnLoginHistory);
         $('#user-change-password').addEventListener('click', openPasswordChange);
         $('#user-sessions-refresh').addEventListener('click', loadOwnSessions);
         $('#approval-policy-company').addEventListener('change',()=>loadApprovalPolicy().catch((error)=>showMessage($('#approval-policy-message'),error.message,true)));
@@ -7287,6 +8320,10 @@
         $('#new-user').addEventListener('click', () => openNewUserProfile());
         $('#user-search').addEventListener('input', renderUsers);
         $('#refresh-users').addEventListener('click', () => loadUsers().catch((error) => showMessage($('#users-message'), error.message, true)));
+        for (const selector of ['#login-history-result','#login-history-from','#login-history-to','#login-history-sort','#login-history-limit']) $(selector).addEventListener('change', () => loadLoginHistory(0));
+        $('#login-history-refresh').addEventListener('click', () => loadLoginHistory(state.loginHistoryOffset));
+        $('#login-history-previous').addEventListener('click', () => loadLoginHistory(Math.max(0,state.loginHistoryOffset-state.loginHistoryLimit)));
+        $('#login-history-next').addEventListener('click', () => loadLoginHistory(state.loginHistoryOffset+state.loginHistoryLimit));
         $$('input[name="access_template"]',$('#user-access-form')).forEach((radio)=>radio.addEventListener('change',()=>{if(!state.currentUserProfile)return;state.currentUserProfile.selectedPermissions=permissionTemplateKeys(radio.value);syncUserPermissionCheckboxes();}));
         $('#add-address').addEventListener('click', addAddress);
         $('#add-bank-account').addEventListener('click', addBankAccount);
@@ -7298,11 +8335,18 @@
             state.branchReturnParentId = parentId;
             openBranch(null, parentId);
         });
-        $('#company-contact-button').addEventListener('click', () => {
+        $('#company-contact-button').addEventListener('click', async () => {
             const contactId = Number(state.currentCompany?.contact_id || 0);
-            if (contactId) { $('#company-dialog').close(); openContact(contactId); }
+            if (contactId) { await closeSettingsDialogForNavigation($('#company-dialog')); openContact(contactId); }
         });
-        $$('.tab-button').forEach((button) => button.addEventListener('click', () => { switchTabs(button.closest('dialog'), button.dataset.tab); if (button.dataset.tab === 'user-security') { loadOwnSessions(); loadTwoFactorStatus(); loadOwnPasskeys(); } }));
+        $$('.tab-button').forEach((button) => button.addEventListener('click', () => { switchTabs(button.closest('dialog'), button.dataset.tab); if (button.dataset.tab === 'user-security') { loadOwnSessions(); loadOwnLoginHistory(); loadTwoFactorStatus(); loadOwnPasskeys(); } }));
+        for (const dialogId of SETTINGS_DIALOGS) {
+            const dialog = document.getElementById(dialogId);
+            dialog?.addEventListener('close', () => {
+                if (state.settingsHistorySkipClose.delete(dialogId)) return;
+                if (state.page === 'settings' && window.history.state?.erpSettingsDialog === dialogId) window.history.back();
+            });
+        }
         $$('[data-close]').forEach((button) => button.addEventListener('click', () => document.getElementById(button.dataset.close).close()));
         $('#login-form').addEventListener('submit', async (event) => {
             event.preventDefault(); const form = event.currentTarget; const data = new FormData(form);

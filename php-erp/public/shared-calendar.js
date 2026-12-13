@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const FIELD_SELECTOR = 'input[type="date"], input[type="datetime-local"]';
+  const FIELD_SELECTOR = 'input[type="date"]:not([data-native-calendar]), input[type="datetime-local"]:not([data-native-calendar])';
   const nativeValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
   let active = null;
   let generatedId = 0;
@@ -22,9 +22,17 @@
     return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day ? localDateString(date) : null;
   };
 
-  function parseDisplay(value, type) {
+  function parseDisplay(value, type, displayFormat = "") {
     const raw = String(value || "").trim();
     if (!raw) return "";
+    if (displayFormat === "month-name") {
+      const named = raw.match(/^([A-Za-z]{3})\s+(\d{1,2}),\s*(\d{4})$/);
+      if (named) {
+        const month = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].indexOf(named[1].toLowerCase());
+        const day = month >= 0 ? isoFromParts(Number(named[3]), month + 1, Number(named[2])) : null;
+        return type === "date" ? day : null;
+      }
+    }
     const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?$/);
     if (iso) {
       const day = isoFromParts(Number(iso[1]), Number(iso[2]), Number(iso[3]));
@@ -48,12 +56,14 @@
     return hour < 24 && minute < 60 ? `${day}T${pad(hour)}:${pad(minute)}` : null;
   }
 
-  function formatDisplay(value, type) {
+  function formatDisplay(value, type, displayFormat = "") {
     const raw = String(value || "");
     if (!raw) return "";
     const date = parseIsoDate(raw);
     if (!date) return raw;
-    const dateLabel = `${pad(date.getMonth() + 1)}/${pad(date.getDate())}/${date.getFullYear()}`;
+    const dateLabel = displayFormat === "month-name"
+      ? new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" }).format(date)
+      : `${pad(date.getMonth() + 1)}/${pad(date.getDate())}/${date.getFullYear()}`;
     if (type !== "datetime-local") return dateLabel;
     const time = raw.match(/[T ](\d{2}):(\d{2})/);
     return `${dateLabel}${time ? ` ${time[1]}:${time[2]}` : ""}`;
@@ -68,7 +78,7 @@
 
   function syncDisplay(storage) {
     const display = storage._sharedCalendarDisplay;
-    if (display) display.value = formatDisplay(readValue(storage), storage.dataset.sharedCalendarType);
+    if (display) display.value = formatDisplay(readValue(storage), storage.dataset.sharedCalendarType, storage.dataset.sharedCalendarDisplayFormat);
   }
 
   function setStorageValue(storage, value, notify = false) {
@@ -85,9 +95,9 @@
   function updateFromDisplay(storage, { notify = false, canonicalize = false } = {}) {
     const display = storage._sharedCalendarDisplay;
     if (!display) return true;
-    const value = parseDisplay(display.value, storage.dataset.sharedCalendarType);
+    const value = parseDisplay(display.value, storage.dataset.sharedCalendarType, storage.dataset.sharedCalendarDisplayFormat);
     if (value === null || (value && !isWithinBounds(storage, value))) {
-      display.setCustomValidity(value === null ? "Enter a valid date in MM/DD/YYYY format." : "Date must be within the allowed range.");
+      display.setCustomValidity(value === null ? (storage.dataset.sharedCalendarDisplayFormat === "month-name" ? "Enter a valid date such as Jan 1, 2025." : "Enter a valid date in MM/DD/YYYY format.") : "Date must be within the allowed range.");
       return false;
     }
     if (!value && display.required) {
@@ -196,7 +206,7 @@
     const display = document.createElement("input");
     display.type = "text";
     display.className = `shared-calendar-display${input.className ? ` ${input.className}` : ""}`;
-    display.value = formatDisplay(readValue(input), type);
+    display.value = formatDisplay(readValue(input), type, input.dataset.sharedCalendarDisplayFormat);
     display.placeholder = type === "date" ? "MM/DD/YYYY" : "MM/DD/YYYY HH:MM";
     display.autocomplete = "off";
     display.inputMode = "numeric";

@@ -139,7 +139,6 @@ final class WebAuthnService
         try {
             if (!$auth->passkeyLoginAttemptAllowed($remoteAddress)) throw new InvalidArgumentException('Passkey attempts are temporarily blocked.');
             $result = $this->verifyLogin($input, $auth, $remoteAddress);
-            $auth->recordPasskeyLoginAttempt($remoteAddress, true);
             return $result;
         } catch (InvalidArgumentException $error) {
             $auth->recordPasskeyLoginAttempt($remoteAddress, false);

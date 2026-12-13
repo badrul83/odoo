@@ -37,18 +37,39 @@ final class UserAccessRepository
         foreach ($users as &$user) {
             $user['id'] = (int)$user['id'];
             $user['is_superuser'] = (bool)$user['is_superuser'];
-            $companyQuery = $this->pdo->prepare('SELECT co.id,co.name,ua.default_company FROM user_company_access ua JOIN companies co ON co.id=ua.company_id WHERE ua.user_id=:user ORDER BY ua.default_company DESC,co.name');
-            $companyQuery->execute(['user' => $user['id']]);
+            $companySql = 'SELECT co.id,co.name,ua.default_company FROM user_company_access ua JOIN companies co ON co.id=ua.company_id WHERE ua.user_id=:user';
+            $companyParams = ['user' => $user['id']];
+            if (!$actor->superuser && (int)$user['id'] !== $actor->id) {
+                if (!$actor->companyIds) {
+                    $companySql .= ' AND 1=0';
+                } else {
+                    $slots = [];
+                    foreach ($actor->companyIds as $index => $companyId) {
+                        $key = 'visible_company_' . $index;
+                        $slots[] = ':' . $key;
+                        $companyParams[$key] = $companyId;
+                    }
+                    $companySql .= ' AND ua.company_id IN (' . implode(',', $slots) . ')';
+                }
+            }
+            $companyQuery = $this->pdo->prepare($companySql . ' ORDER BY ua.default_company DESC,co.name');
+            $companyQuery->execute($companyParams);
             $user['companies'] = $companyQuery->fetchAll();
+            $user['unmanaged_company_count'] = 0;
+            if (!$actor->superuser && (int)$user['id'] !== $actor->id) {
+                $companyCount = $this->pdo->prepare('SELECT COUNT(*) FROM user_company_access WHERE user_id=:user');
+                $companyCount->execute(['user' => $user['id']]);
+                $user['unmanaged_company_count'] = max(0, (int)$companyCount->fetchColumn() - count($user['companies']));
+            }
             $user['role_name'] = $user['is_superuser'] ? 'Administrator' : $this->profileRoleName($user['id']);
         }
         unset($user);
         return ['records' => $users, 'total' => count($users)];
     }
 
-    public function options(UserContext $actor): array
+    public function options(UserContext $actor, Authorization $auth): array
     {
-        return ['permissions' => $this->permissions(), 'companies' => $this->availableCompanies($actor)];
+        return ['permissions' => $this->permissions($auth), 'companies' => $this->availableCompanies($actor)];
     }
 
     public function warehouseOptions(int $companyId, UserContext $actor, Authorization $auth): array
@@ -344,19 +365,23 @@ final class UserAccessRepository
         }
     }
 
-    public function changeOwnPassword(array $input, UserContext $actor, string $remoteAddress): array
+    public function changeOwnPassword(array $input, UserContext $actor, Authorization $auth, string $remoteAddress): array
     {
-        foreach (['current_password', 'new_password', 'confirm_password'] as $field) {
-            if (!isset($input[$field]) || !is_string($input[$field])) throw new InvalidArgumentException('Enter your current password and both new password fields.');
+        $unknown = array_diff(array_keys($input), ['current_password', 'new_password', 'confirm_password']);
+        if ($unknown) throw new InvalidArgumentException('Unsupported password change fields.');
+        $isAdministrator = $auth->allows('settings.write');
+        $currentPassword = $input['current_password'] ?? '';
+        $newPassword = $input['new_password'] ?? null;
+        $confirmPassword = $input['confirm_password'] ?? null;
+        if (!is_string($currentPassword) || !is_string($newPassword) || !is_string($confirmPassword)) {
+            throw new InvalidArgumentException($isAdministrator ? 'Enter and confirm the new password.' : 'Enter your current password and both new password fields.');
         }
-        $currentPassword = $input['current_password'];
-        $newPassword = $input['new_password'];
-        $confirmPassword = $input['confirm_password'];
         $newLength = function_exists('mb_strlen') ? mb_strlen($newPassword, 'UTF-8') : strlen($newPassword);
-        if ($currentPassword === '' || strlen($currentPassword) > 4096) throw new InvalidArgumentException('Enter your current password.');
+        if (strlen($currentPassword) > 4096) throw new InvalidArgumentException('Current password must not exceed 4096 bytes.');
+        if (!$isAdministrator && $currentPassword === '') throw new InvalidArgumentException('Enter your current password.');
         if ($newLength < 12 || strlen($newPassword) > 4096) throw new InvalidArgumentException('New password must contain at least 12 characters and no more than 4096 bytes.');
         if (!hash_equals($newPassword, $confirmPassword)) throw new InvalidArgumentException('New password and confirmation do not match.');
-        if (hash_equals($currentPassword, $newPassword)) throw new InvalidArgumentException('Choose a password different from your current password.');
+        if (!$isAdministrator && hash_equals($currentPassword, $newPassword)) throw new InvalidArgumentException('Choose a password different from your current password.');
 
         $this->pdo->beginTransaction();
         try {
@@ -364,7 +389,7 @@ final class UserAccessRepository
             $query->execute(['id' => $actor->id]);
             $user = $query->fetch();
             if (!$user || !in_array($user['status'], ['confirmed', 'active'], true)) throw new InvalidArgumentException('This active user account could not be verified.');
-            if (!password_verify($currentPassword, (string)$user['password_hash'])) {
+            if (!$isAdministrator && !password_verify($currentPassword, (string)$user['password_hash'])) {
                 $this->recordPasswordFailure((string)$user['login'], $remoteAddress);
                 $this->pdo->commit();
                 throw new InvalidArgumentException('Current password is incorrect.');
@@ -380,7 +405,8 @@ final class UserAccessRepository
             );
             $revoke->execute(['user' => $actor->id, 'current' => $sessionHash]);
             $revoked = $revoke->rowCount();
-            $this->auditSecurityAction($actor->id, 'user_password_changed', 'user', $actor->id, [], ['other_sessions_revoked' => $revoked], $remoteAddress);
+            $event = $isAdministrator ? 'user_password_reset_by_admin' : 'user_password_changed';
+            $this->auditSecurityAction($actor->id, $event, 'user', $actor->id, [], ['other_sessions_revoked' => $revoked], $remoteAddress);
             $this->pdo->commit();
             return ['other_sessions_revoked' => $revoked];
         } catch (Throwable $error) {
@@ -389,9 +415,45 @@ final class UserAccessRepository
         }
     }
 
+    public function resetUserPassword(int $id, array $input, UserContext $actor, Authorization $auth, string $remoteAddress): array
+    {
+        $unknown = array_diff(array_keys($input), ['new_password', 'confirm_password']);
+        if ($unknown) throw new InvalidArgumentException('Unsupported password reset fields.');
+        if (!$auth->allows('settings.write')) throw new InvalidArgumentException('You do not have permission to reset user passwords.');
+        if ($id === $actor->id) throw new InvalidArgumentException('Use Change Password to update your own password.');
+        if (!$this->isVisible($id, $actor, $auth)) throw new InvalidArgumentException('User was not found in your allowed companies.');
+
+        $password = $input['new_password'] ?? null;
+        $confirmation = $input['confirm_password'] ?? null;
+        if (!is_string($password) || !is_string($confirmation)) throw new InvalidArgumentException('Enter and confirm the new password.');
+        $length = function_exists('mb_strlen') ? mb_strlen($password, 'UTF-8') : strlen($password);
+        if ($length < 12 || strlen($password) > 4096) throw new InvalidArgumentException('New password must contain at least 12 characters and no more than 4096 bytes.');
+        if (!hash_equals($password, $confirmation)) throw new InvalidArgumentException('New password and confirmation do not match.');
+
+        $this->pdo->beginTransaction();
+        try {
+            $query = $this->pdo->prepare('SELECT status,is_superuser FROM users WHERE id=:id LIMIT 1 FOR UPDATE');
+            $query->execute(['id' => $id]);
+            $target = $query->fetch();
+            if (!$target || (bool)$target['is_superuser']) throw new InvalidArgumentException('This account cannot be reset from the user profile.');
+            if (!in_array($target['status'], ['confirmed', 'active'], true)) throw new InvalidArgumentException('Only an active, confirmed user password can be reset here.');
+
+            $this->pdo->prepare('UPDATE users SET password_hash=:hash WHERE id=:id')->execute(['hash' => password_hash($password, PASSWORD_DEFAULT), 'id' => $id]);
+            $revoke = $this->pdo->prepare('UPDATE user_sessions SET revoked_at=UTC_TIMESTAMP() WHERE user_id=:user AND revoked_at IS NULL');
+            $revoke->execute(['user' => $id]);
+            $revoked = $revoke->rowCount();
+            $this->auditSecurityAction($actor->id, 'user_password_reset_by_admin', 'user', $id, [], ['sessions_revoked' => $revoked], $remoteAddress);
+            $this->pdo->commit();
+            return ['sessions_revoked' => $revoked];
+        } catch (Throwable $error) {
+            if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+            throw $error;
+        }
+    }
+
     public function updateOwnPreferences(array $input, UserContext $actor, Authorization $auth, string $remoteAddress): array
     {
-        $allowed = ['language_code','theme','notification_preference','email_signature','live_chat_name','spoken_languages','expertise','calendar_default_view','calendar_show_weekends','default_warehouse_id'];
+        $allowed = ['email','phone','mobile','language_code','theme','notification_preference','email_signature','live_chat_name','spoken_languages','expertise','calendar_default_view','calendar_show_weekends','default_warehouse_id'];
         $unknown = array_diff(array_keys($input), $allowed);
         if ($unknown) throw new InvalidArgumentException('Unsupported preference fields: ' . implode(', ', $unknown));
         $language = $this->text($input['language_code'] ?? 'en_US', 'Language', 12, true);
@@ -410,10 +472,14 @@ final class UserAccessRepository
         $defaultWarehouseId = $this->nullablePositiveId($input['default_warehouse_id'] ?? null, 'Default Warehouse');
         $this->pdo->beginTransaction();
         try {
-        $query = $this->pdo->prepare('SELECT u.language_code,u.theme,u.notification_preference,u.email_signature,u.live_chat_name,u.spoken_languages,u.expertise,u.calendar_default_view,u.calendar_show_weekends,u.default_warehouse_id,ua.company_id AS default_company_id FROM users u LEFT JOIN user_company_access ua ON ua.user_id=u.id AND ua.default_company=1 WHERE u.id=:id LIMIT 1 FOR UPDATE');
+        $query = $this->pdo->prepare('SELECT u.contact_id,u.language_code,u.theme,u.notification_preference,u.email_signature,u.live_chat_name,u.spoken_languages,u.expertise,u.calendar_default_view,u.calendar_show_weekends,u.default_warehouse_id,ua.company_id AS default_company_id,c.email,c.phone,c.mobile FROM users u JOIN contacts c ON c.id=u.contact_id LEFT JOIN user_company_access ua ON ua.user_id=u.id AND ua.default_company=1 WHERE u.id=:id LIMIT 1 FOR UPDATE');
         $query->execute(['id' => $actor->id]);
         $old = $query->fetch();
         if (!$old) throw new InvalidArgumentException('Your user profile could not be found.');
+        $email = array_key_exists('email', $input) ? $this->text($input['email'], 'Work Email', 190) : $old['email'];
+        if ($email !== null && filter_var($email, FILTER_VALIDATE_EMAIL) === false) throw new InvalidArgumentException('Enter a valid work email address.');
+        $phone = array_key_exists('phone', $input) ? $this->text($input['phone'], 'Work Phone', 80) : $old['phone'];
+        $mobile = array_key_exists('mobile', $input) ? $this->text($input['mobile'], 'Work Mobile', 80) : $old['mobile'];
         $defaultCompanyId = $old['default_company_id'] === null ? null : (int)$old['default_company_id'];
         $this->validateDefaultWarehouse(
             $defaultWarehouseId,
@@ -433,6 +499,13 @@ final class UserAccessRepository
         $this->auditSecurityAction($actor->id, 'user_preferences_updated', 'user', $actor->id,
             ['language_code'=>$old['language_code'],'theme'=>$old['theme'],'notification_preference'=>$old['notification_preference'],'email_signature_set'=>$old['email_signature']!==null,'live_chat_name'=>$old['live_chat_name'],'spoken_languages'=>$old['spoken_languages']?json_decode((string)$old['spoken_languages'],true):[],'expertise'=>$old['expertise']?json_decode((string)$old['expertise'],true):[],'calendar_default_view'=>$old['calendar_default_view'],'calendar_show_weekends'=>(bool)$old['calendar_show_weekends'],'default_warehouse_id'=>$old['default_warehouse_id']===null?null:(int)$old['default_warehouse_id']],
             ['language_code'=>$language,'theme'=>$theme,'notification_preference'=>$notification,'email_signature_set'=>$signature!==null,'live_chat_name'=>$liveChatName,'spoken_languages'=>$spokenLanguages,'expertise'=>$expertise,'calendar_default_view'=>$calendarDefaultView,'calendar_show_weekends'=>$calendarShowWeekends,'default_warehouse_id'=>$defaultWarehouseId],$remoteAddress);
+        $this->pdo->prepare('UPDATE contacts SET email=:email,phone=:phone,mobile=:mobile,updated_at=UTC_TIMESTAMP() WHERE id=:id')
+            ->execute(['email' => $email, 'phone' => $phone, 'mobile' => $mobile, 'id' => $old['contact_id']]);
+        if ($email !== $old['email'] || $phone !== $old['phone'] || $mobile !== $old['mobile']) {
+            $this->auditSecurityAction($actor->id, 'user_contact_details_updated', 'contact', (int)$old['contact_id'],
+                ['email' => $old['email'], 'phone' => $old['phone'], 'mobile' => $old['mobile']],
+                ['email' => $email, 'phone' => $phone, 'mobile' => $mobile], $remoteAddress);
+        }
         $profile = $this->find($actor->id, $actor, $auth) ?? throw new InvalidArgumentException('Your preferences could not be reloaded.');
         $this->pdo->commit();
         return $profile;
@@ -446,7 +519,7 @@ final class UserAccessRepository
     {
         if (!$this->isVisible($id, $actor, $auth)) return null;
         $query = $this->pdo->prepare(
-            'SELECT u.id,u.contact_id,u.login,u.status,u.is_superuser,u.two_factor_enabled,u.last_login_at,u.language_code,u.theme,u.notification_preference,u.email_signature,u.live_chat_name,u.spoken_languages,u.expertise,u.calendar_default_view,u.calendar_show_weekends,u.default_warehouse_id,c.name,c.email,c.phone,c.mobile ' .
+            'SELECT u.id,u.contact_id,u.login,u.status,u.is_superuser,u.two_factor_enabled,u.last_login_at,u.language_code,u.theme,u.notification_preference,u.email_signature,u.live_chat_name,u.spoken_languages,u.expertise,u.calendar_default_view,u.calendar_show_weekends,u.default_warehouse_id,u.avatar_path,c.name,c.email,c.phone,c.mobile ' .
             'FROM users u JOIN contacts c ON c.id=u.contact_id WHERE u.id=:id LIMIT 1'
         );
         $query->execute(['id' => $id]);
@@ -456,18 +529,46 @@ final class UserAccessRepository
         $user['contact_id'] = (int)$user['contact_id'];
         $user['is_superuser'] = (bool)$user['is_superuser'];
         $user['two_factor_enabled'] = (bool)$user['two_factor_enabled'];
+        $avatarPath = is_string($user['avatar_path']) && $user['avatar_path'] !== '' ? $user['avatar_path'] : null;
+        $user['avatar_url'] = $avatarPath !== null ? '/api/v1/users/' . $id . '/avatar?v=' . substr(hash('sha256', $avatarPath), 0, 12) : null;
+        unset($user['avatar_path']);
         $user['calendar_show_weekends'] = (bool)$user['calendar_show_weekends'];
         $user['default_warehouse_id'] = $user['default_warehouse_id'] === null ? null : (int)$user['default_warehouse_id'];
         $user['spoken_languages'] = $user['spoken_languages'] ? json_decode((string)$user['spoken_languages'], true) : [];
         $user['expertise'] = $user['expertise'] ? json_decode((string)$user['expertise'], true) : [];
-        $companies = $this->pdo->prepare('SELECT co.id,co.name,ua.default_company FROM user_company_access ua JOIN companies co ON co.id=ua.company_id WHERE ua.user_id=:user ORDER BY ua.default_company DESC,co.name');
-        $companies->execute(['user' => $id]);
+        $companySql = 'SELECT co.id,co.name,ua.default_company FROM user_company_access ua JOIN companies co ON co.id=ua.company_id WHERE ua.user_id=:user';
+        $companyParams = ['user' => $id];
+        if (!$actor->superuser && $actor->id !== $id) {
+            if (!$actor->companyIds) {
+                $companySql .= ' AND 1=0';
+            } else {
+                $slots = [];
+                foreach ($actor->companyIds as $index => $companyId) {
+                    $key = 'visible_company_' . $index;
+                    $slots[] = ':' . $key;
+                    $companyParams[$key] = $companyId;
+                }
+                $companySql .= ' AND ua.company_id IN (' . implode(',', $slots) . ')';
+            }
+        }
+        $companies = $this->pdo->prepare($companySql . ' ORDER BY ua.default_company DESC,co.name');
+        $companies->execute($companyParams);
         $user['companies'] = $companies->fetchAll();
-        $user['default_company_id'] = null;
+        $user['unmanaged_company_count'] = 0;
+        if (!$actor->superuser && $actor->id !== $id) {
+            $companyCount = $this->pdo->prepare('SELECT COUNT(*) FROM user_company_access WHERE user_id=:user');
+            $companyCount->execute(['user' => $id]);
+            $user['unmanaged_company_count'] = max(0, (int)$companyCount->fetchColumn() - count($user['companies']));
+        }
+        $defaultCompanyQuery = $this->pdo->prepare('SELECT company_id FROM user_company_access WHERE user_id=:user AND default_company=1 LIMIT 1');
+        $defaultCompanyQuery->execute(['user' => $id]);
+        $actualDefaultCompanyId = $defaultCompanyQuery->fetchColumn();
+        $actualDefaultCompanyId = $actualDefaultCompanyId === false ? null : (int)$actualDefaultCompanyId;
+        $canSeeDefaultCompany = $actualDefaultCompanyId === null || $actor->superuser || $actor->id === $id || $auth->canAccessCompany($actualDefaultCompanyId);
+        $user['default_company_id'] = $canSeeDefaultCompany ? $actualDefaultCompanyId : null;
         foreach ($user['companies'] as &$company) {
             $company['id'] = (int)$company['id'];
             $company['default_company'] = (bool)$company['default_company'];
-            if ($company['default_company']) $user['default_company_id'] = $company['id'];
         }
         unset($company);
         $permissions = $this->pdo->prepare(
@@ -477,11 +578,86 @@ final class UserAccessRepository
             'JOIN access_permissions p ON p.id=rp.permission_id WHERE ur.user_id=:user ORDER BY p.module_key,p.permission_key'
         );
         $permissions->execute(['user' => $id]);
-        $user['permission_keys'] = array_column($permissions->fetchAll(), 'permission_key');
+        $allPermissionKeys = array_column($permissions->fetchAll(), 'permission_key');
+        $manageableKeys = $actor->superuser || $actor->id === $id ? $allPermissionKeys : $auth->permissionKeys();
+        $user['permission_keys'] = array_values(array_intersect($allPermissionKeys, $manageableKeys));
+        $unmanageableKeys = array_diff($allPermissionKeys, $user['permission_keys']);
+        if (!$actor->superuser && $actor->id !== $id) {
+            foreach ($allPermissionKeys as $permissionKey) {
+                foreach (array_column($user['companies'], 'id') as $companyId) {
+                    if (!$auth->allowsForCompany((string)$permissionKey, (int)$companyId)) {
+                        $unmanageableKeys[] = $permissionKey;
+                        break;
+                    }
+                }
+            }
+        }
+        $user['unmanaged_permission_count'] = count(array_unique($unmanageableKeys));
         $user['role_name'] = $user['is_superuser'] ? 'Administrator' : $this->profileRoleName($id);
         $user['read_only'] = $user['is_superuser'];
         $user['available_companies'] = $this->availableCompanies($actor);
+        if (!$canSeeDefaultCompany) {
+            $user['default_warehouse_id'] = null;
+        }
         return $user;
+    }
+
+    public function avatarPath(int $id, UserContext $actor, Authorization $auth): ?string
+    {
+        if (!$this->isVisible($id, $actor, $auth)) return null;
+        $query = $this->pdo->prepare('SELECT avatar_path FROM users WHERE id=:id LIMIT 1');
+        $query->execute(['id' => $id]);
+        $path = $query->fetchColumn();
+        return is_string($path) && $path !== '' ? $path : null;
+    }
+
+    /** @return array{user:array,old_avatar_path:?string} */
+    public function setAvatarPath(int $id, string $path, UserContext $actor, Authorization $auth, int $actorId, string $remoteAddress): array
+    {
+        if ($id !== $actor->id && (!$auth->allows('settings.write') || !$this->isVisible($id, $actor, $auth) || $this->isSuperuser($id))) {
+            throw new \Erp\Core\Security\AccessDeniedException('You do not have permission to change this profile photo.');
+        }
+        $this->pdo->beginTransaction();
+        try {
+            $query = $this->pdo->prepare('SELECT avatar_path FROM users WHERE id=:id LIMIT 1 FOR UPDATE');
+            $query->execute(['id' => $id]);
+            $oldPath = $query->fetchColumn();
+            if ($oldPath === false) throw new InvalidArgumentException('User profile was not found.');
+            $oldPath = is_string($oldPath) && $oldPath !== '' ? $oldPath : null;
+            $this->pdo->prepare('UPDATE users SET avatar_path=:path WHERE id=:id')->execute(['path' => $path, 'id' => $id]);
+            $this->auditSecurityAction($actorId, 'user_profile_photo_updated', 'user', $id, ['has_avatar' => $oldPath !== null], ['has_avatar' => true], $remoteAddress);
+            $profile = $this->find($id, $actor, $auth) ?? throw new InvalidArgumentException('User profile could not be reloaded.');
+            $this->pdo->commit();
+            return ['user' => $profile, 'old_avatar_path' => $oldPath];
+        } catch (Throwable $error) {
+            if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+            throw $error;
+        }
+    }
+
+    /** @return array{old_avatar_path:?string} */
+    public function clearAvatarPath(int $id, UserContext $actor, Authorization $auth, int $actorId, string $remoteAddress): array
+    {
+        if ($id !== $actor->id && (!$auth->allows('settings.write') || !$this->isVisible($id, $actor, $auth) || $this->isSuperuser($id))) {
+            throw new \Erp\Core\Security\AccessDeniedException('You do not have permission to change this profile photo.');
+        }
+        $this->pdo->beginTransaction();
+        try {
+            $query = $this->pdo->prepare('SELECT avatar_path FROM users WHERE id=:id LIMIT 1 FOR UPDATE');
+            $query->execute(['id' => $id]);
+            $oldPath = $query->fetchColumn();
+            if ($oldPath === false) throw new InvalidArgumentException('User profile was not found.');
+            $oldPath = is_string($oldPath) && $oldPath !== '' ? $oldPath : null;
+            if ($oldPath !== null) {
+                $this->pdo->prepare('UPDATE users SET avatar_path=NULL WHERE id=:id')->execute(['id' => $id]);
+                $this->auditSecurityAction($actorId, 'user_profile_photo_removed', 'user', $id, ['has_avatar' => true], ['has_avatar' => false], $remoteAddress);
+            }
+            $this->pdo->commit();
+            return ['old_avatar_path' => $oldPath];
+        } catch (Throwable $error) {
+            if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+            throw $error;
+        }
     }
 
     public function create(array $input, UserContext $actor, Authorization $auth, int $actorId, string $ip): array
@@ -504,6 +680,8 @@ final class UserAccessRepository
         $defaultWarehouseId = $this->nullablePositiveId($input['default_warehouse_id'] ?? null, 'Default Warehouse');
         $this->validateDefaultWarehouse($defaultWarehouseId, $defaultCompanyId);
         $permissionKeys = $this->permissionKeys($input['permission_keys'] ?? null);
+        $this->assertGrantablePermissions($permissionKeys, $actor, $auth);
+        $this->assertGrantablePermissionsForCompanies($permissionKeys, $auth, $companyIds);
         $language = $this->text($input['language_code'] ?? 'en_US', 'Language', 12, true);
         $theme = (string)($input['theme'] ?? 'system');
         if (!in_array($theme, ['system','light','dark'], true)) throw new InvalidArgumentException('Choose System, Light, or Dark theme.');
@@ -544,6 +722,100 @@ final class UserAccessRepository
         return $this->find($userId,$actor,$auth) ?? throw new InvalidArgumentException('User was created but could not be reloaded.');
     }
 
+    public function createInvitation(int $id, UserContext $actor, Authorization $auth, int $actorId, string $remoteAddress): array
+    {
+        if (!$this->isVisible($id, $actor, $auth)) throw new InvalidArgumentException('User was not found in your allowed companies.');
+        $query = $this->pdo->prepare('SELECT u.status,c.name,c.email FROM users u JOIN contacts c ON c.id=u.contact_id WHERE u.id=:id LIMIT 1');
+        $query->execute(['id' => $id]);
+        $target = $query->fetch();
+        if (!$target) throw new InvalidArgumentException('User was not found.');
+        if ((string)$target['status'] !== 'invited') throw new InvalidArgumentException('An invitation link can only be created for a user with Invited status.');
+        if (!is_string($target['email']) || trim($target['email']) === '') throw new InvalidArgumentException('Add an email address to this user before creating an invitation link.');
+
+        $token = bin2hex(random_bytes(32));
+        $expiresAt = gmdate('Y-m-d H:i:s', time() + 7 * 24 * 60 * 60);
+        $this->pdo->beginTransaction();
+        try {
+            $lock = $this->pdo->prepare('SELECT status FROM users WHERE id=:id LIMIT 1 FOR UPDATE');
+            $lock->execute(['id' => $id]);
+            if ($lock->fetchColumn() !== 'invited') throw new InvalidArgumentException('This user is no longer awaiting an invitation. Reload the profile.');
+            if (!$this->isVisible($id, $actor, $auth)) throw new InvalidArgumentException('User was not found in your allowed companies.');
+            $this->pdo->prepare('UPDATE user_invitation_tokens SET used_at=UTC_TIMESTAMP() WHERE user_id=:user AND used_at IS NULL')
+                ->execute(['user' => $id]);
+            $this->pdo->prepare('INSERT INTO user_invitation_tokens (user_id,token_hash,expires_at,created_by) VALUES (:user,:hash,:expires,:actor)')
+                ->execute(['user' => $id, 'hash' => hash('sha256', $token), 'expires' => $expiresAt, 'actor' => $actorId]);
+            $this->auditSecurityAction($actorId, 'user_invitation_link_created', 'user', $id, [], ['status' => 'invited', 'expires_at' => $expiresAt], $remoteAddress);
+            $this->pdo->commit();
+        } catch (Throwable $error) {
+            if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+            throw $error;
+        }
+
+        return ['token' => $token, 'expires_at' => $expiresAt, 'name' => (string)$target['name'], 'email' => (string)$target['email']];
+    }
+
+    public function invitationDetails(string $token): array
+    {
+        $token = $this->validatedInvitationToken($token);
+        $query = $this->pdo->prepare(
+            'SELECT c.name,c.email,t.expires_at FROM user_invitation_tokens t ' .
+            'JOIN users u ON u.id=t.user_id JOIN contacts c ON c.id=u.contact_id ' .
+            'WHERE t.token_hash=:hash AND t.used_at IS NULL AND t.expires_at>UTC_TIMESTAMP() AND u.status=\'invited\' LIMIT 1'
+        );
+        $query->execute(['hash' => hash('sha256', $token)]);
+        $invitation = $query->fetch();
+        if (!$invitation) throw new InvalidArgumentException('This invitation link is invalid, expired, or has already been used. Ask your administrator for a new link.');
+        return ['name' => (string)$invitation['name'], 'email' => (string)$invitation['email'], 'expires_at' => (string)$invitation['expires_at']];
+    }
+
+    public function acceptInvitation(array $input, string $remoteAddress): array
+    {
+        $unknown = array_diff(array_keys($input), ['token', 'new_password', 'confirm_password']);
+        if ($unknown) throw new InvalidArgumentException('Unsupported invitation fields.');
+        $token = $this->validatedInvitationToken((string)($input['token'] ?? ''));
+        $password = (string)($input['new_password'] ?? '');
+        $confirmation = (string)($input['confirm_password'] ?? '');
+        if (strlen($password) < 12) throw new InvalidArgumentException('Use a password with at least 12 characters.');
+        if (strlen($password) > 4096) throw new InvalidArgumentException('The password is too long.');
+        if (!hash_equals($password, $confirmation)) throw new InvalidArgumentException('The password confirmation does not match.');
+
+        $this->pdo->beginTransaction();
+        try {
+            $query = $this->pdo->prepare(
+                'SELECT t.id AS token_id,t.user_id,u.status FROM user_invitation_tokens t ' .
+                'JOIN users u ON u.id=t.user_id ' .
+                'WHERE t.token_hash=:hash AND t.used_at IS NULL AND t.expires_at>UTC_TIMESTAMP() LIMIT 1 FOR UPDATE'
+            );
+            $query->execute(['hash' => hash('sha256', $token)]);
+            $invitation = $query->fetch();
+            if (!$invitation || (string)$invitation['status'] !== 'invited') {
+                throw new InvalidArgumentException('This invitation link is invalid, expired, or has already been used. Ask your administrator for a new link.');
+            }
+            $userId = (int)$invitation['user_id'];
+            $activate = $this->pdo->prepare('UPDATE users SET password_hash=:password,status=\'confirmed\' WHERE id=:id AND status=\'invited\'');
+            $activate->execute(['password' => password_hash($password, PASSWORD_DEFAULT), 'id' => $userId]);
+            if ($activate->rowCount() !== 1) {
+                throw new InvalidArgumentException('This invitation has already been completed. Sign in or ask your administrator for help.');
+            }
+            $this->pdo->prepare('UPDATE user_invitation_tokens SET used_at=UTC_TIMESTAMP() WHERE id=:id AND used_at IS NULL')
+                ->execute(['id' => (int)$invitation['token_id']]);
+            $this->auditSecurityAction($userId, 'user_invitation_accepted', 'user', $userId, ['status' => 'invited'], ['status' => 'confirmed'], $remoteAddress);
+            $this->pdo->commit();
+        } catch (Throwable $error) {
+            if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+            throw $error;
+        }
+        return ['status' => 'confirmed'];
+    }
+
+    private function validatedInvitationToken(string $token): string
+    {
+        if (preg_match('/^[a-f0-9]{64}$/D', $token) !== 1) {
+            throw new InvalidArgumentException('This invitation link is invalid, expired, or has already been used. Ask your administrator for a new link.');
+        }
+        return $token;
+    }
+
     public function update(int $id, array $input, UserContext $actor, Authorization $auth, int $actorId, string $ip): array
     {
         $allowed = ['name','login','email','phone','mobile','company_ids','default_company_id','default_warehouse_id','permission_keys','language_code','theme','notification_preference','email_signature','live_chat_name','spoken_languages','expertise','calendar_default_view','calendar_show_weekends'];
@@ -568,6 +840,15 @@ final class UserAccessRepository
         $defaultCompanyId = $rawDefaultCompany === null || $rawDefaultCompany === '' ? (in_array($oldDefault,$preservedCompanyIds,true)?$oldDefault:null) : $this->positiveId($rawDefaultCompany, 'Default Company');
         if ($defaultCompanyId !== null && !$auth->canAccessCompany($defaultCompanyId) && $defaultCompanyId!==$oldDefault) throw new InvalidArgumentException('You cannot set a default company that you cannot access.');
         if ($defaultCompanyId !== null && !in_array($defaultCompanyId, $companyIds, true)) throw new InvalidArgumentException('Default Company must be included in the allowed company list.');
+        if ($id === $actorId) {
+            $currentCompanyIds = array_map(static fn(array $row): int => (int)$row['company_id'], $oldAccess);
+            sort($currentCompanyIds);
+            $requestedCompanyIds = $companyIds;
+            sort($requestedCompanyIds);
+            if ($currentCompanyIds !== $requestedCompanyIds || $defaultCompanyId !== $oldDefault) {
+                throw new InvalidArgumentException('You cannot change your own company access or default company.');
+            }
+        }
         $defaultWarehouseId = $this->nullablePositiveId($input['default_warehouse_id'] ?? null, 'Default Warehouse');
         $permissionKeys = $this->permissionKeys($input['permission_keys'] ?? null);
         if ($id === $actorId && (!in_array('settings.read', $permissionKeys, true) || !in_array('settings.write', $permissionKeys, true))) {
@@ -588,11 +869,17 @@ final class UserAccessRepository
 
         $this->pdo->beginTransaction();
         try {
-            $target = $this->pdo->prepare('SELECT u.contact_id,u.is_superuser,u.default_warehouse_id,c.name,c.email,c.phone,c.mobile,u.login,u.language_code,u.theme,u.notification_preference,u.email_signature,u.live_chat_name,u.spoken_languages,u.expertise,u.calendar_default_view,u.calendar_show_weekends FROM users u JOIN contacts c ON c.id=u.contact_id WHERE u.id=:id FOR UPDATE');
+            $this->lockActiveUsersForAdminChanges();
+            $target = $this->pdo->prepare('SELECT u.contact_id,u.is_superuser,u.status,u.default_warehouse_id,c.name,c.email,c.phone,c.mobile,u.login,u.language_code,u.theme,u.notification_preference,u.email_signature,u.live_chat_name,u.spoken_languages,u.expertise,u.calendar_default_view,u.calendar_show_weekends FROM users u JOIN contacts c ON c.id=u.contact_id WHERE u.id=:id FOR UPDATE');
             $target->execute(['id' => $id]);
             $old = $target->fetch();
             if (!$old) throw new InvalidArgumentException('User was not found.');
+            if (!$this->isVisible($id, $actor, $auth)) throw new InvalidArgumentException('User was not found in your allowed companies.');
             if ((bool)$old['is_superuser']) throw new InvalidArgumentException('Superuser access is managed outside the user profile editor.');
+            if (!$actor->superuser && $id !== $actorId && $defaultCompanyId === $oldDefault && in_array($oldDefault, $preservedCompanyIds, true)) {
+                // The actor cannot see or edit the target's default company, so retain its warehouse too.
+                $defaultWarehouseId = $old['default_warehouse_id'] === null ? null : (int)$old['default_warehouse_id'];
+            }
             $this->validateDefaultWarehouse(
                 $defaultWarehouseId,
                 $defaultCompanyId,
@@ -607,6 +894,41 @@ final class UserAccessRepository
             );
             $oldPermissionQuery->execute(['user' => $id]);
             $oldPermissionKeys = $oldPermissionQuery->fetchAll(PDO::FETCH_COLUMN);
+            $permissionKeys = $this->mergeManageablePermissions($permissionKeys, $oldPermissionKeys, $actor, $auth, $id === $actorId);
+            $oldCompanyIds = array_map(static fn(array $row): int => (int)$row['company_id'], $oldAccess);
+            sort($oldCompanyIds);
+            $requestedCompanyIds = $companyIds;
+            sort($requestedCompanyIds);
+            $oldPermissionSet = array_values(array_unique(array_map('strval', $oldPermissionKeys)));
+            $newPermissionSet = array_values(array_unique(array_map('strval', $permissionKeys)));
+            sort($oldPermissionSet);
+            sort($newPermissionSet);
+            $companySetChanged = $oldCompanyIds !== $requestedCompanyIds;
+            $permissionSetChanged = $oldPermissionSet !== $newPermissionSet;
+            $unmanageablePermissions = array_diff($oldPermissionKeys, $auth->permissionKeys());
+            if (!$actor->superuser) {
+                foreach ($oldPermissionKeys as $oldPermissionKey) {
+                    foreach ($companyIds as $companyId) {
+                        if (!$auth->allowsForCompany((string)$oldPermissionKey, (int)$companyId)) {
+                            $unmanageablePermissions[] = $oldPermissionKey;
+                            break;
+                        }
+                    }
+                }
+                $unmanageablePermissions = array_unique($unmanageablePermissions);
+            }
+            $preserveExistingRoleAssignments = !$actor->superuser && ($preservedCompanyIds || $unmanageablePermissions);
+            if ($preserveExistingRoleAssignments && ($companySetChanged || $permissionSetChanged)) {
+                throw new InvalidArgumentException('This user has company access or permissions outside your scope. Ask a full administrator to change their company access or application rights.');
+            }
+            if (!$preserveExistingRoleAssignments && ($companySetChanged || $permissionSetChanged) && !$actor->superuser) {
+                $this->assertGrantablePermissionsForCompanies($permissionKeys, $auth, $companyIds);
+            }
+            if (in_array($old['status'], ['active', 'confirmed'], true)
+                && in_array('settings.write', $oldPermissionKeys, true)
+                && !in_array('settings.write', $permissionKeys, true)) {
+                $this->assertAnotherActiveAdministratorExists($id);
+            }
             $oldAudit = [
                 'name' => $old['name'], 'login' => $old['login'], 'email' => $old['email'],
                 'phone' => $old['phone'], 'mobile' => $old['mobile'],
@@ -629,7 +951,9 @@ final class UserAccessRepository
             $companyInsert = $this->pdo->prepare('INSERT INTO user_company_access (user_id,company_id,default_company) VALUES (:user,:company,:is_default)');
             foreach ($companyIds as $companyId) $companyInsert->execute(['user'=>$id,'company'=>$companyId,'is_default'=>$defaultCompanyId===$companyId?1:0]);
 
-            $this->savePrivateProfileRole($id, $permissionKeys);
+            if (!$preserveExistingRoleAssignments && $permissionSetChanged) {
+                $this->savePrivateProfileRole($id, $permissionKeys);
+            }
             $newAudit = [
                 'name' => $name, 'login' => $login, 'email' => $email, 'phone' => $phone, 'mobile' => $mobile,
                 'company_ids' => $companyIds, 'default_company_id' => $defaultCompanyId,
@@ -648,10 +972,135 @@ final class UserAccessRepository
         return $this->find($id,$actor,$auth) ?? throw new InvalidArgumentException('User profile was saved but could not be reloaded.');
     }
 
-    public function permissions(): array
+    public function permissions(Authorization $auth): array
     {
         $query = $this->pdo->query('SELECT permission_key,module_key,description FROM access_permissions ORDER BY module_key,permission_key');
-        return $query->fetchAll();
+        $permissions = $query->fetchAll();
+        $manageable = array_fill_keys($auth->permissionKeys(), true);
+        return array_values(array_filter($permissions, static fn(array $row): bool => isset($manageable[$row['permission_key']])));
+    }
+
+    public function setStatus(int $id, string $status, UserContext $actor, Authorization $auth, int $actorId, string $remoteAddress): array
+    {
+        if (!in_array($status, ['active', 'inactive'], true)) {
+            throw new InvalidArgumentException('Choose Active or Inactive for an existing user. Invitations must be completed before activation.');
+        }
+        if ($id === $actorId) throw new InvalidArgumentException('You cannot change your own account status.');
+        if (!$this->isVisible($id, $actor, $auth)) throw new InvalidArgumentException('User was not found in your allowed companies.');
+
+        $this->pdo->beginTransaction();
+        try {
+            $this->lockActiveUsersForAdminChanges();
+            $query = $this->pdo->prepare('SELECT status,is_superuser FROM users WHERE id=:id LIMIT 1 FOR UPDATE');
+            $query->execute(['id' => $id]);
+            $target = $query->fetch();
+            if (!$target) throw new InvalidArgumentException('User was not found.');
+            if (!$this->isVisible($id, $actor, $auth)) throw new InvalidArgumentException('User was not found in your allowed companies.');
+            if (!$actor->superuser && $this->hasUnmanagedCompanyAssignments($id, $actor)) {
+                throw new InvalidArgumentException('This user also belongs to companies outside your scope. Ask a full administrator to change their account status.');
+            }
+            if ((bool)$target['is_superuser']) throw new InvalidArgumentException('The superuser account is managed outside the user profile editor.');
+            if (!in_array($target['status'], ['active', 'confirmed', 'inactive'], true)) {
+                throw new InvalidArgumentException('Invited users cannot be activated until they complete the invitation flow.');
+            }
+            $oldStatus = (string)$target['status'];
+            if ($status === 'inactive' && in_array($oldStatus, ['active', 'confirmed'], true)) {
+                $permissions = $this->userPermissionKeys($id);
+                if (in_array('settings.write', $permissions, true)) $this->assertAnotherActiveAdministratorExists($id);
+            }
+            if ($oldStatus !== $status) {
+                $this->pdo->prepare('UPDATE users SET status=:status WHERE id=:id')->execute(['status' => $status, 'id' => $id]);
+                if ($status === 'inactive') {
+                    $this->pdo->prepare('UPDATE user_sessions SET revoked_at=COALESCE(revoked_at,UTC_TIMESTAMP()) WHERE user_id=:user AND revoked_at IS NULL')->execute(['user' => $id]);
+                    $this->pdo->prepare('UPDATE user_api_keys SET revoked_at=COALESCE(revoked_at,UTC_TIMESTAMP()) WHERE user_id=:user AND revoked_at IS NULL')->execute(['user' => $id]);
+                }
+                $this->auditSecurityAction($actorId, 'user_status_changed', 'user', $id, ['status' => $oldStatus], ['status' => $status], $remoteAddress);
+            }
+            $this->pdo->commit();
+        } catch (Throwable $error) {
+            if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+            throw $error;
+        }
+        return $this->find($id, $actor, $auth) ?? throw new InvalidArgumentException('User status was changed but could not be reloaded.');
+    }
+
+    public function loginHistory(UserContext $actor, Authorization $auth, array $filters): array
+    {
+        $limit = filter_var($filters['limit'] ?? 25, FILTER_VALIDATE_INT);
+        $offset = filter_var($filters['offset'] ?? 0, FILTER_VALIDATE_INT);
+        if ($limit === false || $limit < 1 || $limit > 100) throw new InvalidArgumentException('Login history page size must be between 1 and 100.');
+        if ($offset === false || $offset < 0 || $offset > 1000000) throw new InvalidArgumentException('Login history page offset is invalid.');
+        $result = (string)($filters['result'] ?? 'all');
+        if (!in_array($result, ['all', 'success', 'failed'], true)) throw new InvalidArgumentException('Choose all, success, or failed login attempts.');
+        $sort = (string)($filters['sort'] ?? 'newest');
+        if (!in_array($sort, ['newest', 'oldest'], true)) throw new InvalidArgumentException('Choose newest or oldest first.');
+        $from = $this->dateFilter($filters['date_from'] ?? null, 'Start date');
+        $to = $this->dateFilter($filters['date_to'] ?? null, 'End date');
+        if ($from !== null && $to !== null && $from > $to) throw new InvalidArgumentException('Start date must be before or equal to end date.');
+
+        $where = [];
+        $params = [];
+        if ($result !== 'all') {
+            $where[] = 'h.succeeded=:succeeded';
+            $params['succeeded'] = $result === 'success' ? 1 : 0;
+        }
+        if ($from !== null) { $where[] = 'h.attempted_at>=:date_from'; $params['date_from'] = $from . ' 00:00:00'; }
+        if ($to !== null) { $where[] = 'h.attempted_at<DATE_ADD(:date_to,INTERVAL 1 DAY)'; $params['date_to'] = $to . ' 00:00:00'; }
+        if (!$actor->superuser) {
+            if (!$actor->companyIds) return ['records' => [], 'total' => 0, 'limit' => $limit, 'offset' => $offset];
+            $slots = [];
+            foreach ($actor->companyIds as $index => $companyId) {
+                $key = 'history_company_' . $index;
+                $slots[] = ':' . $key;
+                $params[$key] = $companyId;
+            }
+            $where[] = 'h.user_id IS NOT NULL AND EXISTS (SELECT 1 FROM user_company_access ua WHERE ua.user_id=h.user_id AND ua.company_id IN (' . implode(',', $slots) . '))';
+        }
+        $whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
+        $count = $this->pdo->prepare('SELECT COUNT(*) FROM user_login_history h' . $whereSql);
+        $count->execute($params);
+        $total = (int)$count->fetchColumn();
+        $direction = $sort === 'oldest' ? 'ASC' : 'DESC';
+        $rows = $this->pdo->prepare(
+            'SELECT h.id,h.user_id,h.succeeded,h.ip_address,h.user_agent,h.session_hash,h.attempted_at,c.name AS user_name,u.login AS user_login ' .
+            'FROM user_login_history h LEFT JOIN users u ON u.id=h.user_id LEFT JOIN contacts c ON c.id=u.contact_id' .
+            $whereSql . ' ORDER BY h.attempted_at ' . $direction . ',h.id ' . $direction . ' LIMIT :limit OFFSET :offset'
+        );
+        foreach ($params as $key => $value) $rows->bindValue(':' . $key, $value);
+        $rows->bindValue(':limit', $limit, PDO::PARAM_INT);
+        $rows->bindValue(':offset', $offset, PDO::PARAM_INT);
+        $rows->execute();
+        $records = array_map(static function (array $row): array {
+            return [
+                'id' => (int)$row['id'],
+                'user_id' => $row['user_id'] === null ? null : (int)$row['user_id'],
+                'user_name' => $row['user_name'] ?: 'Unrecognized account',
+                'user_login' => $row['user_login'] ?: null,
+                'succeeded' => (bool)$row['succeeded'],
+                'ip_address' => self::formatIpAddress($row['ip_address']),
+                'user_agent' => (string)$row['user_agent'],
+                'session_fingerprint' => $row['session_hash'] === null ? null : substr((string)$row['session_hash'], 0, 12),
+                'attempted_at' => (string)$row['attempted_at'],
+            ];
+        }, $rows->fetchAll());
+        return ['records' => $records, 'total' => $total, 'limit' => $limit, 'offset' => $offset];
+    }
+
+    public function ownLoginHistory(UserContext $actor): array
+    {
+        $query = $this->pdo->prepare(
+            'SELECT id,succeeded,ip_address,user_agent,attempted_at FROM user_login_history ' .
+            'WHERE user_id=:user ORDER BY attempted_at DESC,id DESC LIMIT 10'
+        );
+        $query->execute(['user' => $actor->id]);
+        $records = array_map(static fn(array $row): array => [
+            'id' => (int)$row['id'],
+            'succeeded' => (bool)$row['succeeded'],
+            'ip_address' => self::formatIpAddress($row['ip_address']),
+            'user_agent' => (string)$row['user_agent'],
+            'attempted_at' => (string)$row['attempted_at'],
+        ], $query->fetchAll());
+        return ['records' => $records, 'total' => count($records)];
     }
 
     private function availableCompanies(UserContext $actor): array
@@ -701,6 +1150,26 @@ final class UserAccessRepository
         $q=$this->pdo->prepare('SELECT 1 FROM user_company_access WHERE user_id=:id AND company_id IN ('.implode(',',$slots).') LIMIT 1');$q->execute($params);return(bool)$q->fetchColumn();
     }
 
+    private function hasUnmanagedCompanyAssignments(int $userId, UserContext $actor): bool
+    {
+        if ($actor->superuser) return false;
+        if (!$actor->companyIds) {
+            $query = $this->pdo->prepare('SELECT 1 FROM user_company_access WHERE user_id=:user LIMIT 1');
+            $query->execute(['user' => $userId]);
+            return (bool)$query->fetchColumn();
+        }
+        $slots = [];
+        $params = ['user' => $userId];
+        foreach ($actor->companyIds as $index => $companyId) {
+            $key = 'scope_company_' . $index;
+            $slots[] = ':' . $key;
+            $params[$key] = $companyId;
+        }
+        $query = $this->pdo->prepare('SELECT 1 FROM user_company_access WHERE user_id=:user AND company_id NOT IN (' . implode(',', $slots) . ') LIMIT 1');
+        $query->execute($params);
+        return (bool)$query->fetchColumn();
+    }
+
     private function profileRoleName(int $id): string
     {
         $q=$this->pdo->prepare('SELECT r.name FROM user_role_links ur JOIN access_roles r ON r.id=ur.role_id WHERE ur.user_id=:user ORDER BY r.name LIMIT 1');$q->execute(['user'=>$id]);return(string)($q->fetchColumn()?:'No access profile');
@@ -716,6 +1185,95 @@ final class UserAccessRepository
         if (!is_array($value) || count($value)>500) throw new InvalidArgumentException('Permission Keys must be a list.');
         $keys=[];foreach($value as $raw){if(!is_string($raw)||!preg_match('/^[a-z0-9_.-]{1,150}$/D',$raw))throw new InvalidArgumentException('Permission keys must be valid text keys.');$keys[$raw]=$raw;}
         $result=array_values($keys);$known=$this->pdo->query('SELECT permission_key FROM access_permissions')->fetchAll(PDO::FETCH_COLUMN);$unknown=array_diff($result,$known);if($unknown)throw new InvalidArgumentException('Unknown permission key: '.implode(', ',$unknown));return$result;
+    }
+
+    private function assertGrantablePermissions(array $permissionKeys, UserContext $actor, Authorization $auth): void
+    {
+        if ($actor->superuser) return;
+        $allowed = array_fill_keys($auth->permissionKeys(), true);
+        $blocked = array_values(array_filter($permissionKeys, static fn(string $key): bool => !isset($allowed[$key])));
+        if ($blocked) throw new InvalidArgumentException('You cannot grant access rights that you do not hold yourself.');
+    }
+
+    private function assertGrantablePermissionsForCompanies(array $permissionKeys, Authorization $auth, array $companyIds): void
+    {
+        foreach ($companyIds as $companyId) {
+            foreach ($permissionKeys as $permissionKey) {
+                if (!$auth->allowsForCompany((string)$permissionKey, (int)$companyId)) {
+                    throw new InvalidArgumentException('Access rights can only be assigned when you hold them in every selected company.');
+                }
+            }
+        }
+    }
+
+    private function mergeManageablePermissions(array $requested, array $existing, UserContext $actor, Authorization $auth, bool $selfEdit): array
+    {
+        if ($actor->superuser) return $requested;
+        $requestedSet = array_fill_keys($requested, true);
+        $existingSet = array_fill_keys($existing, true);
+        $allowed = array_fill_keys($auth->permissionKeys(), true);
+        if ($selfEdit) {
+            $before = array_keys($existingSet);
+            $after = array_keys($requestedSet);
+            sort($before);
+            sort($after);
+            if ($before !== $after) throw new InvalidArgumentException('You cannot change your own access rights.');
+            return array_values(array_unique($requested));
+        }
+        foreach ($requested as $key) {
+            if (!isset($allowed[$key]) && !isset($existingSet[$key])) {
+                throw new InvalidArgumentException('You cannot grant access rights that you do not hold yourself.');
+            }
+        }
+        foreach ($existing as $key) {
+            if (!isset($allowed[$key])) $requestedSet[$key] = true;
+        }
+        return array_keys($requestedSet);
+    }
+
+    private function lockActiveUsersForAdminChanges(): void
+    {
+        $query = $this->pdo->query("SELECT id FROM users WHERE status IN ('active','confirmed') ORDER BY id FOR UPDATE");
+        $query->fetchAll(PDO::FETCH_COLUMN);
+    }
+
+    private function assertAnotherActiveAdministratorExists(int $targetId): void
+    {
+        $query = $this->pdo->prepare(
+            "SELECT COUNT(*) FROM users u WHERE u.id<>:target AND u.status IN ('active','confirmed') AND (u.is_superuser=1 OR EXISTS (" .
+            'SELECT 1 FROM user_role_links ur JOIN access_roles r ON r.id=ur.role_id AND r.active=1 ' .
+            'JOIN role_permission_links rp ON rp.role_id=r.id JOIN access_permissions p ON p.id=rp.permission_id ' .
+            "WHERE ur.user_id=u.id AND p.permission_key='settings.write'))"
+        );
+        $query->execute(['target' => $targetId]);
+        if ((int)$query->fetchColumn() < 1) throw new InvalidArgumentException('The last active administrator cannot be deactivated or demoted.');
+    }
+
+    private function userPermissionKeys(int $userId): array
+    {
+        $query = $this->pdo->prepare(
+            'SELECT DISTINCT p.permission_key FROM user_role_links ur JOIN access_roles r ON r.id=ur.role_id AND r.active=1 ' .
+            'JOIN role_permission_links rp ON rp.role_id=r.id JOIN access_permissions p ON p.id=rp.permission_id ' .
+            'WHERE ur.user_id=:user ORDER BY p.permission_key'
+        );
+        $query->execute(['user' => $userId]);
+        return array_map('strval', $query->fetchAll(PDO::FETCH_COLUMN));
+    }
+
+    private function dateFilter(mixed $value, string $label): ?string
+    {
+        if ($value === null || $value === '') return null;
+        if (!is_string($value) || !preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value)) throw new InvalidArgumentException($label . ' must use YYYY-MM-DD.');
+        $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $value);
+        if (!$date || $date->format('Y-m-d') !== $value) throw new InvalidArgumentException($label . ' is not a valid date.');
+        return $value;
+    }
+
+    private static function formatIpAddress(mixed $value): ?string
+    {
+        if (!is_string($value) || $value === '') return null;
+        $formatted = @inet_ntop($value);
+        return $formatted === false ? null : $formatted;
     }
 
     private function permissionIds(array $keys): array

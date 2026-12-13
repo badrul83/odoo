@@ -4,11 +4,13 @@ declare(strict_types=1);
 namespace Erp\Core\Security;
 
 use PDO;
+use PDOException;
 
 final class AuthService
 {
     private const MAX_FAILED_LOGINS = 8;
     private const FAILURE_WINDOW_MINUTES = 15;
+    private bool $loginHistoryAvailable = true;
 
     public function __construct(private readonly PDO $pdo, private readonly ?string $encryptionKey = null)
     {
@@ -44,7 +46,7 @@ final class AuthService
         if (!$passwordMatches || !in_array($user['status'], ['confirmed', 'active'], true)) {
             // Keep the unknown-user and wrong-password paths close in cost.
             password_verify($password, '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2uheWG/igi.');
-            $this->recordAttempt($loginHash, $ipAddress, false);
+            $this->recordAttempt($loginHash, $ipAddress, false, $user ? (int)$user['id'] : null);
             return ['authenticated' => false, 'requires_two_factor' => false];
         }
 
@@ -67,7 +69,7 @@ final class AuthService
         }
 
         $this->establishAuthenticatedSession((int)$user['id']);
-        $this->recordAttempt($loginHash, $ipAddress, true);
+        $this->recordAttempt($loginHash, $ipAddress, true, (int)$user['id']);
         return ['authenticated' => true, 'requires_two_factor' => false];
     }
 
@@ -81,11 +83,15 @@ final class AuthService
             $this->clearPendingTwoFactor();
             return false;
         }
-        if (!hash_equals($ipHash, hash('sha256', $remoteAddress))) return false;
+        if (!hash_equals($ipHash, hash('sha256', $remoteAddress))) {
+            $remoteIp = filter_var($remoteAddress, FILTER_VALIDATE_IP) ? inet_pton($remoteAddress) : null;
+            $this->recordAttempt($loginHash, $remoteIp, false, $userId);
+            return false;
+        }
 
         $ipAddress = filter_var($remoteAddress, FILTER_VALIDATE_IP) ? inet_pton($remoteAddress) : null;
         if (!$this->attemptsAllowed($loginHash, $ipAddress)) {
-            $this->recordAttempt($loginHash, $ipAddress, false);
+            $this->recordAttempt($loginHash, $ipAddress, false, $userId);
             return false;
         }
         $query = $this->pdo->prepare("SELECT two_factor_secret FROM users WHERE id=:id AND status IN ('confirmed','active') AND two_factor_enabled=1 LIMIT 1");
@@ -102,13 +108,13 @@ final class AuthService
         }
         if (!$valid) $valid = $this->consumeRecoveryCode($userId, $code);
         if (!$valid) {
-            $this->recordAttempt($loginHash, $ipAddress, false);
+            $this->recordAttempt($loginHash, $ipAddress, false, $userId);
             return false;
         }
 
         $this->clearPendingTwoFactor();
         $this->establishAuthenticatedSession($userId);
-        $this->recordAttempt($loginHash, $ipAddress, true);
+        $this->recordAttempt($loginHash, $ipAddress, true, $userId);
         return true;
     }
 
@@ -122,7 +128,7 @@ final class AuthService
         $loginHash = hash('sha256', strtolower((string)$user['login']));
         $ipAddress = filter_var($remoteAddress, FILTER_VALIDATE_IP) ? inet_pton($remoteAddress) : null;
         if (!$this->attemptsAllowed($loginHash, $ipAddress)) {
-            $this->recordAttempt($loginHash, $ipAddress, false);
+            $this->recordAttempt($loginHash, $ipAddress, false, $userId);
             return ['authenticated' => false, 'requires_two_factor' => false];
         }
         if ((bool)$user['two_factor_enabled']) {
@@ -138,7 +144,7 @@ final class AuthService
             return ['authenticated' => false, 'requires_two_factor' => true];
         }
         $this->establishAuthenticatedSession($userId);
-        $this->recordAttempt($loginHash, $ipAddress, true);
+        $this->recordAttempt($loginHash, $ipAddress, true, $userId);
         return ['authenticated' => true, 'requires_two_factor' => false];
     }
 
@@ -169,7 +175,7 @@ final class AuthService
         }
 
         $query = $this->pdo->prepare(
-            'SELECT u.id, u.login, u.is_superuser, u.status, c.name ' .
+            'SELECT u.id, u.login, u.is_superuser, u.status, u.avatar_path, c.name ' .
             'FROM users u JOIN contacts c ON c.id = u.contact_id WHERE u.id = :id LIMIT 1'
         );
         $query->execute(['id' => $userId]);
@@ -206,6 +212,9 @@ final class AuthService
             (bool)$user['is_superuser'],
             $companyIds,
             $defaultCompanyId,
+            is_string($user['avatar_path']) && $user['avatar_path'] !== ''
+                ? '/api/v1/users/' . (int)$user['id'] . '/avatar?v=' . substr(hash('sha256', (string)$user['avatar_path']), 0, 12)
+                : null,
         );
     }
 
@@ -312,7 +321,7 @@ final class AuthService
         return $stored && (int)$stored['user_id'] === $userId && $stored['revoked_at'] === null;
     }
 
-    private function recordAttempt(string $loginHash, ?string $ipAddress, bool $succeeded): void
+    private function recordAttempt(string $loginHash, ?string $ipAddress, bool $succeeded, ?int $userId = null): void
     {
         $insert = $this->pdo->prepare(
             'INSERT INTO login_attempts (login_hash, ip_address, succeeded) VALUES (:login_hash, :ip_address, :succeeded)'
@@ -321,5 +330,26 @@ final class AuthService
         $insert->bindValue(':ip_address', $ipAddress, $ipAddress === null ? PDO::PARAM_NULL : PDO::PARAM_LOB);
         $insert->bindValue(':succeeded', $succeeded ? 1 : 0, PDO::PARAM_INT);
         $insert->execute();
+
+        if (!$this->loginHistoryAvailable) return;
+        $sessionHash = $succeeded && session_id() !== '' ? hash('sha256', session_id()) : null;
+        $userAgent = mb_substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255, 'UTF-8');
+        try {
+            $history = $this->pdo->prepare(
+                'INSERT INTO user_login_history (user_id,login_hash,ip_address,user_agent,session_hash,succeeded,attempted_at) ' .
+                'VALUES (:user,:login_hash,:ip,:user_agent,:session_hash,:succeeded,UTC_TIMESTAMP())'
+            );
+            $history->bindValue(':user', $userId, $userId === null ? PDO::PARAM_NULL : PDO::PARAM_INT);
+            $history->bindValue(':login_hash', $loginHash);
+            $history->bindValue(':ip', $ipAddress, $ipAddress === null ? PDO::PARAM_NULL : PDO::PARAM_LOB);
+            $history->bindValue(':user_agent', $userAgent);
+            $history->bindValue(':session_hash', $sessionHash, $sessionHash === null ? PDO::PARAM_NULL : PDO::PARAM_STR);
+            $history->bindValue(':succeeded', $succeeded ? 1 : 0, PDO::PARAM_INT);
+            $history->execute();
+        } catch (PDOException) {
+            // Keep authentication working on installations that have not applied migration 068 yet.
+            $this->loginHistoryAvailable = false;
+            error_log('User login history could not be written; check migration 068_user_login_history.sql.');
+        }
     }
 }

@@ -42,6 +42,8 @@
         <div id="user-menu" class="user-menu" hidden>
             <span id="company-label" class="company-label"></span>
             <span id="user-label" class="user-label"></span>
+            <img id="user-menu-avatar" class="topbar-user-avatar" alt="" hidden>
+            <span id="user-menu-avatar-initial" class="topbar-user-avatar-initial" aria-hidden="true" hidden></span>
             <button id="notification-button" class="button button-quiet notification-trigger" type="button" aria-label="Notifications" aria-haspopup="dialog" hidden>♢ <span id="notification-badge" class="notification-badge" hidden>0</span></button>
             <button id="my-preferences-button" class="button button-quiet" type="button">My Preferences</button>
             <button id="logout-button" class="button button-quiet">Sign out</button>
@@ -312,17 +314,85 @@
             <section id="accounting-page" class="page-content" hidden>
                 <nav class="accounting-module-nav" aria-label="Accounting sections">
                     <button type="button" class="accounting-module-nav-button active" data-accounting-view="overview">Dashboard</button>
+                    <button type="button" class="accounting-module-nav-button" data-accounting-view="day-book" data-accounting-permission="accounting.read" hidden>Day Book</button>
                     <button type="button" class="accounting-module-nav-button" data-accounting-destination="contacts-customer" data-accounting-permission="contacts.read" hidden>Customers</button>
                     <button type="button" class="accounting-module-nav-button" data-accounting-destination="contacts-supplier" data-accounting-permission="contacts.read" hidden>Vendors</button>
                     <button type="button" class="accounting-module-nav-button" data-accounting-view="entries">Accounting</button>
                     <button type="button" class="accounting-module-nav-button" data-accounting-view="bank-statements">Review</button>
-                    <button type="button" class="accounting-module-nav-button" data-accounting-view="reports">Reporting</button>
+                    <div class="accounting-report-nav">
+                        <button type="button" class="accounting-module-nav-button" id="accounting-report-menu-toggle" data-accounting-view="reports" aria-haspopup="true" aria-expanded="false" aria-controls="accounting-report-menu">Reporting <span aria-hidden="true">⌄</span></button>
+                        <div id="accounting-report-menu" class="accounting-report-menu" role="menu" hidden>
+                            <section><h3>Statement Reports</h3><button type="button" role="menuitem" data-accounting-report="balance_sheet">Balance Sheet</button><button type="button" role="menuitem" data-accounting-report="profit_loss">Profit and Loss</button><button type="button" role="menuitem" disabled>Cash Flow Statement</button><button type="button" role="menuitem" disabled>Annual Statements</button></section>
+                            <section><h3>Ledgers</h3><button type="button" role="menuitem" data-accounting-report="trial_balance">Trial Balance</button><button type="button" role="menuitem" data-accounting-report="general_ledger">General Ledger</button></section>
+                            <section><h3>Partner Reports</h3><button type="button" role="menuitem" disabled>Partner Ledger</button><button type="button" role="menuitem" disabled>Aged Receivable</button><button type="button" role="menuitem" disabled>Aged Payable</button></section>
+                            <section><h3>Taxes &amp; Fiscal</h3><button type="button" role="menuitem" disabled>Tax Report</button><button type="button" role="menuitem" disabled>EC Sales List</button><button type="button" role="menuitem" disabled>Intrastat</button><button type="button" role="menuitem" disabled>Fiscal Report</button><button type="button" role="menuitem" disabled>1099 Report…</button></section>
+                            <section><h3>Management</h3><button type="button" role="menuitem" disabled>Invoice Analysis</button><button type="button" role="menuitem" disabled>Analytic Report</button><button type="button" role="menuitem" disabled>Executive Summary</button></section>
+                        </div>
+                    </div>
                     <button type="button" class="accounting-module-nav-button" data-accounting-view="configuration" data-accounting-permission="accounting.write" hidden>Configuration</button>
                 </nav>
                 <div class="toolbar card accounting-switcher">
                     <label>Company<select id="accounting-company" aria-label="Accounting company"></select></label>
                 </div>
                 <div id="accounting-message" class="inline-message" hidden></div>
+                <section id="accounting-day-book-view" class="accounting-day-book" hidden aria-labelledby="accounting-day-book-title">
+                    <div class="accounting-day-book-heading">
+                        <div><h2 id="accounting-day-book-title">Day Book</h2><p class="help-text">Posted accounting vouchers · Company timezone applies to the default day.</p></div>
+                        <div class="accounting-day-book-primary-actions">
+                            <button id="day-book-new-journal" class="button button-primary" type="button" data-permission="accounting.write">New Journal Entry</button>
+                            <button id="day-book-print" class="button" type="button">Print</button>
+                            <button id="day-book-export" class="button" type="button">Export CSV</button>
+                        </div>
+                    </div>
+                    <form id="day-book-filter-form" class="card accounting-day-book-filters">
+                        <label>From<input id="day-book-date-from" name="date_from" type="date"></label>
+                        <label>To<input id="day-book-date-to" name="date_to" type="date"></label>
+                        <button class="button" id="day-book-today" type="button">Today</button>
+                        <button class="button" id="day-book-clear-dates" type="button">All dates</button>
+                        <label>Voucher Type<select id="day-book-voucher-type" name="voucher_type"><option value="">All types</option><option>Sales</option><option>Purchase</option><option>Receipt</option><option>Payment</option><option value="Contra" disabled title="The current accounting model has no Contra voucher type.">Contra · unavailable</option><option>Journal</option><option>Credit Note</option><option>Debit Note</option></select></label>
+                        <label>View<select id="day-book-view-filter" name="view"><option value="main">Main Book</option><option value="draft">Optional / Draft</option><option value="postdated">Post-Dated</option><option value="cancelled">Cancelled</option></select></label>
+                        <label>Party<input id="day-book-party" name="party" type="search" maxlength="120"></label>
+                        <label>Ledger<input id="day-book-ledger" name="ledger" type="search" maxlength="120"></label>
+                        <label>Voucher No.<input id="day-book-voucher-number" name="voucher_number" type="search" maxlength="120"></label>
+                        <label>Narration<input id="day-book-narration-filter" name="narration" type="search" maxlength="120"></label>
+                        <label>Amount from<input id="day-book-amount-min" name="amount_min" type="number" min="0" step="any" inputmode="decimal"></label>
+                        <label>Amount to<input id="day-book-amount-max" name="amount_max" type="number" min="0" step="any" inputmode="decimal"></label>
+                        <button class="button button-primary" type="submit">Apply Filter</button>
+                        <details class="accounting-day-book-config">
+                            <summary>Configure</summary>
+                            <div class="accounting-day-book-config-popover">
+                                <label><input id="day-book-show-narration" type="checkbox"> Show narration</label>
+                                <label><input id="day-book-striped" type="checkbox"> Striped rows</label>
+                                <p class="help-text">Cost Centre is unavailable because journal lines have no cost-centre field.</p>
+                            </div>
+                        </details>
+                    </form>
+                    <div class="accounting-day-book-toolbar">
+                        <button id="day-book-details-toggle" class="button" type="button" aria-pressed="false">Detailed view</button>
+                        <button id="day-book-hide-row" class="button" type="button" disabled>Hide selected row</button>
+                        <button id="day-book-restore-rows" class="button" type="button" hidden>Restore hidden rows</button>
+                        <button id="day-book-shortcuts" class="button" type="button" aria-expanded="false" aria-controls="day-book-shortcut-help">Keyboard shortcuts</button>
+                        <span id="day-book-hidden-note" class="help-text" aria-live="polite">Totals include hidden rows.</span>
+                    </div>
+                    <div id="day-book-shortcut-help" class="card accounting-day-book-shortcuts" hidden>
+                        <strong>Shortcuts</strong><span>F2 period</span><span>F4 voucher type</span><span>Alt+F5 detail</span><span>Alt+Shift+C configure</span><span>Alt+Shift+F filter focus</span><span>Alt+Shift+J exceptions</span><span>Alt+Shift+R hide selected</span><span>Alt+Shift+U restore hidden</span>
+                    </div>
+                    <div id="day-book-message" class="inline-message" hidden></div>
+                    <div class="card accounting-day-book-summary" aria-live="polite">
+                        <span id="day-book-summary-caption">—</span>
+                        <span>Debit total <strong id="day-book-debit-total">—</strong></span>
+                        <span>Credit total <strong id="day-book-credit-total">—</strong></span>
+                    </div>
+                    <div class="card table-wrap accounting-day-book-table-wrap">
+                        <table id="accounting-day-book-table">
+                            <thead><tr><th>Date</th><th>Particulars</th><th>Vch Type</th><th>Vch No.</th><th class="number-cell">Debit Amount</th><th class="number-cell">Credit Amount</th><th class="day-book-narration-column" hidden>Narration</th></tr></thead>
+                            <tbody id="day-book-rows"><tr><td colspan="7" class="empty-cell">Select a company to load vouchers.</td></tr></tbody>
+                            <tfoot><tr><th colspan="4">Totals · filtered results</th><th id="day-book-debit-footer" class="number-cell">—</th><th id="day-book-credit-footer" class="number-cell">—</th><th class="day-book-narration-column" hidden></th></tr></tfoot>
+                        </table>
+                        <div class="table-footer"><span id="day-book-count">0 vouchers</span><div class="accounting-day-book-pagination"><button id="day-book-prev" class="button button-small" type="button" disabled>Previous</button><button id="day-book-next" class="button button-small" type="button" disabled>Next</button></div></div>
+                    </div>
+                    <p class="help-text accounting-day-book-note">One row per supported accounting move. Post-Dated uses posted accounting dates after today; Optional / Draft shows drafts because this ERP has no separate optional-voucher flag. Draft, future-dated, and cancelled vouchers are excluded from main totals; hidden rows remain included. Voucher clicks open their existing source. Duplicate and posted-cancellation actions are not available in the current workflows.</p>
+                </section>
                 <div id="accounting-overview-view" class="accounting-overview-view">
                     <div class="accounting-dashboard-controls">
                         <label class="search-field accounting-dashboard-search"><span aria-hidden="true">⌕</span><input id="accounting-dashboard-search" type="search" placeholder="Search dashboard" aria-label="Search accounting dashboard"></label>
@@ -332,6 +402,7 @@
                     <div id="accounting-dashboard-cards" class="accounting-dashboard-grid"></div>
                 </div>
                 <div id="accounting-reports-view">
+                <div id="accounting-standard-report-view">
                 <div class="toolbar card accounting-report-toolbar">
                     <label>Report<select id="accounting-report-type"><option value="trial_balance">Trial Balance</option><option value="general_ledger">General Ledger</option><option value="profit_loss">Profit and Loss</option><option value="balance_sheet">Balance Sheet</option></select></label>
                     <label id="accounting-account-wrap" hidden>Account<select id="accounting-account"></select></label>
@@ -344,7 +415,34 @@
                     <table><thead id="accounting-report-head"></thead><tbody id="accounting-report-rows"><tr><td class="empty-cell">Run a report to see posted Accounting entries.</td></tr></tbody></table>
                     <div class="table-footer"><span id="accounting-report-count">0 lines</span><button id="accounting-report-more" class="button button-small" type="button" hidden>Load more</button></div>
                 </div>
-                <p class="help-text accounting-report-note">Reports use posted journal entries in the selected company currency. Draft and reversed entries are excluded. Balance Sheet includes unclosed profit and loss as “Unclosed earnings”; fiscal-year closing and Bangladesh statutory reports are not configured.</p>
+                <p class="help-text accounting-report-note">Reports use posted journal entries in the selected company currency. Draft and reversed entries are excluded. Balance Sheet separates current and prior earnings; Bangladesh statutory report templates are not configured.</p>
+                </div>
+                <section id="accounting-balance-sheet-view" class="accounting-balance-sheet-view" aria-labelledby="accounting-bs-title" hidden>
+                    <div class="accounting-bs-titlebar">
+                        <div class="accounting-bs-actions">
+                            <button type="button" class="button button-primary" id="accounting-bs-pdf">PDF</button>
+                            <button type="button" class="button" id="accounting-bs-csv">CSV</button>
+                            <h2 id="accounting-bs-title">Balance Sheet</h2>
+                            <button type="button" class="accounting-bs-settings-toggle" id="accounting-bs-settings-toggle" aria-label="Balance Sheet settings" aria-expanded="false">⚙</button>
+                            <div id="accounting-bs-settings" class="accounting-bs-settings" hidden><label><input id="accounting-bs-show-zero" type="checkbox" checked> Show zero balances</label></div>
+                        </div>
+                        <div class="accounting-bs-filters">
+                            <label class="accounting-bs-date">As of <input id="accounting-bs-as-of" type="date" required></label>
+                            <label class="accounting-bs-compare"><input id="accounting-bs-compare-toggle" type="checkbox"> Comparison</label>
+                            <label id="accounting-bs-compare-date-wrap" class="accounting-bs-date" hidden>Compare to <input id="accounting-bs-compare-date" type="date"></label>
+                            <span class="accounting-bs-filter-chip" title="Uses the company's configured account types; statutory filing templates are not configured">Local GAAP</span>
+                            <button type="button" class="accounting-bs-filter-button" disabled title="Analytic allocation is not configured on journal lines">Analytic</button>
+                            <span class="accounting-bs-filter-chip">Group: None</span>
+                            <span class="accounting-bs-filter-chip">Posted Entries · Accrual Basis</span>
+                            <span class="accounting-bs-filter-chip">Report: Balance Sheet (DEPO)</span>
+                            <span id="accounting-bs-currency" class="accounting-bs-filter-chip">In BDT</span>
+                            <button type="button" class="button button-primary" id="accounting-bs-run">Run</button>
+                        </div>
+                    </div>
+                    <div id="accounting-bs-warning" class="accounting-bs-warning" hidden><span id="accounting-bs-warning-text"></span><button type="button" id="accounting-bs-warning-close" aria-label="Dismiss warning">×</button></div>
+                    <div class="accounting-bs-report-card card"><table id="accounting-bs-table" aria-label="Balance Sheet"><thead></thead><tbody><tr><td class="empty-cell">Run the report to show posted balances.</td></tr></tbody></table></div>
+                    <p id="accounting-bs-note" class="help-text accounting-report-note accounting-bs-note" hidden>Assets shows posted accrual balances; account rows open the related General Ledger.</p>
+                </section>
                 </div>
                 <div id="accounting-entries-view" hidden>
                     <div class="toolbar card accounting-entry-toolbar"><label>State<select id="accounting-entry-state"><option value="all">All entries</option><option value="draft">Draft</option><option value="posted">Posted</option></select></label><label class="accounting-entry-search">Search<input id="accounting-entry-search" type="search" maxlength="120" placeholder="Number, reference, or narration"></label><button id="accounting-entry-refresh" type="button" class="button">Refresh</button></div>
@@ -396,6 +494,7 @@
                     <button type="button" class="button button-small inventory-view-button" data-inventory-view="accounting-setup">Accounting Setup</button>
                     <button type="button" class="button button-small inventory-view-button" data-inventory-view="warehouses">Warehouses</button>
                     <button type="button" class="button button-small inventory-view-button" data-inventory-view="master-data">Categories & Units</button>
+                    <button type="button" class="button button-small inventory-view-button" data-inventory-view="settings">Settings</button>
                 </div>
                 <div class="toolbar card">
                     <div class="search-field" id="product-search-wrap"><span aria-hidden="true">⌕</span><input id="product-search" type="search" placeholder="Search products, references, or barcodes…"></div>
@@ -413,11 +512,14 @@
                     <button id="refresh-inventory" class="button">Refresh</button>
                 </div>
                 <div id="inventory-message" class="inline-message" hidden></div>
+                <section id="inventory-settings-view" class="inventory-settings-view" hidden aria-label="Inventory settings">
+                    <div data-inventory-settings-root="module"><p class="help-text">Loading Inventory settings…</p></div>
+                </section>
                 <section id="products-view" class="card product-catalog-shell">
                     <div class="product-catalog-viewbar"><div><strong>Product Catalog</strong><span id="product-total">0 products</span></div><div role="group" aria-label="Product view"><button id="product-view-catalog" class="button button-small active" type="button" aria-pressed="true">Catalog</button><button id="product-view-table" class="button button-small" type="button" aria-pressed="false">Table</button></div></div>
                     <div id="products-catalog-grid" class="shared-product-catalog-grid" aria-live="polite"></div>
                     <div id="products-table-view" class="table-wrap" hidden>
-                    <table>
+                    <table class="inventory-configurable-table" data-inventory-table="products">
                         <thead><tr><th>Internal Reference</th><th>Product</th><th>Category</th><th>Product Class</th><th>Type</th><th>Sales UoM</th><th>On Hand</th><th>Cost</th><th>Piece Price</th><th>Carton Price</th><th>Tracking</th><th>Status</th><th></th></tr></thead>
                         <tbody id="product-rows"><tr><td colspan="11" class="empty-cell">Loading products…</td></tr></tbody>
                     </table>
@@ -428,14 +530,14 @@
                     <p>You can create new product master records in the selected company. Reading the product catalog and Inventory operations require separate access.</p>
                 </div>
                 <div id="moves-view" class="card table-wrap" hidden>
-                    <table>
+                    <table class="inventory-configurable-table" data-inventory-table="moves">
                         <thead><tr><th>Reference</th><th>Product</th><th>From</th><th>To</th><th>Demand</th><th>Done</th><th>Valuation</th><th>Status</th><th>Origin</th><th>Actions</th></tr></thead>
                         <tbody id="move-rows"><tr><td colspan="10" class="empty-cell">Loading stock moves…</td></tr></tbody>
                     </table>
                     <div class="table-footer"><span id="move-total">0 stock moves</span></div>
                 </div>
                 <div id="levels-view" class="card table-wrap" hidden>
-                    <table>
+                    <table class="inventory-configurable-table" data-inventory-table="levels">
                         <thead><tr><th>Internal Reference</th><th>Product</th><th>Location</th><th>Lot / Serial</th><th>On Hand</th><th>Reserved</th><th>Available</th><th>Unit</th></tr></thead>
                         <tbody id="stock-level-rows"><tr><td colspan="8" class="empty-cell">Loading stock levels…</td></tr></tbody>
                     </table>
@@ -555,51 +657,161 @@
             </section>
 
             <section id="settings-page" class="page-content" hidden>
-                <div class="settings-heading"><div><div class="eyebrow">ACCESS AND ORGANIZATION</div><h2>Users &amp; Companies</h2><p>Manage user access profiles, company records, and branches.</p></div></div>
-                <div id="users-card" class="card section-card">
-                    <div class="section-bar">Users</div>
-                    <div class="section-content">
-                        <div class="toolbar settings-user-toolbar"><div class="search-field"><span aria-hidden="true">⌕</span><input id="user-search" type="search" placeholder="Search users by name, login, or email…"></div><button id="new-user" class="button button-primary" type="button">New User</button><button id="refresh-users" class="button" type="button">Refresh</button></div>
-                        <div id="users-message" class="inline-message" hidden></div>
-                        <div class="table-wrap"><table><thead><tr><th>Name</th><th>Login</th><th>Role</th><th>Companies</th><th>Status</th><th></th></tr></thead><tbody id="user-rows"><tr><td colspan="6" class="empty-cell">Loading users…</td></tr></tbody></table></div>
-                        <div class="table-footer"><span id="user-total">0 users</span></div>
-                    </div>
-                </div>
-                <div class="card section-card">
-                    <div class="section-bar">Companies</div>
-                    <div class="section-content company-list-layout">
-                        <div><strong id="company-count">0 Companies</strong><div id="company-list" class="company-list"></div></div>
-                        <div id="current-company-summary" class="company-summary"></div>
-                    </div>
-                </div>
-                <div id="document-prefixes-card" class="card section-card">
-                    <div class="section-bar">Document Prefixes</div>
-                    <div class="section-content">
-                        <p class="help-text">Set company-specific prefixes for numbered Sales, Purchase, and Invoice documents. Counters remain company- and year-specific.</p>
-                        <form id="document-prefix-form" class="field-group">
-                            <label>Company<select id="document-prefix-company" required></select></label>
-                            <div class="two-col">
-                                <div class="field-group"><label>Sales Orders and Quotations Prefix<input name="sales_order" maxlength="20" pattern="[A-Za-z0-9][A-Za-z0-9._/-]{0,19}" placeholder="SO"></label><label>Purchase RFQ Prefix<input name="purchase_rfq" maxlength="20" pattern="[A-Za-z0-9][A-Za-z0-9._/-]{0,19}" placeholder="RFQ"></label><label>Purchase Order Prefix<input name="purchase_order" maxlength="20" pattern="[A-Za-z0-9][A-Za-z0-9._/-]{0,19}" placeholder="PO"></label></div>
-                                <div class="field-group"><label>Customer Invoice Prefix<input name="customer_invoice" maxlength="20" pattern="[A-Za-z0-9][A-Za-z0-9._/-]{0,19}" placeholder="INV"></label><label>Vendor Bill Prefix<input name="vendor_bill" maxlength="20" pattern="[A-Za-z0-9][A-Za-z0-9._/-]{0,19}" placeholder="BILL"></label></div>
+                <div class="settings-app-shell">
+                    <aside class="settings-sidebar" aria-label="Settings sections">
+                        <div class="settings-sidebar-title">SETTINGS</div>
+                        <button type="button" class="settings-sidebar-link active" data-settings-target="settings-general">General</button>
+                        <button type="button" class="settings-sidebar-link" data-settings-target="settings-inventory">Inventory &amp; Warehouse</button>
+                        <button type="button" class="settings-sidebar-link" data-settings-target="settings-sales">Sales &amp; Invoicing</button>
+                        <button type="button" class="settings-sidebar-link" data-settings-target="settings-purchasing">Purchases &amp; Accounting</button>
+                        <button type="button" class="settings-sidebar-link" data-settings-target="settings-localization">Localization</button>
+                        <button type="button" class="settings-sidebar-link" data-settings-target="settings-organization">Users &amp; Companies</button>
+                    </aside>
+                    <div class="settings-app-content">
+                        <div class="settings-search-toolbar">
+                            <label class="search-field"><span aria-hidden="true">⌕</span><input id="settings-search" type="search" placeholder="Search settings…" autocomplete="off"></label>
+                            <span class="help-text">Settings for your DEPO workspace</span>
+                        </div>
+                        <div id="settings-message" class="inline-message" role="status" hidden></div>
+                        <form id="system-settings-form">
+                        <section id="settings-general" class="settings-anchor-section">
+                            <div class="settings-heading"><div><div class="eyebrow">GENERAL SETTINGS</div><h2>Workspace and branding</h2><p>Manage the visual identity and core defaults for this ERP workspace.</p></div></div>
+                            <div class="settings-config-grid">
+                                <article class="card settings-config-card settings-searchable" data-search="company depot name address contact logo branding">
+                                    <div class="section-bar">Company / Depot</div>
+                                    <div class="section-content">
+                                        <div id="settings-company-summary" class="settings-company-summary"><p class="help-text">Loading company profile…</p></div>
+                                        <button id="settings-edit-company" type="button" class="button">Manage Company Profile &amp; Logo</button>
+                                        <p class="help-text">Company name, address, contact details, currency, timezone, and logo use the existing company profile and secure logo upload.</p>
+                                    </div>
+                                </article>
+                                <article class="card settings-config-card settings-searchable" data-search="appearance colors theme fonts font size logo size">
+                                    <div class="section-bar">Appearance</div>
+                                    <div class="section-content">
+                                        <div class="settings-fields-grid">
+                                            <label>Primary color<input name="primary_color" type="color" value="#714B67" data-system-setting></label>
+                                            <label>Accent color<input name="accent_color" type="color" value="#087F83" data-system-setting></label>
+                                            <label>Font family<select name="font_family" data-system-setting><option value="inter">Inter</option><option value="segoe">Segoe UI</option><option value="roboto">Roboto</option><option value="arial">Arial</option><option value="system">System UI</option></select></label>
+                                            <label>Font size<select name="font_size" data-system-setting><option value="13">13 px</option><option value="14">14 px</option><option value="15">15 px</option><option value="16">16 px</option></select></label>
+                                            <label>Company logo display size<select name="logo_size" data-system-setting><option value="compact">Compact</option><option value="medium">Medium</option><option value="large">Large</option></select></label>
+                                        </div>
+                                        <div id="settings-live-preview" class="settings-live-preview"><span class="settings-preview-mark">◆</span><span class="settings-preview-accent" aria-hidden="true"></span><div><strong>ERP preview</strong><span>Primary and accent colors · selected typography</span></div><button type="button" class="button button-primary">Sample action</button></div>
+                                    </div>
+                                </article>
                             </div>
-                            <p class="help-text">Use up to 20 letters, numbers, dots, underscores, slashes, or hyphens. Leave blank for numbers without a prefix.</p>
-                            <div id="document-prefix-message" class="inline-message" hidden></div>
-                            <div class="toolbar"><span id="document-prefix-save-state" class="help-text"></span><button type="submit" class="button button-primary">Save Prefixes</button></div>
+                        </section>
+                            <section id="settings-inventory" class="settings-anchor-section">
+                                <div class="settings-heading"><div><div class="eyebrow">INVENTORY</div><h2>Inventory &amp; Warehouse</h2><p>Shared with Inventory → Settings. UI-only options save as preferences until their operational workflows are implemented.</p></div></div>
+                                <article class="card settings-config-card settings-searchable" data-search="inventory warehouse multiple warehouses bins locations lot serial traceability low stock reorder alerts">
+                                    <div class="section-bar">Warehouse and stock controls</div>
+                                    <div class="section-content">
+                                        <div data-inventory-settings-root="global"><p class="help-text">Loading Inventory settings…</p></div>
+                                    </div>
+                                </article>
+                            </section>
+                            <section id="settings-sales" class="settings-anchor-section">
+                                <div class="settings-heading"><div><div class="eyebrow">SALES</div><h2>Sales &amp; Invoicing</h2><p>Set invoicing defaults and sales approval availability.</p></div></div>
+                                <article class="card settings-config-card settings-searchable" data-search="sales quotation invoice taxes tax auto numbering sequence approval notification">
+                                    <div class="section-bar">Sales and invoice controls</div>
+                                    <div class="section-content settings-toggle-list">
+                                        <label class="settings-toggle-row"><span><strong>Taxes enabled</strong><small>Allow tax rules to be used in sales and purchase documents.</small></span><input name="taxes_enabled" type="checkbox" data-system-setting></label>
+                                        <label class="settings-toggle-row"><span><strong>Automatic invoice numbering</strong><small>Use the existing company-specific invoice sequence when creating invoices.</small></span><input name="invoice_auto_numbering_enabled" type="checkbox" data-system-setting></label>
+                                        <label class="settings-toggle-row"><span><strong>Sales approval workflow available</strong><small>Allow configured Sales approval policies to be used.</small></span><input name="sales_approval_enabled" type="checkbox" data-system-setting></label>
+                                    </div>
+                                </article>
+                            </section>
+                            <section id="settings-purchasing" class="settings-anchor-section">
+                                <div class="settings-heading"><div><div class="eyebrow">PURCHASING &amp; ACCOUNTS</div><h2>Purchase controls</h2><p>Set purchase approval and internal notification defaults.</p></div></div>
+                                <article class="card settings-config-card settings-searchable" data-search="purchase supplier vendor bill accounts approval email notification">
+                                    <div class="section-bar">Purchase and notification controls</div>
+                                    <div class="section-content settings-toggle-list">
+                                        <label class="settings-toggle-row"><span><strong>Purchase approval workflow available</strong><small>Allow configured Purchase approval policies to be used.</small></span><input name="purchase_approval_enabled" type="checkbox" data-system-setting></label>
+                                        <label class="settings-toggle-row"><span><strong>Email notifications</strong><small>Enable email notification preferences where an email service is configured.</small></span><input name="email_notifications_enabled" type="checkbox" data-system-setting></label>
+                                    </div>
+                                </article>
+                            </section>
+                            <section id="settings-localization" class="settings-anchor-section">
+                                <div class="settings-heading"><div><div class="eyebrow">LOCALIZATION</div><h2>Time, number format &amp; work calendar</h2><p>Defaults for date processing, number display and operating days.</p></div></div>
+                                <article class="card settings-config-card settings-searchable" data-search="timezone app timezone date time format currency number format fiscal financial year start working days weekdays weekend">
+                                    <div class="section-bar">Regional defaults</div>
+                                    <div class="section-content">
+                                        <div class="settings-fields-grid settings-localization-fields">
+                                            <label>Application timezone<select name="timezone" data-system-setting><option value="Asia/Dhaka">Asia/Dhaka</option><option value="UTC">UTC</option><option value="Asia/Kolkata">Asia/Kolkata</option><option value="Asia/Dubai">Asia/Dubai</option><option value="Europe/London">Europe/London</option><option value="America/Los_Angeles">America/Los_Angeles</option><option value="America/New_York">America/New_York</option></select></label>
+                                            <label>Number format<select name="number_format" data-system-setting><option value="en-BD">English · Bangladesh</option><option value="bn-BD">Bangla · Bangladesh</option><option value="en-US">English · United States</option></select></label>
+                                            <label>Fiscal year starts<input name="fiscal_year_start" type="text" value="07-01" placeholder="MM-DD" maxlength="5" pattern="(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])" data-system-setting></label>
+                                        </div>
+                                        <fieldset class="settings-working-days"><legend>Working days</legend>
+                                            <label><input type="checkbox" name="working_day" value="1"> Mon</label><label><input type="checkbox" name="working_day" value="2"> Tue</label><label><input type="checkbox" name="working_day" value="4"> Wed</label><label><input type="checkbox" name="working_day" value="8"> Thu</label><label><input type="checkbox" name="working_day" value="16"> Fri</label><label><input type="checkbox" name="working_day" value="32"> Sat</label><label><input type="checkbox" name="working_day" value="64"> Sun</label>
+                                        </fieldset>
+                                    </div>
+                                </article>
+                            </section>
                         </form>
+                        <section id="settings-organization" class="settings-anchor-section">
+                            <div class="settings-heading"><div><div class="eyebrow">ACCESS AND ORGANIZATION</div><h2>Users &amp; Companies</h2><p>Manage user access profiles, company records, and branches.</p></div></div>
+                            <div id="users-card" class="card section-card settings-config-card settings-searchable" data-search="users access profile role login email">
+                                <div class="section-bar">Users</div>
+                                <div class="section-content">
+                                    <div class="toolbar settings-user-toolbar"><div class="search-field"><span aria-hidden="true">⌕</span><input id="user-search" type="search" placeholder="Search users by name, login, or email…"></div><button id="new-user" class="button button-primary" type="button">New User</button><button id="refresh-users" class="button" type="button">Refresh</button></div>
+                                    <div id="users-message" class="inline-message" hidden></div>
+                                    <div class="table-wrap"><table><thead><tr><th>Name</th><th>Login</th><th>Role</th><th>Companies</th><th>Status</th><th></th></tr></thead><tbody id="user-rows"><tr><td colspan="6" class="empty-cell">Loading users…</td></tr></tbody></table></div>
+                                    <div class="table-footer"><span id="user-total">0 users</span></div>
+                                </div>
+                            </div>
+                            <div id="login-history-card" class="card section-card settings-config-card settings-searchable" data-search="login history successful failed sign in ip browser session security">
+                                <div class="section-bar">Login History</div>
+                                <div class="section-content">
+                                    <p class="help-text">Review sign-in attempts for users in your allowed companies. Passwords and raw session tokens are never stored here.</p>
+                                    <div class="toolbar login-history-toolbar">
+                                        <label>Result<select id="login-history-result"><option value="all">All attempts</option><option value="success">Successful</option><option value="failed">Failed</option></select></label>
+                                        <label>From<input id="login-history-from" type="date"></label>
+                                        <label>To<input id="login-history-to" type="date"></label>
+                                        <label>Order<select id="login-history-sort"><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></label>
+                                        <label>Rows<select id="login-history-limit"><option value="25">25</option><option value="50">50</option><option value="100">100</option></select></label>
+                                        <button id="login-history-refresh" class="button" type="button">Refresh</button>
+                                    </div>
+                                    <div id="login-history-message" class="inline-message" role="status" aria-live="polite" hidden></div>
+                                    <div class="login-history-table-wrap"><table><thead><tr><th>Date and time</th><th>User</th><th>Result</th><th>IP address</th><th>Device / browser</th></tr></thead><tbody id="login-history-rows"><tr><td colspan="5" class="empty-cell">Loading login history…</td></tr></tbody></table></div>
+                                    <div class="table-footer login-history-footer"><span id="login-history-page-label">0-0 / 0</span><div><button id="login-history-previous" class="button button-small" type="button" aria-label="Previous login history page">‹</button><button id="login-history-next" class="button button-small" type="button" aria-label="Next login history page">›</button></div></div>
+                                </div>
+                            </div>
+                            <div class="card section-card settings-config-card settings-searchable" data-search="companies depots branches company address currency timezone logo">
+                                <div class="section-bar">Companies &amp; Depots</div>
+                                <div class="section-content company-list-layout">
+                                    <div><strong id="company-count">0 Companies</strong><div id="company-list" class="company-list"></div></div>
+                                    <div id="current-company-summary" class="company-summary"></div>
+                                </div>
+                            </div>
+                            <div id="document-prefixes-card" class="card section-card settings-config-card settings-searchable" data-search="document numbering prefixes sales order purchase invoice bill sequence">
+                                <div class="section-bar">Document Prefixes</div>
+                                <div class="section-content">
+                                    <p class="help-text">Set company-specific prefixes for numbered Sales, Purchase, and Invoice documents. Counters remain company- and year-specific.</p>
+                                    <form id="document-prefix-form" class="field-group">
+                                        <label>Company<select id="document-prefix-company" required></select></label>
+                                        <div class="two-col">
+                                            <div class="field-group"><label>Sales Orders and Quotations Prefix<input name="sales_order" maxlength="20" pattern="[A-Za-z0-9][A-Za-z0-9._/-]{0,19}" placeholder="SO"></label><label>Purchase RFQ Prefix<input name="purchase_rfq" maxlength="20" pattern="[A-Za-z0-9][A-Za-z0-9._/-]{0,19}" placeholder="RFQ"></label><label>Purchase Order Prefix<input name="purchase_order" maxlength="20" pattern="[A-Za-z0-9][A-Za-z0-9._/-]{0,19}" placeholder="PO"></label></div>
+                                            <div class="field-group"><label>Customer Invoice Prefix<input name="customer_invoice" maxlength="20" pattern="[A-Za-z0-9][A-Za-z0-9._/-]{0,19}" placeholder="INV"></label><label>Vendor Bill Prefix<input name="vendor_bill" maxlength="20" pattern="[A-Za-z0-9][A-Za-z0-9._/-]{0,19}" placeholder="BILL"></label></div>
+                                        </div>
+                                        <p class="help-text">Use up to 20 letters, numbers, dots, underscores, slashes, or hyphens. Leave blank for numbers without a prefix.</p>
+                                        <div id="document-prefix-message" class="inline-message" hidden></div>
+                                        <div class="toolbar"><span id="document-prefix-save-state" class="help-text"></span><button type="submit" class="button button-primary">Save Prefixes</button></div>
+                                    </form>
+                                </div>
+                            </div>
+                            <div id="approval-policy-card" class="card section-card settings-config-card settings-searchable" data-search="approval policy sales purchase approver threshold">
+                                <div class="section-bar">Approval Policies</div>
+                                <div class="section-content">
+                                    <p class="help-text">Minimum amounts use the selected company’s currency. Documents in another currency cannot be confirmed while this policy is active because exchange-rate conversion is not configured. When a document reaches the threshold, confirmation pauses until each approver approves in order. After final approval, confirm the document again to continue its stock workflow.</p>
+                                    <div class="approval-policy-toolbar"><label>Company<select id="approval-policy-company"></select></label><label>Document<select id="approval-policy-type"><option value="sales_order">Sales Order</option><option value="purchase_order">Purchase Order</option></select></label><label>Policy Name<input id="approval-policy-name" maxlength="120"></label><label>Minimum Amount (Company Currency)<input id="approval-policy-minimum" type="number" min="0" step="0.000001" value="0"></label><label class="check-row"><input id="approval-policy-active" type="checkbox"> Active</label></div>
+                                    <div class="approval-steps-heading"><strong>Approval Layers</strong><button id="approval-add-step" class="button button-small" type="button">Add a layer</button></div>
+                                    <div id="approval-policy-steps" class="approval-policy-steps"></div>
+                                    <div id="approval-policy-message" class="inline-message" hidden></div>
+                                    <button id="approval-policy-save" class="button button-primary" type="button">Save Policy</button>
+                                </div>
+                            </div>
+                        </section>
                     </div>
                 </div>
-                <div id="approval-policy-card" class="card section-card" hidden>
-                    <div class="section-bar">Approval Policies</div>
-                    <div class="section-content">
-                        <p class="help-text">Minimum amounts use the selected company’s currency. Documents in another currency cannot be confirmed while this policy is active because exchange-rate conversion is not configured. When a document reaches the threshold, confirmation pauses until each approver approves in order. After final approval, confirm the document again to continue its stock workflow.</p>
-                        <div class="approval-policy-toolbar"><label>Company<select id="approval-policy-company"></select></label><label>Document<select id="approval-policy-type"><option value="sales_order">Sales Order</option><option value="purchase_order">Purchase Order</option></select></label><label>Policy Name<input id="approval-policy-name" maxlength="120"></label><label>Minimum Amount (Company Currency)<input id="approval-policy-minimum" type="number" min="0" step="0.000001" value="0"></label><label class="check-row"><input id="approval-policy-active" type="checkbox"> Active</label></div>
-                        <div class="approval-steps-heading"><strong>Approval Layers</strong><button id="approval-add-step" class="button button-small" type="button">Add a layer</button></div>
-                        <div id="approval-policy-steps" class="approval-policy-steps"></div>
-                        <div id="approval-policy-message" class="inline-message" hidden></div>
-                        <button id="approval-policy-save" class="button button-primary" type="button">Save Policy</button>
-                    </div>
-                </div>
-                <div id="settings-message" class="inline-message" hidden></div>
             </section>
         </section>
     </main>
@@ -970,36 +1182,46 @@
     <dialog id="user-access-dialog" class="record-dialog user-access-dialog">
         <form id="user-access-form" method="dialog">
             <div class="dialog-head"><div><div class="eyebrow">SETTINGS · USERS</div><h2 id="user-access-title">User Profile</h2></div><button type="button" id="user-contact-open" class="button button-small">Contact</button><button type="button" class="icon-button" data-close="user-access-dialog" aria-label="Close">×</button></div>
-            <div class="record-hero user-profile-hero"><div class="user-avatar" id="user-avatar">U</div><div class="hero-fields"><label class="hero-name">Name<input name="name" required maxlength="190"></label><div class="hero-subfields"><label>Login<input name="login" required maxlength="190" autocomplete="off"></label><label>Email<input name="email" type="email" maxlength="190"></label><label>Phone<input name="phone" maxlength="80"></label><label>Work Mobile<input name="mobile" maxlength="80"></label></div></div><div class="user-status-bar" id="user-status-bar" aria-label="User status"></div></div>
+            <div class="record-hero user-profile-hero"><div class="user-avatar-wrap"><div class="user-avatar" id="user-avatar"><span id="user-avatar-initial">U</span><img id="user-avatar-image" alt="Profile photo" hidden><div class="user-avatar-actions"><button type="button" id="user-avatar-edit" class="button button-small">Edit</button><button type="button" id="user-avatar-clear" class="button button-small" hidden>Clear</button></div></div><input id="user-avatar-file" type="file" accept="image/png,image/jpeg,image/webp" hidden><span class="help-text user-avatar-help">PNG, JPEG, or WebP · up to 3 MB</span></div><div class="hero-fields"><label class="hero-name">Name<input name="name" required maxlength="190"></label><div class="hero-subfields"><label class="user-login-profile-field">Login<input name="login" required maxlength="190" autocomplete="off"></label><label>Work Email<input name="email" type="email" maxlength="190"></label><label>Work Phone<input name="phone" maxlength="80"></label><label>Work Mobile<input name="mobile" maxlength="80"></label></div></div><div class="user-status-bar" id="user-status-bar" aria-label="User status"></div></div>
             <div class="tab-bar" role="tablist">
                 <button type="button" id="user-access-rights-tab" class="tab-button active" data-tab="user-access-rights">Access Rights</button>
                 <button type="button" class="tab-button" data-tab="user-preferences">Preferences</button>
-                <button type="button" class="tab-button" data-tab="user-calendar">Calendar</button>
-                <button type="button" class="tab-button" data-tab="user-phone">Phone</button>
                 <button type="button" class="tab-button" data-tab="user-security">Security</button>
                 <button type="button" class="tab-button" data-tab="user-databases">Databases</button>
             </div>
             <div class="tab-panel active" id="user-access-rights">
                 <div class="field-group"><h3>Roles</h3><div class="user-template-row"><span>Access template</span><label><input type="radio" name="access_template" value="light"> Light</label><label><input type="radio" name="access_template" value="user"> User</label><label><input type="radio" name="access_template" value="administrator"> Administrator</label><span id="user-custom-access" class="help-text"></span></div></div>
-                <div class="user-access-layout"><div class="field-group"><h3>Companies</h3><div id="user-company-access" class="user-company-access"></div><label>Default Company<select name="default_company_id" id="user-default-company"></select></label></div><div class="field-group"><h3>Application Access</h3><div id="user-permission-groups" class="user-permission-groups"></div></div></div>
+                <div class="user-access-layout"><div class="field-group"><h3>Companies</h3><div id="user-company-access" class="user-company-access"></div><label>Default Company<select name="default_company_id" id="user-default-company"></select></label></div><div class="field-group"><h3>Application Access</h3><p id="user-unmanaged-rights-note" class="help-text" hidden></p><div id="user-permission-groups" class="user-permission-groups"></div></div></div>
             </div>
             <div class="tab-panel" id="user-preferences" hidden>
-                <div class="two-col"><div class="field-group"><h3>Language and Signature</h3><label>Language Code<input name="language_code" maxlength="12" placeholder="en_US"></label><label>Email Signature<textarea name="email_signature" rows="7" maxlength="10000"></textarea></label><label>Live Chat Name<input name="live_chat_name" maxlength="120"></label></div><div class="field-group"><h3>Display and Notifications</h3><div class="user-radio-group"><span>Theme</span><label><input type="radio" name="theme" value="system"> System</label><label><input type="radio" name="theme" value="light"> Light</label><label><input type="radio" name="theme" value="dark"> Dark</label></div><div class="user-radio-group"><span>Notifications</span><label><input type="radio" name="notification_preference" value="email"> By Emails</label><label><input type="radio" name="notification_preference" value="in_app"> In Odoo</label></div><label>Spoken Languages<input name="spoken_languages_text" maxlength="260" placeholder="English, বাংলা"></label><label>Expertise<input name="expertise_text" maxlength="500" placeholder="Discuss, Livechat"></label><label>Default Warehouse<select name="default_warehouse_id" id="user-default-warehouse"><option value="">No default warehouse</option></select></label><p id="user-warehouse-help" class="help-text">The default warehouse must belong to the selected default company.</p></div></div>
+                <div class="user-preferences-grid"><div class="user-preferences-column"><label>Language<input name="language_code" maxlength="12" placeholder="en_US" autocomplete="off"></label><label>Email Signature<textarea name="email_signature" rows="6" maxlength="10000"></textarea></label></div><div class="user-preferences-column"><div class="user-radio-group"><span>Theme</span><label><input type="radio" name="theme" value="system"> System</label><label><input type="radio" name="theme" value="light"> Light</label><label><input type="radio" name="theme" value="dark"> Dark</label></div><div class="user-radio-group"><span>Notification</span><label><input type="radio" name="notification_preference" value="email"> By Emails</label><label><input type="radio" name="notification_preference" value="in_app"> In Odoo</label></div><label>Live Chat Name<input name="live_chat_name" maxlength="120"></label><div class="user-preference-field"><span class="user-preference-label">Spoken Languages</span><div class="user-preference-tags" data-user-preference-tags="spoken_languages_text"><div class="user-preference-tag-list" aria-live="polite"></div><input type="text" data-user-preference-tag-entry maxlength="100" placeholder="Add a language…" autocomplete="off" aria-label="Add a spoken language"><input type="hidden" name="spoken_languages_text" value=""></div></div><div class="user-preference-field"><span class="user-preference-label">Expertise</span><div class="user-preference-tags" data-user-preference-tags="expertise_text"><div class="user-preference-tag-list" aria-live="polite"></div><input type="text" data-user-preference-tag-entry maxlength="100" placeholder="Add expertise…" autocomplete="off" aria-label="Add an expertise tag"><input type="hidden" name="expertise_text" value=""></div></div><label>Default Warehouse<select name="default_warehouse_id" id="user-default-warehouse"><option value="">No default warehouse</option></select></label><p id="user-warehouse-help" class="help-text">The default warehouse must belong to the selected default company.</p></div></div>
             </div>
-            <div class="tab-panel" id="user-calendar" hidden><div class="field-group"><h3>Calendar</h3><label>Default View<select name="calendar_default_view"><option value="day">Day</option><option value="week">Week</option><option value="month">Month</option><option value="year">Year</option></select></label><label class="check-row"><input name="calendar_show_weekends" type="checkbox"> Show Weekends</label><p class="help-text">The default view and weekend visibility apply when Calendar opens. Employee working schedules, leave, and holidays are managed separately.</p></div></div>
-            <div class="tab-panel" id="user-phone" hidden><div class="field-group"><h3>Phone</h3><p class="help-text">Phone and mobile numbers are stored on the linked Contact. VoIP account and call-routing settings are not configured in this PHP edition yet.</p><p id="user-phone-summary" class="help-text"></p></div></div>
-            <div class="tab-panel" id="user-security" hidden><div class="field-group"><h3>Security</h3><p id="user-security-summary" class="help-text"></p><div class="security-action-list"><div><strong>Change Password</strong><span>Verify your current password; other active devices will be signed out.</span><button type="button" id="user-change-password" class="button">Change Password</button></div><div><strong>Two-factor Authentication</strong><span id="user-two-factor-description">Use an authenticator app and single-use recovery codes at sign in.</span><button type="button" id="user-two-factor-button" class="button">Set up 2FA</button></div><div><strong>Passkeys</strong><span>Use a device passkey to sign in with user verification.</span><button type="button" id="user-passkeys-button" class="button">Add Passkey</button></div><div><strong>API Keys</strong><span>Create expiring credentials for authenticated ERP API access.</span><button type="button" id="user-api-keys-button" class="button">Manage API Keys</button></div></div><div id="user-passkey-list" class="user-passkey-list" aria-live="polite"></div><div class="user-sessions-heading"><div><strong>Devices</strong><span class="help-text">Review signed-in browsers and end sessions you do not recognize.</span></div><button type="button" id="user-sessions-refresh" class="button button-small">Refresh</button></div><div id="user-session-pagination" class="user-session-pagination"><span id="user-session-page-label" class="help-text">0-0 / 0</span><div><button type="button" id="user-session-previous" class="button button-small" aria-label="Previous device page">‹</button><button type="button" id="user-session-next" class="button button-small" aria-label="Next device page">›</button></div></div><div id="user-session-list" class="user-session-list" aria-live="polite"></div></div></div>
+            <div class="tab-panel" id="user-security" hidden><div class="field-group"><h3>Security</h3><p id="user-security-summary" class="help-text"></p><div class="security-action-list"><div><strong>Change Password</strong><span>Verify your current password; other active devices will be signed out.</span><button type="button" id="user-change-password" class="button">Change Password</button></div><div id="admin-password-reset-action" hidden><strong>Reset User Password</strong><span>Set a new password for this user. Your own password is not required; their active sessions will be ended.</span><button type="button" id="user-reset-password" class="button">Set Password</button></div><div><strong>Two-factor Authentication</strong><span id="user-two-factor-description">Use an authenticator app and single-use recovery codes at sign in.</span><button type="button" id="user-two-factor-button" class="button">Set up 2FA</button></div><div><strong>Passkeys</strong><span>Use a device passkey to sign in with user verification.</span><button type="button" id="user-passkeys-button" class="button">Add Passkey</button></div><div><strong>API Keys</strong><span>Create expiring credentials for authenticated ERP API access.</span><button type="button" id="user-api-keys-button" class="button">Manage API Keys</button></div></div><div id="user-passkey-list" class="user-passkey-list" aria-live="polite"></div><div class="user-sessions-heading"><div><strong>Devices</strong><span class="help-text">Review signed-in browsers and end sessions you do not recognize.</span></div><button type="button" id="user-sessions-refresh" class="button button-small">Refresh</button></div><div id="user-session-pagination" class="user-session-pagination"><span id="user-session-page-label" class="help-text">0-0 / 0</span><div><button type="button" id="user-session-previous" class="button button-small" aria-label="Previous device page">‹</button><button type="button" id="user-session-next" class="button button-small" aria-label="Next device page">›</button></div></div><div id="user-session-list" class="user-session-list" aria-live="polite"></div><section id="user-login-history-section" class="user-login-history-section" hidden><div class="user-sessions-heading"><div><strong>Login History · Latest 10</strong><span class="help-text">Recent sign-in attempts for your account, shown in Asia/Dhaka time.</span></div><button type="button" id="user-login-history-refresh" class="button button-small">Refresh</button></div><div id="user-login-history-message" class="inline-message" role="status" aria-live="polite" hidden></div><div class="user-login-history-wrap"><table><thead><tr><th>Date and time</th><th>Result</th><th>IP address</th><th>Device / browser</th></tr></thead><tbody id="user-login-history-rows"><tr><td colspan="4" class="empty-cell">Loading login history…</td></tr></tbody></table></div></section></div></div>
             <div class="tab-panel" id="user-databases" hidden><div class="field-group"><h3>Databases</h3><p class="help-text">This PHP ERP uses one configured MySQL database for the installation. Database creation and switching are deployment administrator tasks.</p></div></div>
+            <section id="user-invitation-panel" class="user-invitation-panel" hidden>
+                <div><strong>Invitation</strong><p id="user-invitation-help" class="help-text">This user must set a password from an invitation link before they can sign in. The link expires in 7 days.</p></div>
+                <button type="button" id="user-invitation-create" class="button button-small">Create Invitation Link</button>
+                <div class="user-invitation-link-row"><input id="user-invitation-link" type="url" aria-label="Invitation link" readonly hidden><button type="button" id="user-invitation-copy" class="button button-small" hidden>Copy Link</button></div>
+                <span id="user-invitation-state" class="help-text user-invitation-state" role="status" aria-live="polite"></span>
+            </section>
             <div id="user-access-error" class="form-error" role="alert"></div>
-            <div class="dialog-foot"><span id="user-access-save-state" class="help-text"></span><span id="user-profile-help" class="help-text">New users are saved as invited; email delivery is not connected yet.</span><button type="button" class="button" data-close="user-access-dialog">Discard</button><button type="submit" class="button button-primary">Save</button></div>
+            <div class="dialog-foot"><span id="user-access-save-state" class="help-text"></span><span id="user-profile-help" class="help-text">New users are saved as Invited. Save, reopen the profile, and create a one-time invitation link; email delivery is not configured.</span><button type="button" class="button" data-close="user-access-dialog">Discard</button><button type="submit" class="button button-primary">Save</button></div>
         </form>
     </dialog>
 
     <dialog id="password-change-dialog" class="record-dialog password-change-dialog">
         <form id="password-change-form" method="dialog">
             <div class="dialog-head"><div><div class="eyebrow">ACCOUNT SECURITY</div><h2>Change Password</h2></div><button type="button" class="icon-button" data-close="password-change-dialog" aria-label="Close">×</button></div>
-            <div class="field-group password-change-fields"><p class="help-text">Confirm your current password first. A successful change ends your other active sessions.</p><label>Current Password<input name="current_password" type="password" autocomplete="current-password" required maxlength="4096"></label><label>New Password<input name="new_password" type="password" autocomplete="new-password" required minlength="12" maxlength="4096"></label><label>Confirm New Password<input name="confirm_password" type="password" autocomplete="new-password" required minlength="12" maxlength="4096"></label><div id="password-change-error" class="form-error" role="alert"></div></div>
+            <div class="field-group password-change-fields"><p id="password-change-help" class="help-text">Confirm your current password first. A successful change ends your other active sessions.</p><label id="password-current-label">Current Password<input name="current_password" type="password" autocomplete="current-password" required maxlength="4096"></label><label>New Password<input name="new_password" type="password" autocomplete="new-password" required minlength="12" maxlength="4096"></label><label>Confirm New Password<input name="confirm_password" type="password" autocomplete="new-password" required minlength="12" maxlength="4096"></label><div id="password-change-error" class="form-error" role="alert"></div></div>
             <div class="dialog-foot"><span id="password-change-state" class="help-text"></span><button type="button" class="button" data-close="password-change-dialog">Discard</button><button type="submit" class="button button-primary">Confirm Password</button></div>
+        </form>
+    </dialog>
+
+    <dialog id="admin-password-reset-dialog" class="record-dialog password-change-dialog">
+        <form id="admin-password-reset-form" method="dialog">
+            <div class="dialog-head"><div><div class="eyebrow">SETTINGS · USERS</div><h2>Set User Password</h2></div><button type="button" class="icon-button" data-close="admin-password-reset-dialog" aria-label="Close">×</button></div>
+            <div class="field-group password-change-fields"><p id="admin-password-reset-target" class="help-text"></p><p class="help-text">This administrator reset does not require the administrator’s current password. The user’s active sessions will be signed out.</p><label>New Password<input name="new_password" type="password" autocomplete="new-password" required minlength="12" maxlength="4096"></label><label>Confirm New Password<input name="confirm_password" type="password" autocomplete="new-password" required minlength="12" maxlength="4096"></label><div id="admin-password-reset-error" class="form-error" role="alert"></div></div>
+            <div class="dialog-foot"><span id="admin-password-reset-state" class="help-text"></span><button type="button" class="button" data-close="admin-password-reset-dialog">Discard</button><button type="submit" class="button button-primary">Set Password</button></div>
         </form>
     </dialog>
 

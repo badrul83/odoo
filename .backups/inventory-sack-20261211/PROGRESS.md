@@ -1,0 +1,170 @@
+# Contacts Module Progress
+
+Updated: 2026-12-11 (Asia/Dhaka)
+
+## Project and Scope
+
+- Target project: `C:\xampp\htdocs\odoo` only.
+- Server-backed ERP: `C:\xampp\htdocs\odoo\php-erp` — PHP application, JavaScript/CSS UI, PDO MySQL database, SQL migrations.
+- The workspace-root `index.html` and `app.js` are a separate browser-only prototype using `localStorage`. They are not the requested PHP/MySQL target and will not be modified for this Contacts task.
+- Local PHP application base URL from `php-erp/.env`: `http://localhost/odoo/php-erp/public`.
+- Legacy prototype URL currently open in the local browser: `http://localhost/odoo/`.
+- The local PHP URL opens the ERP sign-in page. No credentials were entered.
+
+## Backup Gate
+
+- Code snapshot created before Contacts changes: [`project-code-before-contacts.zip`](C:\xampp\htdocs\odoo\.backups\contacts-audit-20261210\project-code-before-contacts.zip).
+- The snapshot excludes `.git`, runtime/output directories, and `php-erp/.env`; it does not contain runtime database data or secrets.
+- Database backup: **NOT CREATED**. A dump was attempted, failed, and its partial output was removed. A read-only connectivity check to `127.0.0.1:3306` failed (`TcpTestSucceeded=False`); no `mysqld`/`mariadbd` process was found. Service Control Manager inspection was denied by the current environment.
+- No database records were changed. No application code was changed in this checkpoint.
+- Do not start database edits, migrations, or data-writing flows until a verified backup of the project's own database exists. Do not connect to or import a different MariaDB project.
+
+## Part 1 — Runbot Reference Audit
+
+Status: **COMPLETE — visual/browser-level inventory**. Reference screenshots were captured and inspected in the current browser session; they were not exported as local image files. Exact computed font metrics and mobile breakpoints are reserved for Part 10.
+
+### Contacts menu and directory
+
+- Navigation entry: Contacts; Configuration menu present.
+- Main directory: 198 contacts; pager shows 1–80 of 198.
+- Default list columns: Name, Email, Phone, Activities, Country; row selection checkboxes and activity controls are present.
+- View switcher: List, Kanban, Map, Hierarchy, Activity.
+- Search bar, search panel/custom filter, favorites, pagination, optional-column controls, New action, and record-selection bulk actions are present.
+- Optional list columns observed: Created on, Contact, TIN, Next Review, Activation, Partner Level, Email, Phone, Salesperson, Activities, Street, City, State, Country, Pricelist, Stats, Last Reminder Date, Reminder Level, Tags, Company, Total Due, Total Overdue.
+- Filter examples observed: Subject to VAT, Customer Invoices, Vendor Bills, Overdue Invoices, Employees, Subcontractors, Archived; custom filters support any/all matching, archived inclusion, field/operator/value, nested rules, and save-search/favorites.
+- Kanban cards show avatar, contact/parent name, email, phone, location, tags, activity affordance and related-record counts. Map has address search and zoom controls. Hierarchy shows expandable parent/child contacts. Activity view groups records by To-Do, Email, Call, Meeting, UBO Form Request, Document, and Signature with Schedule Activity.
+- Selected-record Actions menu includes Export, spreadsheet, campaign, Duplicate, Archive/Unarchive, Delete, Merge, email, SMS, mailing list, vCard download, Enrich, portal access, activity queue, customer statements, automatic reminders, and UBO form request. These were inspected only; no action was executed.
+
+### Contact form, fields, and actions
+
+- Record toolbar: New breadcrumb/navigation, record Actions menu, 3/80 pager, and smart-button row. Blank New form was opened and discarded without creating a record.
+- Avatar/photo area, contact type (Individual/Company), company/parent relation, name, email, phone, address, TIN/extra identifiers, job position, website, partner level, language, and tags were present.
+- Address fields: Street, Street 2, City, State, Zip, Country.
+- Related child contacts show name, email, phone, job position, and avatar, with Add Related Contacts.
+- Tabs verified: Contacts; Sales & Purchase; Accounting; Partner Assignment; Notes; UBO.
+- Sales & Purchase fields observed:
+  - Sales: Salesperson, Pricelist, Payment Terms, Payment Method, Delivery Method, Incoterm, Incoterm Location, Avalara Code, Avalara Partner Code, Avalara Exemption.
+  - Purchase: Group RFQ, Buyer, Payment Terms, Payment Method, 1099 Box, Receipt Reminder, Days Before Receipt, Supplier Currency, Incoterm, Incoterm Location.
+  - Fiscal Information: Fiscal Position. Misc: Reference, Company, Website, Website Tags, Industry, Barcode.
+- Accounting: Bank accounts, Account Receivable, Account Payable, Auto-post bills, invoice-follow-up settings link, Peppol status, Verify action. Verify was not clicked.
+- Partner Assignment: Commission Plan, Activation, Level Weight, Latest Review, Next Review, Partnership Date, Latitude, Longitude, Refresh.
+- Notes: Internal notes and Warning on Sales Orders and Invoices.
+- UBO: Legal Form, Formation Date, Beneficial Owners table (Name, Control Method, Ownership, Voting Rights, Control Start Date), optional columns, Add a line.
+- Smart buttons observed: Opportunities, Sales, PoS Orders, Invoiced, Open Items, Subscriptions; More menu contains Events, Meetings, Tickets, Tasks, Purchases, Reward Cards, Documents, Lots/Serial Numbers, Certifications, Direct Debit Mandates, Repairs, Website, Shareholders. Counts/amounts are record-specific, not static UI labels.
+- Chatter actions observed: Send message, Log note, WhatsApp, Activity, Search Messages, Attach files, Followers; message/activity timeline is shown below the form.
+- Related-contact dialog inspected without saving. Type tabs: Contact, Invoice, Delivery, Other. Common fields include photo, name, email, phone, notes; address types expose Street, Street 2, City, State, Zip, Country; Delivery exposes GLN. Dialog actions: Save & Close, Save & New, Discard. Discard was used; no contact was created.
+
+### Contacts Configuration lists
+
+- Contact Tags: 9 records; columns Name, Category, Color.
+- Website Tags: empty state; columns Category Name, Class, Is Published.
+- Industries: 85 records; columns Name, Full Name.
+- Countries: 251 records; columns Country Name, Country Code.
+- Fed. States: 2,213 records; columns State Name, State Code, Country.
+- Cities: 10,000+ records; columns Name, Zip, Country, State.
+- Country Group: 11 records; columns Name, Code.
+- Configuration records were opened read-only; none were changed.
+
+### Audit limitations
+
+- Runbot was inspected in its current logged-in session. The visible page screenshots document the list, form, tabs, views, configuration lists, and related-contact dialog.
+- This browser surface did not provide computed CSS inspection. Exact font family/size/weight/line-height/spacing and a mobile viewport audit remain assigned to Part 10; no pixel values are guessed here.
+- This checkpoint establishes the reference inventory only. It does not claim the local implementation matches Runbot.
+
+## Work Queue
+
+### Part 2 — Local Contacts backend/UI source review (read-only)
+
+- PHP route block exposes Contacts list/detail (`GET`), create (`POST`), update (`PATCH`), and archive/restore status (`PATCH`); chatter has timeline, message, activity, and activity-completion endpoints.
+- `ContactRepository` accepts company/parent/type/name, job title, email, phone/mobile, website, TIN, reference, language, address, customer/supplier/employee roles, partner level, sales/purchase/accounting defaults, partner assignment, notes, addresses, tags, bank accounts, and UBO owners. It applies company scope, validation, permissions, and audit logging; bank data uses the configured cipher.
+- Source migrations include shared contacts/addresses/tags, extended Contact profile, chatter, archive permission, dedicated Contact create permission, and export permission. **Applied migration state is unverified** because the project database is offline.
+- Local Contacts UI source currently renders a paged table with search, role/company filters, refresh, active/archive state, open, and archive/restore actions. The form is a modal with a static avatar glyph, primary address and roles, and tabs for Sales & Purchase, Accounting, Partner Assignment, Related Addresses, Notes, and UBO. The form markup has no photo-upload control. This differs from Runbot's multiple directory views and photo-bearing full form; it needs browser comparison after the local app can be opened.
+- No code was edited during this review. Existing unrelated and prior-task changes are already present in the worktree; they must be preserved.
+- Part 2 result: **source inventory complete; runtime/database verification and any write implementation blocked** by the missing verified DB backup and local app sign-in.
+
+| Part | Scope | Status |
+|---|---|---|
+| 1 | Runbot reference audit, view/tab/menu/field checklist | **Complete** (see above) |
+| 2 | Contacts database/backend audit and implementation | Source review complete; runtime/write implementation blocked pending project DB service, sign-in, and verified DB backup |
+| 3 | Add, edit, save, discard | Not started |
+| 4 | Photo lifecycle and default avatar | Not started |
+| 5 | Contact identity and business fields | Not started |
+| 6 | Address behavior | Not started |
+| 7 | Child contacts, tabs, smart buttons, chatter/activity | Not started |
+| 8 | List, Kanban, search, filters, group-by, pagination | Not started |
+| 9 | Archive, duplicate, delete, import/export | Not started |
+| 10 | Browser-inspected typography, color, spacing, responsive/mobile match | Not started |
+| 11 | Full regression and checklist re-audit | Not started |
+
+## Current Blocker / Resume Point
+
+The configured local PHP application currently requires sign-in, and the project database cannot be reached on `127.0.0.1:3306`. The user's instruction says to stop when a password is needed or database-loss risk exists, so no credentials were requested or entered and no database-dependent implementation was started. Resume after the user starts the correct project MySQL service and signs in to the local PHP application in the browser; then create and verify the project DB backup before any writes. Never include the password in chat.
+
+## Checkpoint — Contacts launcher logo (2026-12-10)
+
+- The target was clarified as the Contacts tile in the application launcher.
+- Added an original local vector icon at `php-erp/public/contacts-logo.svg`; it uses the ERP's teal/plum/coral palette and a contact silhouette. No Odoo source, logo, or asset was copied.
+- Updated the launcher renderer to show this image only on the Contacts tile. Other application tiles and data behavior are unchanged; an image-load fallback retains the existing generic Contacts glyph.
+- This is a static frontend change. No database or business records were accessed or changed.
+- Browser visual verification remains pending because the local app requires sign-in; the user instructed not to proceed when a password is needed. The icon markup and stylesheet were reviewed in source, but this checkpoint does not claim a browser-tested visual match.
+
+## Next queued task — Contacts directory screenshot (after current task)
+
+- User asked to defer this work until the current task has been completed and checked.
+- Use the newly supplied Runbot Contacts list screenshot as the visual reference. Match the Contacts page header/logo, New action, search bar, pager (reference shows 1–80 / 204), view buttons, and the list's Name, Email, Phone, Activities, and Country columns.
+- Preserve local ERP contact data and derive displayed rows/counts from the local dataset; screenshot values are layout references, not values to copy into business records.
+
+## Checkpoint — Cross-module audit request (2026-12-11)
+
+### Module 1 — Contacts
+
+- **Runbot Phase 1 audit:** Inspected the live Contacts record and Sales & Purchase tab in the logged-in Runbot. Confirmed the sales fields (Salesperson, Pricelist, Payment Terms, Payment Method, Delivery Method, Incoterm, Incoterm Location, Avalara Code), purchase fields (Group RFQ, Buyer, Payment Terms, Payment Method, 1099 Box, Receipt Reminder, Supplier Currency, Incoterm, Incoterm Location), Fiscal Position, and Misc (Reference, Company, Website, Website Tags, Industry, Barcode). No reference data was saved or changed.
+- **Correct local target:** `http://localhost/odoo/php-erp/public` is the PHP · MySQL ERP. It currently displays its sign-in screen. The already-open `http://localhost/odoo/#/contacts` screen is a separate browser-only prototype and is not being treated as the PHP app target for this task.
+- **Local source audit:** The PHP contact form already renders identity/address/roles, Sales & Purchase, Accounting, Partner Assignment, Related Addresses, Notes, UBO, and chatter/activity. Existing migrations and `ContactRepository` include the shared contact defaults and related records. The PHP directory source is a single table with search, role/company filters, archive/restore, and permission-gated CSV export; Runbot additionally shows Kanban, Map, Hierarchy and Activity views, record pager, optional columns, advanced filters/group-by, and a broader selection action menu.
+- **Confirmed UI gaps from source review:** No contact photo upload control is present in the PHP form markup. The PHP directory does not currently expose the full Runbot view switcher/pager/optional-column/filter/group-by structure. The local `Sales & Purchase` form has most business defaults but requires a logged-in browser/database audit to confirm which company options are populated and saved correctly. No claim of exact visual match is made.
+- **Backup gate:** A code-only snapshot exists at `.backups/contacts-audit-20261210/project-code-before-contacts.zip`; it is not a database backup. A fresh read-only port check on 2026-12-11 found `127.0.0.1:3306` unavailable. No database dump or verified database backup exists. No database records or PHP app data were changed in this audit.
+- **Status:** Contacts Phase 1 source/reference audit is checkpointed. Phase 2 implementation and Phase 3 browser/data verification are **BLOCKED** until the correct local MySQL service is available and the user signs into the PHP app. Contacts is not marked `[VERIFIED]`; Modules 2–6 have not started, preserving the requested one-module-at-a-time order.
+- **Resume step:** Sign in manually in the kept-open local PHP app tab at `http://localhost/odoo/php-erp/public` and start the project's MySQL service. Then verify a database backup before any database-dependent changes. Do not share a password in chat.
+- Start this task only after the current Contacts logo checkpoint is visually verified and closed.
+
+## Later queued task — Contacts Configuration / Contact Tags
+
+- After the current Contacts work and the queued directory screenshot task are closed, audit the Contact Tags configuration view against Runbot.
+- The user reports eight dropdown/records. Open each record one by one, inspect every visible field and option, test the available interactions, and report any issue and every control that could not be reached with its reason.
+- Do not edit Runbot reference records; implement only approved, matching UI behavior in the local project and preserve its existing data.
+- Queue order recorded: current Contacts logo verification → Contacts directory screenshot match → Contact Tags eight-record audit.
+
+## Browser recheck — local PHP sign-in (2026-12-10)
+
+- Runbot Contacts list was reopened and visually checked: Contacts module icon/header, New button, search, pager `1–80 / 204`, List/Kanban/Map/Hierarchy/Activity controls, and Name/Email/Phone/Activities/Country columns are present.
+- The local PHP project URL `http://localhost/odoo/php-erp/public/` still displays its Sign in form. The user's signed-in `http://localhost/odoo/#/contracts` tab is the separate root prototype, not the audited PHP app. No credentials were entered.
+- The PHP tab was left ready for user sign-in. No application data or database changes were made. Contacts icon/list browser verification and subsequent Contact Tags work remain pending until the PHP app is accessible.
+
+## Checkpoint — Contracts launcher tile removed (2026-12-11)
+
+- Removed only the Contracts tile from the launcher application list in php-erp/public/app.js. The Contracts route and hidden navigation entry remain unchanged.
+- Confirmed the launcher list no longer includes Contracts by source inspection. No tests were run.
+
+## Checkpoint — Settings launcher icon added (2026-12-11)
+
+- Added `php-erp/public/settings-logo.svg`, an original vector interpretation of the user-provided Settings tile reference.
+- Updated only the Settings launcher mark to render that asset, with the existing glyph as a load-failure fallback; Contacts and other launcher entries are unchanged.
+- This was a frontend-only change; no records or database settings were modified. Browser verification has not been performed.
+
+## Checkpoint — Visible launcher Contracts tile removed (2026-12-11)
+
+- The latest marked screenshot identifies the root launcher (`http://localhost/odoo/#/`): Contracts is crossed out, Contacts is marked to remain.
+- Removed Contracts from the root launcher's default order and rendered launcher tile list. Existing saved launcher orders are filtered against that list, and Reset layout now also restores an order without Contracts.
+- Contacts and the Contracts route/catalog behavior are unchanged; only the launcher tile is hidden. No local business records were changed.
+- Refreshed the signed-in root launcher and verified in the browser that Contracts is absent and Contacts remains visible.
+
+## Checkpoint — Purchase receipt and supplier bill workflow (2026-12-11)
+
+- Scope confirmed from the user's screenshot URL and live local browser: `http://localhost/odoo/#/purchase` in the root `app.js` browser-localStorage prototype. The separate `php-erp` PHP/MySQL app was not modified.
+- Removed the Purchase dashboard's `Receipt Review` KPI and removed the Receipt Review deep-link tab allowance. Receipt form now exposes Operations, Additional Info, and Note; direct legacy `quality-check` links normalize to Operations. Legacy receipt/QC history is left intact.
+- Removed QC/Receipt Review from the visible PO progression. The status path is Purchase Order → Receipt → Vendor Bill → Payment. Goods bills use the configured bill control; the default received-quantity path waits for a confirmed receipt. Reused active linked bills and prevents a second active vendor bill for the same order; bill posting checks received quantities.
+- Browser verification after reload: Purchase dashboard shows `To Receive` and `Bill To Confirm` without `Receipt Review`; PO detail shows disabled Create Bill until billable quantities exist and the four-step status path; a receipt editor opened from the screenshot route normalizes the legacy QC tab to Operations and contains no Quality Check tab/panel. No business record was saved or changed during this check.
+- `node --check app.js` passed. No test suite was added or run. Fresh pre-edit code backup: `.backups/purchase-workflow-20261211/app.js.before-purchase-workflow.js`. No DB backup was available, and no DB writes were made.
+- Remaining accounting limitation: receipt quantities update browser-local inventory, but automatic stock valuation journal/GRNI accrual is explicitly not connected in this prototype. Vendor bill posting creates AP, and registered payments reduce the supplier due. Full inventory valuation requires an agreed valuation method and server-side transaction/DB backup; this portion is not claimed complete.
+- Added the user-facing step map and current limits to `PURCHASE_WORKFLOW_MAP_BN.md`.
+

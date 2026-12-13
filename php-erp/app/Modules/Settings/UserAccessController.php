@@ -29,7 +29,48 @@ final class UserAccessController
 
     public function options(Request $request,array $params): Response
     {
-        return $this->run('settings.write','User creation options could not be loaded.',function(UserContext $user,Authorization $auth,UserAccessRepository $repo):Response{return Response::json(['ok'=>true]+$repo->options($user));});
+        return $this->run('settings.write','User creation options could not be loaded.',function(UserContext $user,Authorization $auth,UserAccessRepository $repo):Response{return Response::json(['ok'=>true]+$repo->options($user,$auth));});
+    }
+
+    public function loginHistory(Request $request,array $params): Response
+    {
+        try {
+            [$user,$auth,$repo] = $this->context();
+            if (!$auth->allows('settings.write')) throw new AccessDeniedException('You do not have permission to view login history.');
+            return Response::json(['ok' => true] + $repo->loginHistory($user, $auth, $request->query()));
+        } catch (AccessDeniedException $error) {
+            return Response::json(['ok' => false, 'error' => $error->getMessage()], 403);
+        } catch (AuthenticationRequiredException $error) {
+            return Response::json(['ok' => false, 'error' => $error->getMessage()], 401);
+        } catch (InvalidArgumentException $error) {
+            return Response::json(['ok' => false, 'error' => $error->getMessage()], 422);
+        } catch (PDOException $error) {
+            if (($error->errorInfo[1] ?? null) === 1146) {
+                return Response::json(['ok' => false, 'error' => 'Login history is unavailable until migration 068_user_login_history.sql is applied.'], 503);
+            }
+            error_log('Login history read failed: ' . $error->getMessage());
+            return Response::json(['ok' => false, 'error' => 'Login history could not be loaded.'], 500);
+        } catch (Throwable $error) {
+            error_log('Login history read failed: ' . $error->getMessage());
+            return Response::json(['ok' => false, 'error' => 'Login history could not be loaded.'], 500);
+        }
+    }
+
+    public function ownLoginHistory(Request $request,array $params): Response
+    {
+        try {
+            [$user, , $repo] = $this->context();
+            return Response::json(['ok' => true] + $repo->ownLoginHistory($user));
+        } catch (AuthenticationRequiredException $error) {
+            return Response::json(['ok' => false, 'error' => $error->getMessage()], 401);
+        } catch (PDOException $error) {
+            if (($error->errorInfo[1] ?? null) === 1146) return Response::json(['ok' => false, 'error' => 'Login history is unavailable until migration 068_user_login_history.sql is applied.'], 503);
+            error_log('Own login history read failed: ' . $error->getMessage());
+            return Response::json(['ok' => false, 'error' => 'Your login history could not be loaded.'], 500);
+        } catch (Throwable $error) {
+            error_log('Own login history read failed: ' . $error->getMessage());
+            return Response::json(['ok' => false, 'error' => 'Your login history could not be loaded.'], 500);
+        }
     }
 
     public function warehouseOptions(Request $request,array $params): Response
@@ -58,19 +99,150 @@ final class UserAccessController
         return $this->run('settings.write','User could not be created.',function(UserContext $user,Authorization $auth,UserAccessRepository $repo)use($request):Response{return Response::json(['ok'=>true,'user'=>$repo->create($request->input(),$user,$auth,$user->id,$request->remoteAddress())],201);});
     }
 
+    public function createInvitationLink(Request $request,array $params): Response
+    {
+        if(!Session::verifyCsrf($request->header('x-csrf-token')))return Response::json(['ok'=>false,'error'=>'Your session expired. Reload the page and try again.'],419);
+        return $this->run('settings.write','Invitation link could not be created.',function(UserContext $user,Authorization $auth,UserAccessRepository $repo)use($request,$params):Response{
+            $invitation=$repo->createInvitation($this->routeId($params),$user,$auth,$user->id,$request->remoteAddress());
+            $basePath=$this->config->basePath()==='/'?'':$this->config->basePath();
+            return Response::json(['ok'=>true,'invitation'=>['url'=>$basePath.'/invite#'.$invitation['token'],'email'=>$invitation['email'],'expires_at'=>$invitation['expires_at']]]);
+        });
+    }
+
+    public function publicInvitationDetails(Request $request,array $params): Response
+    {
+        if(!Session::verifyCsrf($request->header('x-csrf-token')))return Response::json(['ok'=>false,'error'=>'Reload the invitation page and try again.'],419);
+        try {
+            $input=$request->input();
+            if(array_diff(array_keys($input),['token']))throw new InvalidArgumentException('Unsupported invitation fields.');
+            $repo=new UserAccessRepository(Database::connection($this->config),$this->config->dataEncryptionKey());
+            return Response::json(['ok'=>true,'invitation'=>$repo->invitationDetails((string)($input['token']??''))]);
+        } catch(InvalidArgumentException $error) {
+            return Response::json(['ok'=>false,'error'=>$error->getMessage()],422);
+        } catch(PDOException $error) {
+            error_log('Invitation lookup failed: '.$error->getMessage());
+            return Response::json(['ok'=>false,'error'=>'Invitation links are unavailable until the database migrations are applied.'],503);
+        } catch(Throwable $error) {
+            error_log('Invitation lookup failed: '.$error->getMessage());
+            return Response::json(['ok'=>false,'error'=>'Invitation details could not be loaded.'],500);
+        }
+    }
+
+    public function acceptInvitation(Request $request,array $params): Response
+    {
+        if(!Session::verifyCsrf($request->header('x-csrf-token')))return Response::json(['ok'=>false,'error'=>'Reload the invitation page and try again.'],419);
+        try {
+            $repo=new UserAccessRepository(Database::connection($this->config),$this->config->dataEncryptionKey());
+            return Response::json(['ok'=>true,'message'=>'Your account is confirmed. You can now sign in.']+$repo->acceptInvitation($request->input(),$request->remoteAddress()));
+        } catch(InvalidArgumentException $error) {
+            return Response::json(['ok'=>false,'error'=>$error->getMessage()],422);
+        } catch(PDOException $error) {
+            error_log('Invitation acceptance failed: '.$error->getMessage());
+            return Response::json(['ok'=>false,'error'=>'Your account could not be confirmed because the database is unavailable or its migrations are incomplete.'],503);
+        } catch(Throwable $error) {
+            error_log('Invitation acceptance failed: '.$error->getMessage());
+            return Response::json(['ok'=>false,'error'=>'Your invitation could not be completed.'],500);
+        }
+    }
+
     public function show(Request $request,array $params): Response
     {
-        try{$userIdContext=$this->context();[$user,$auth,$repo]=$userIdContext;$id=$this->routeId($params);if($id!==$user->id&&!$auth->allows('settings.write'))return Response::json(['ok'=>false,'error'=>'You do not have permission to manage this user profile.'],403);$profile=$repo->find($id,$user,$auth);return$profile?Response::json(['ok'=>true,'user'=>$profile,'permissions'=>$auth->allows('settings.write')?$repo->permissions():[]]):Response::json(['ok'=>false,'error'=>'User not found.'],404);}
+        try{$userIdContext=$this->context();[$user,$auth,$repo]=$userIdContext;$id=$this->routeId($params);if($id!==$user->id&&!$auth->allows('settings.write'))return Response::json(['ok'=>false,'error'=>'You do not have permission to manage this user profile.'],403);$profile=$repo->find($id,$user,$auth);return$profile?Response::json(['ok'=>true,'user'=>$profile,'permissions'=>$auth->allows('settings.write')?$repo->permissions($auth):[]]):Response::json(['ok'=>false,'error'=>'User not found.'],404);}
         catch(AuthenticationRequiredException $error){return Response::json(['ok'=>false,'error'=>$error->getMessage()],401);}
         catch(InvalidArgumentException $error){return Response::json(['ok'=>false,'error'=>$error->getMessage()],422);}
         catch(PDOException $error){error_log('User profile read failed: '.$error->getMessage());return Response::json(['ok'=>false,'error'=>'User profile could not be loaded.'],500);}
         catch(Throwable $error){error_log('User profile read failed: '.$error->getMessage());return Response::json(['ok'=>false,'error'=>'User profile could not be loaded.'],500);}
     }
 
+    public function avatar(Request $request,array $params): Response
+    {
+        try {
+            [$user,$auth,$repo]=$this->context();
+            $id=$this->routeId($params);
+            $path=$repo->avatarPath($id,$user,$auth);
+            if($path===null)return Response::json(['ok'=>false,'error'=>'Profile photo not found.'],404);
+            $asset=(new UserAvatarStorage($this->config))->read($path);
+            return $asset?Response::raw($asset['body'],$asset['mime'],200,['Content-Disposition'=>'inline','X-Content-Type-Options'=>'nosniff']):Response::json(['ok'=>false,'error'=>'Profile photo not found.'],404);
+        } catch(AccessDeniedException $error) {
+            return Response::json(['ok'=>false,'error'=>$error->getMessage()],403);
+        } catch(AuthenticationRequiredException $error) {
+            return Response::json(['ok'=>false,'error'=>$error->getMessage()],401);
+        } catch(Throwable $error) {
+            error_log('User profile photo read failed: '.$error->getMessage());
+            return Response::json(['ok'=>false,'error'=>'Profile photo could not be loaded.'],500);
+        }
+    }
+
+    public function uploadAvatar(Request $request,array $params): Response
+    {
+        if(!Session::verifyCsrf($request->header('x-csrf-token')))return Response::json(['ok'=>false,'error'=>'Your session expired. Reload the page and try again.'],419);
+        $storage=new UserAvatarStorage($this->config);$newPath=null;
+        try {
+            [$user,$auth,$repo]=$this->context();
+            $id=$this->routeId($params);
+            $newPath=$storage->store($request->file('avatar'));
+            $saved=$repo->setAvatarPath($id,$newPath,$user,$auth,$user->id,$request->remoteAddress());
+            $storage->delete($saved['old_avatar_path']);
+            return Response::json(['ok'=>true,'user'=>$saved['user']]);
+        } catch(AccessDeniedException $error) {
+            $storage->delete($newPath);
+            return Response::json(['ok'=>false,'error'=>$error->getMessage()],403);
+        } catch(AuthenticationRequiredException $error) {
+            $storage->delete($newPath);
+            return Response::json(['ok'=>false,'error'=>$error->getMessage()],401);
+        } catch(InvalidArgumentException $error) {
+            $storage->delete($newPath);
+            return Response::json(['ok'=>false,'error'=>$error->getMessage()],422);
+        } catch(PDOException $error) {
+            $storage->delete($newPath);
+            error_log('User profile photo upload failed: '.$error->getMessage());
+            return Response::json(['ok'=>false,'error'=>'Profile photo could not be saved. Apply pending database migrations, then retry.'],500);
+        } catch(Throwable $error) {
+            $storage->delete($newPath);
+            error_log('User profile photo upload failed: '.$error->getMessage());
+            return Response::json(['ok'=>false,'error'=>'Profile photo could not be saved.'],500);
+        }
+    }
+
+    public function removeAvatar(Request $request,array $params): Response
+    {
+        if(!Session::verifyCsrf($request->header('x-csrf-token')))return Response::json(['ok'=>false,'error'=>'Your session expired. Reload the page and try again.'],419);
+        $storage=new UserAvatarStorage($this->config);
+        try {
+            [$user,$auth,$repo]=$this->context();
+            $id=$this->routeId($params);
+            $saved=$repo->clearAvatarPath($id,$user,$auth,$user->id,$request->remoteAddress());
+            $storage->delete($saved['old_avatar_path']);
+            return Response::json(['ok'=>true,'avatar_url'=>null]);
+        } catch(AccessDeniedException $error) {
+            return Response::json(['ok'=>false,'error'=>$error->getMessage()],403);
+        } catch(AuthenticationRequiredException $error) {
+            return Response::json(['ok'=>false,'error'=>$error->getMessage()],401);
+        } catch(PDOException $error) {
+            error_log('User profile photo removal failed: '.$error->getMessage());
+            return Response::json(['ok'=>false,'error'=>'Profile photo could not be removed. Apply pending database migrations, then retry.'],500);
+        } catch(Throwable $error) {
+            error_log('User profile photo removal failed: '.$error->getMessage());
+            return Response::json(['ok'=>false,'error'=>'Profile photo could not be removed.'],500);
+        }
+    }
+
     public function update(Request $request,array $params): Response
     {
         if(!Session::verifyCsrf($request->header('x-csrf-token')))return Response::json(['ok'=>false,'error'=>'Your session expired. Reload the page and try again.'],419);
         return $this->run('settings.write','User profile could not be saved.',function(UserContext $user,Authorization $auth,UserAccessRepository $repo)use($request,$params):Response{return Response::json(['ok'=>true,'user'=>$repo->update($this->routeId($params),$request->input(),$user,$auth,$user->id,$request->remoteAddress())]);});
+    }
+
+    public function resetPassword(Request $request,array $params): Response
+    {
+        if(!Session::verifyCsrf($request->header('x-csrf-token')))return Response::json(['ok'=>false,'error'=>'Your session expired. Reload the page and try again.'],419);
+        return $this->run('settings.write','User password could not be reset.',function(UserContext $user,Authorization $auth,UserAccessRepository $repo)use($request,$params):Response{return Response::json(['ok'=>true]+$repo->resetUserPassword($this->routeId($params),$request->input(),$user,$auth,$request->remoteAddress()));});
+    }
+
+    public function setStatus(Request $request,array $params): Response
+    {
+        if(!Session::verifyCsrf($request->header('x-csrf-token')))return Response::json(['ok'=>false,'error'=>'Your session expired. Reload the page and try again.'],419);
+        return $this->run('settings.write','User status could not be changed.',function(UserContext $user,Authorization $auth,UserAccessRepository $repo)use($request,$params):Response{$input=$request->input();if(array_diff(array_keys($input),['status']))throw new InvalidArgumentException('Unsupported user status fields.');$profile=$repo->setStatus($this->routeId($params), (string)($input['status']??''), $user,$auth,$user->id,$request->remoteAddress());return Response::json(['ok'=>true,'user'=>$profile]);});
     }
 
     public function ownSessions(Request $request,array $params): Response
@@ -110,7 +282,7 @@ final class UserAccessController
     public function changeOwnPassword(Request $request,array $params): Response
     {
         if(!Session::verifyCsrf($request->header('x-csrf-token')))return Response::json(['ok'=>false,'error'=>'Your session expired. Reload the page and try again.'],419);
-        return $this->runSelf('Password could not be changed.',function(UserContext $user,Authorization $auth,UserAccessRepository $repo)use($request):Response{return Response::json(['ok'=>true]+$repo->changeOwnPassword($request->input(),$user,$request->remoteAddress()));});
+        return $this->runSelf('Password could not be changed.',function(UserContext $user,Authorization $auth,UserAccessRepository $repo)use($request):Response{return Response::json(['ok'=>true]+$repo->changeOwnPassword($request->input(),$user,$auth,$request->remoteAddress()));});
     }
 
     public function twoFactorStatus(Request $request,array $params): Response
@@ -165,13 +337,14 @@ final class UserAccessController
         catch(AccessDeniedException $error){return Response::json(['ok'=>false,'error'=>$error->getMessage()],403);}
         catch(AuthenticationRequiredException $error){return Response::json(['ok'=>false,'error'=>$error->getMessage()],401);}
         catch(InvalidArgumentException $error){return Response::json(['ok'=>false,'error'=>$error->getMessage()],422);}
-        catch(PDOException $error){$state=(string)($error->errorInfo[0]??$error->getCode());if(str_starts_with($state,'23'))return Response::json(['ok'=>false,'error'=>'A duplicate or linked user record prevented this change.'],409);error_log('User access database operation failed: '.$error->getMessage());return Response::json(['ok'=>false,'error'=>$failure],500);}
+        catch(PDOException $error){$state=(string)($error->errorInfo[0]??$error->getCode());$driverCode=(int)($error->errorInfo[1]??0);if(str_starts_with($state,'23'))return Response::json(['ok'=>false,'error'=>'A duplicate or linked user record prevented this change.'],409);if($driverCode===1146)return Response::json(['ok'=>false,'error'=>'A required database table is missing. Apply the pending ERP migrations, then retry.'],503);if($driverCode===1054||$state==='42S22')return Response::json(['ok'=>false,'error'=>'The user database schema is out of date. Apply the pending ERP migrations, then retry.'],503);error_log('User access database operation failed: '.$error->getMessage());return Response::json(['ok'=>false,'error'=>$failure],500);}
         catch(Throwable $error){error_log('User access operation failed: '.$error->getMessage());return Response::json(['ok'=>false,'error'=>$failure],500);}
     }
 
     private function runSelf(string $failure,callable $action): Response
     {
         try{[$user,$auth,$repository]=$this->context();return$action($user,$auth,$repository);}
+        catch(AccessDeniedException $error){return Response::json(['ok'=>false,'error'=>$error->getMessage()],403);}
         catch(AuthenticationRequiredException $error){return Response::json(['ok'=>false,'error'=>$error->getMessage()],401);}
         catch(InvalidArgumentException $error){return Response::json(['ok'=>false,'error'=>$error->getMessage()],422);}
         catch(PDOException $error){error_log('User security database operation failed: '.$error->getMessage());return Response::json(['ok'=>false,'error'=>$failure],500);}

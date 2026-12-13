@@ -1,0 +1,22 @@
+CREATE TABLE IF NOT EXISTS accounting_fiscal_years (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    company_id BIGINT UNSIGNED NOT NULL,
+    code VARCHAR(32) NOT NULL,
+    name VARCHAR(120) NOT NULL,
+    date_start DATE NOT NULL,
+    date_end DATE NOT NULL,
+    state VARCHAR(16) NOT NULL DEFAULT 'open',
+    created_by BIGINT UNSIGNED NULL,
+    updated_by BIGINT UNSIGNED NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_accounting_fiscal_year_company_code (company_id, code),
+    UNIQUE KEY uq_accounting_fiscal_year_company_start (company_id, date_start),
+    KEY idx_accounting_fiscal_year_company_dates (company_id, date_start, date_end, state),
+    CONSTRAINT fk_accounting_fiscal_year_company FOREIGN KEY (company_id) REFERENCES companies (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_accounting_fiscal_year_creator FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_accounting_fiscal_year_updater FOREIGN KEY (updated_by) REFERENCES users (id) ON DELETE RESTRICT,
+    CONSTRAINT chk_accounting_fiscal_year_dates CHECK (date_start <= date_end),
+    CONSTRAINT chk_accounting_fiscal_year_state CHECK (state IN ('open','closed'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

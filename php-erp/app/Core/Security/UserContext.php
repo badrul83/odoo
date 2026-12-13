@@ -13,6 +13,7 @@ final class UserContext
         public readonly bool $superuser,
         public readonly array $companyIds,
         public readonly ?int $defaultCompanyId,
+        public readonly ?string $avatarUrl = null,
     ) {
     }
 }

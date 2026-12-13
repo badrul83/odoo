@@ -9,6 +9,7 @@ use Erp\Core\Security\UserContext;
 use DateTimeImmutable;
 use InvalidArgumentException;
 use PDO;
+use PDOException;
 
 final class AccountingReportsRepository
 {
@@ -23,7 +24,7 @@ final class AccountingReportsRepository
         $company->execute(['id'=>$companyId]);
         $companyRow = $company->fetch();
         if (!$companyRow) throw new InvalidArgumentException('Company was not found or is archived.');
-        $accounts = $this->pdo->prepare('SELECT id,code,name,account_type FROM accounting_accounts WHERE company_id=:company AND active=1 ORDER BY code,id');
+        $accounts = $this->pdo->prepare('SELECT id,code,name,account_type,active FROM accounting_accounts WHERE company_id=:company ORDER BY code,id');
         $accounts->execute(['company'=>$companyId]);
         return ['company'=>['id'=>(int)$companyRow['id'],'name'=>$companyRow['name'],'currency_code'=>$companyRow['currency_code'],'decimal_places'=>(int)$companyRow['decimal_places']],'accounts'=>$accounts->fetchAll()];
     }
@@ -208,7 +209,7 @@ final class AccountingReportsRepository
     public function report(array $filters, UserContext $user, Authorization $auth): array
     {
         if (!$auth->allows('accounting.read')) throw new AccessDeniedException('You do not have permission to read Accounting reports.');
-        $unknown=array_diff(array_keys($filters),['company_id','report','date_from','date_to','account_id','limit','offset']);
+        $unknown=array_diff(array_keys($filters),['company_id','report','date_from','date_to','account_id','comparison_date','limit','offset']);
         if ($unknown) throw new InvalidArgumentException('Unsupported Accounting report filters: '.implode(', ',$unknown));
         $companyId=$this->companyId($filters['company_id']??$user->defaultCompanyId,$auth);
         if (!$auth->allowsForCompany('accounting.read', $companyId)) throw new AccessDeniedException('You do not have permission to read Accounting reports for this company.');
@@ -216,6 +217,9 @@ final class AccountingReportsRepository
         if(!in_array($report,['trial_balance','general_ledger','profit_loss','balance_sheet'],true))throw new InvalidArgumentException('Select a valid Accounting report.');
         $to=$this->date($filters['date_to']??null,'As-of date');
         $from=$filters['date_from']??null;
+        $comparisonDate=$filters['comparison_date']??null;
+        if($report==='balance_sheet'&&$comparisonDate!==null&&$comparisonDate!=='')$comparisonDate=$this->date($comparisonDate,'Comparison date');
+        else $comparisonDate=null;
         if(in_array($report,['general_ledger','profit_loss'],true)){
             $from=$this->date($from,'Start date');
             if($from>$to)throw new InvalidArgumentException('Start date must be on or before the end date.');
@@ -229,7 +233,11 @@ final class AccountingReportsRepository
             'profit_loss'=>$this->profitLoss($companyId,$from,$to,$limit,$offset,(int)$company['decimal_places']),
             'balance_sheet'=>$this->balanceSheet($companyId,$to,$limit,$offset,(int)$company['decimal_places']),
         };
-        return ['report'=>$report,'company'=>$company,'date_from'=>$from,'date_to'=>$to]+$result;
+        if($report==='balance_sheet'&&$comparisonDate!==null){
+            $comparison=$this->balanceSheet($companyId,$comparisonDate,$limit,$offset,(int)$company['decimal_places']);
+            $result['comparison']=['date_to'=>$comparisonDate,'fiscal_year'=>$comparison['fiscal_year'],'hierarchy'=>$comparison['hierarchy'],'totals'=>$comparison['totals']];
+        }
+        return ['report'=>$report,'company'=>$company,'date_from'=>$from,'date_to'=>$to,'comparison_date'=>$comparisonDate]+$result;
     }
 
     public function move(int $id, Authorization $auth): ?array
@@ -359,12 +367,245 @@ final class AccountingReportsRepository
 
     private function balanceSheet(int $company,string $asOf,int $limit,int $offset,int $places):array
     {
-        $query=$this->pdo->prepare("SELECT a.id,a.code,a.name,a.account_type,COALESCE(SUM(CASE WHEN am.id IS NULL THEN 0 ELSE ml.debit END),0) AS debit_total,COALESCE(SUM(CASE WHEN am.id IS NULL THEN 0 ELSE ml.credit END),0) AS credit_total FROM accounting_accounts a LEFT JOIN accounting_move_lines ml ON ml.account_id=a.id LEFT JOIN accounting_moves am ON am.id=ml.move_id AND am.company_id=a.company_id AND am.state='posted' AND am.accounting_date<=:asof WHERE a.company_id=:company AND a.active=1 AND a.account_type IN ('asset_receivable','asset_cash','asset_current','asset_fixed','asset_non_current','asset_prepayments','liability_payable','liability_credit_card','liability_current','liability_non_current','equity','equity_unaffected','equity_retained') GROUP BY a.id,a.code,a.name,a.account_type ORDER BY CASE WHEN a.account_type LIKE 'asset%' THEN 1 WHEN a.account_type LIKE 'liability%' THEN 2 ELSE 3 END,a.code,a.id");$query->execute(['asof'=>$asOf,'company'=>$company]);$all=[];$assets='0';$liabilities='0';$equity='0';
-        foreach($query->fetchAll() as $row){$debit=$this->toMinor((string)$row['debit_total'],$places);$credit=$this->toMinor((string)$row['credit_total'],$places);$isAsset=str_starts_with($row['account_type'],'asset_');$amount=$isAsset?$this->addMinor($debit,$this->negateMinor($credit)):$this->addMinor($credit,$this->negateMinor($debit));if($debit==='0'&&$credit==='0')continue;$row['section']=$isAsset?'Assets':(str_starts_with($row['account_type'],'liability_')?'Liabilities':'Equity');$row['balance']=$this->fromMinor($amount,$places);$row['id']=(int)$row['id'];$all[]=$row;if($isAsset)$assets=$this->addMinor($assets,$amount);elseif($row['section']==='Liabilities')$liabilities=$this->addMinor($liabilities,$amount);else$equity=$this->addMinor($equity,$amount);}
-        $earningsQuery=$this->pdo->prepare("SELECT COALESCE(SUM(ml.credit-ml.debit),0) FROM accounting_move_lines ml JOIN accounting_moves am ON am.id=ml.move_id AND am.company_id=:company AND am.state='posted' AND am.accounting_date<=:asof JOIN accounting_accounts a ON a.id=ml.account_id AND a.company_id=am.company_id WHERE a.account_type IN ('income','income_other','expense','expense_other','expense_depreciation','expense_direct_cost')");$earningsQuery->execute(['company'=>$company,'asof'=>$asOf]);$earnings=$this->toMinor((string)$earningsQuery->fetchColumn(),$places);
-        if($earnings!=='0'){$all[]=['id'=>null,'code'=>'','name'=>'Unclosed earnings through '.$asOf,'account_type'=>'current_earnings','section'=>'Equity','debit_total'=>'0','credit_total'=>'0','balance'=>$this->fromMinor($earnings,$places)];$equity=$this->addMinor($equity,$earnings);}
-        $all=array_values(array_filter($all,static fn(array $row):bool=>$row['id']===null||$row['balance']!=='0'));
-        return ['records'=>array_slice($all,$offset,$limit),'total'=>count($all),'limit'=>$limit,'offset'=>$offset,'totals'=>['assets'=>$this->fromMinor($assets,$places),'liabilities'=>$this->fromMinor($liabilities,$places),'equity_with_unclosed_earnings'=>$this->fromMinor($equity,$places),'balance_difference'=>$this->fromMinor($this->addMinor($assets,$this->negateMinor($this->addMinor($liabilities,$equity))),$places)]];
+        $fiscalYear=$this->fiscalYearForDate($company,$asOf);
+        $accounts=$this->balanceSheetAccountBalances($company,$asOf,$places);
+        $earnings=$this->balanceSheetEarnings($company,$fiscalYear['date_start'],$asOf,$places);
+
+        $accountGroupByType=[
+            'asset_cash'=>'assets.current.bank_cash',
+            'asset_receivable'=>'assets.current.receivable',
+            'asset_current'=>'assets.current.other',
+            'asset_prepayments'=>'assets.current.other',
+            'asset_fixed'=>'assets.fixed',
+            'asset_non_current'=>'assets.other',
+            'liability_payable'=>'liabilities.current.payable',
+            'liability_credit_card'=>'liabilities.current.credit_cards',
+            'liability_current'=>'liabilities.current.other',
+            'liability_non_current'=>'liabilities.long_term',
+            'equity'=>'equity.capital',
+            'equity_retained'=>'equity.earnings.previous',
+            'equity_unaffected'=>'equity.earnings.current',
+        ];
+        $accountGroups=array_fill_keys(array_values(array_unique($accountGroupByType)),[]);
+        $groupBalances=array_fill_keys(array_keys($accountGroups),'0');
+        foreach($accounts as $account){
+            $groupKey=$accountGroupByType[$account['account_type']]??null;
+            if($groupKey===null)continue;
+            $accountGroups[$groupKey][]=$account;
+            $groupBalances[$groupKey]=$this->addMinor($groupBalances[$groupKey],$account['_balance_minor']);
+        }
+
+        $assetsBankCash=$groupBalances['assets.current.bank_cash'];
+        $assetsReceivable=$groupBalances['assets.current.receivable'];
+        $assetsOtherCurrent=$groupBalances['assets.current.other'];
+        $assetsCurrent=$this->addMinor($this->addMinor($assetsBankCash,$assetsReceivable),$assetsOtherCurrent);
+        $assetsFixed=$groupBalances['assets.fixed'];
+        $assetsOther=$groupBalances['assets.other'];
+        $assets=$this->addMinor($this->addMinor($assetsCurrent,$assetsFixed),$assetsOther);
+
+        $liabilitiesPayable=$groupBalances['liabilities.current.payable'];
+        $liabilitiesCreditCards=$groupBalances['liabilities.current.credit_cards'];
+        $liabilitiesOtherCurrent=$groupBalances['liabilities.current.other'];
+        $liabilitiesCurrent=$this->addMinor($this->addMinor($liabilitiesPayable,$liabilitiesCreditCards),$liabilitiesOtherCurrent);
+        $liabilitiesLongTerm=$groupBalances['liabilities.long_term'];
+        $liabilities=$this->addMinor($liabilitiesCurrent,$liabilitiesLongTerm);
+
+        $equityCapital=$groupBalances['equity.capital'];
+        $equityRetained=$groupBalances['equity.earnings.previous'];
+        $equityCurrentAccount=$groupBalances['equity.earnings.current'];
+        $currentYearAdjustment=$this->addMinor($earnings['current_year'],$this->negateMinor($equityCurrentAccount));
+        $previousYearEarnings=$this->addMinor($equityRetained,$earnings['previous_year']);
+        $totalEarnings=$this->addMinor($previousYearEarnings,$earnings['current_year']);
+        $equity=$this->addMinor($equityCapital,$totalEarnings);
+        $liabilitiesAndEquity=$this->addMinor($liabilities,$equity);
+        $balanceDifference=$this->addMinor($assets,$this->negateMinor($liabilitiesAndEquity));
+
+        $accountNodes=[];
+        foreach($accounts as $account){
+            $accountNodes[$account['id']]=[
+                'key'=>'account:'.$account['id'],
+                'label'=>$account['name'],
+                'row_type'=>'account',
+                'account_id'=>$account['id'],
+                'code'=>$account['code'],
+                'account_type'=>$account['account_type'],
+                'debit_total'=>$account['debit_total'],
+                'credit_total'=>$account['credit_total'],
+                'balance'=>$account['balance'],
+                'expandable'=>false,
+                'children'=>[],
+            ];
+        }
+        $makeGroup=function(string $key,string $label) use($accountGroups,$groupBalances,$places,$accountNodes):array {
+            $children=[];
+            foreach($accountGroups[$key]??[] as $account)$children[]=$accountNodes[$account['id']];
+            return $this->balanceSheetNode($key,$label,'account_group',$this->fromMinor($groupBalances[$key]??'0',$places),$children);
+        };
+        $earningsAccountNodes=[];
+        foreach($accountGroups['equity.earnings.current'] as $account)$earningsAccountNodes[]=$accountNodes[$account['id']];
+        $earningsAccountNodes[]=$this->balanceSheetNode('equity.earnings.current.calculated','Calculated current-year earnings','calculated',$this->fromMinor($currentYearAdjustment,$places));
+        $previousEarningsChildren=[];
+        foreach($accountGroups['equity.earnings.previous'] as $account)$previousEarningsChildren[]=$accountNodes[$account['id']];
+        $previousEarningsChildren[]=$this->balanceSheetNode('equity.earnings.previous.unclosed','Unclosed prior-period profit and loss','calculated',$this->fromMinor($earnings['previous_year'],$places));
+
+        $hierarchy=[
+            $this->balanceSheetNode('assets','Assets','section',null,[
+                $this->balanceSheetNode('assets.current','Current Assets','heading',null,[
+                    $makeGroup('assets.current.bank_cash','Bank and Cash'),
+                    $makeGroup('assets.current.receivable','Accounts Receivable'),
+                    $makeGroup('assets.current.other','Other Current Assets'),
+                ]),
+                $this->balanceSheetNode('assets.current.total','Total Current Assets','subtotal',$this->fromMinor($assetsCurrent,$places)),
+                $makeGroup('assets.fixed','Fixed Assets'),
+                $makeGroup('assets.other','Other Assets'),
+                $this->balanceSheetNode('assets.total','Total Assets','total',$this->fromMinor($assets,$places)),
+            ]),
+            $this->balanceSheetNode('liabilities_equity','Liabilities & Equity','section',null,[
+                $this->balanceSheetNode('liabilities','Liabilities','heading',null,[
+                    $this->balanceSheetNode('liabilities.current','Current Liabilities','heading',null,[
+                        $makeGroup('liabilities.current.payable','Accounts Payable'),
+                        $makeGroup('liabilities.current.credit_cards','Credit Cards'),
+                        $makeGroup('liabilities.current.other','Other Current Liabilities'),
+                    ]),
+                    $this->balanceSheetNode('liabilities.current.total','Total Current Liabilities','subtotal',$this->fromMinor($liabilitiesCurrent,$places)),
+                    $makeGroup('liabilities.long_term','Long-term Liabilities'),
+                    $this->balanceSheetNode('liabilities.total','Total Liabilities','subtotal',$this->fromMinor($liabilities,$places)),
+                ]),
+                $this->balanceSheetNode('equity','Equity (& Earnings)','subsection',null,[
+                    $makeGroup('equity.capital','Equity'),
+                    $this->balanceSheetNode('equity.earnings','Earnings','heading',null,[
+                        $this->balanceSheetNode('equity.earnings.current','Current Year Unallocated Earnings','calculated_group',$this->fromMinor($earnings['current_year'],$places),$earningsAccountNodes),
+                        $this->balanceSheetNode('equity.earnings.previous','Previous Year Earnings','calculated_group',$this->fromMinor($previousYearEarnings,$places),$previousEarningsChildren),
+                        $this->balanceSheetNode('equity.earnings.total','Total Earnings','subtotal',$this->fromMinor($totalEarnings,$places)),
+                    ]),
+                    $this->balanceSheetNode('equity.total','Total Equity (& Earnings)','subtotal',$this->fromMinor($equity,$places)),
+                ]),
+                $this->balanceSheetNode('liabilities_equity.total','Total Liabilities & Equity','total',$this->fromMinor($liabilitiesAndEquity,$places)),
+            ]),
+        ];
+
+        $legacyRows=[];
+        foreach($accounts as $account){
+            if(in_array($account['account_type'],['equity_retained','equity_unaffected'],true)||$account['_balance_minor']==='0')continue;
+            $row=$account;
+            unset($row['_balance_minor']);
+            $row['section']=str_starts_with($account['account_type'],'asset_')?'Assets':(str_starts_with($account['account_type'],'liability_')?'Liabilities':'Equity');
+            $legacyRows[]=$row;
+        }
+        $legacyRows[]=['id'=>null,'code'=>'','name'=>'Current Year Unallocated Earnings','account_type'=>'current_earnings','section'=>'Equity','debit_total'=>'0','credit_total'=>'0','balance'=>$this->fromMinor($earnings['current_year'],$places)];
+        $legacyRows[]=['id'=>null,'code'=>'','name'=>'Previous Year Earnings','account_type'=>'previous_earnings','section'=>'Equity','debit_total'=>'0','credit_total'=>'0','balance'=>$this->fromMinor($previousYearEarnings,$places)];
+
+        $draftQuery=$this->pdo->prepare("SELECT COUNT(*) FROM accounting_moves WHERE company_id=:company AND state='draft' AND accounting_date<=:asof");
+        $draftQuery->execute(['company'=>$company,'asof'=>$asOf]);
+        $unpostedCount=(int)$draftQuery->fetchColumn();
+
+        return [
+            'records'=>array_slice($legacyRows,$offset,$limit),
+            'total'=>count($legacyRows),
+            'limit'=>$limit,
+            'offset'=>$offset,
+            'hierarchy'=>$hierarchy,
+            'fiscal_year'=>$fiscalYear,
+            'basis'=>'accrual',
+            'entry_state'=>'posted',
+            'warnings'=>$unpostedCount>0?[[
+                'code'=>'unposted_journal_entries',
+                'count'=>$unpostedCount,
+                'message'=>'There are unposted journal entries dated on or before this period.',
+            ]]:[],
+            'totals'=>[
+                'assets'=>$this->fromMinor($assets,$places),
+                'total_assets'=>$this->fromMinor($assets,$places),
+                'current_assets'=>$this->fromMinor($assetsCurrent,$places),
+                'liabilities'=>$this->fromMinor($liabilities,$places),
+                'total_liabilities'=>$this->fromMinor($liabilities,$places),
+                'current_liabilities'=>$this->fromMinor($liabilitiesCurrent,$places),
+                'equity'=>$this->fromMinor($equity,$places),
+                'total_equity'=>$this->fromMinor($equity,$places),
+                'current_year_earnings'=>$this->fromMinor($earnings['current_year'],$places),
+                'previous_year_earnings'=>$this->fromMinor($previousYearEarnings,$places),
+                'total_earnings'=>$this->fromMinor($totalEarnings,$places),
+                'total_liabilities_and_equity'=>$this->fromMinor($liabilitiesAndEquity,$places),
+                'equity_with_unclosed_earnings'=>$this->fromMinor($equity,$places),
+                'balance_difference'=>$this->fromMinor($balanceDifference,$places),
+            ],
+        ];
+    }
+
+    private function fiscalYearForDate(int $company,string $asOf):array
+    {
+        try{
+            $query=$this->pdo->prepare('SELECT code,name,date_start,date_end FROM accounting_fiscal_years WHERE company_id=:company AND date_start<=:asof_start AND date_end>=:asof_end ORDER BY date_start DESC,date_end ASC LIMIT 1');
+            $query->execute(['company'=>$company,'asof_start'=>$asOf,'asof_end'=>$asOf]);
+            $period=$query->fetch(PDO::FETCH_ASSOC);
+            if($period){
+                return ['code'=>$period['code'],'name'=>$period['name'],'date_start'=>$period['date_start'],'date_end'=>$period['date_end'],'source'=>'configured'];
+            }
+        }catch(PDOException $error){
+            $driverCode=(int)($error->errorInfo[1]??0);
+            if($driverCode!==1146&&$error->getCode()!=='42S02')throw $error;
+        }
+
+        $asOfDate=DateTimeImmutable::createFromFormat('!Y-m-d',$asOf);
+        if(!$asOfDate)throw new InvalidArgumentException('As-of date must be a valid YYYY-MM-DD date.');
+        $year=$asOfDate->format('Y');
+        return ['code'=>'CY'.$year,'name'=>'Calendar Year '.$year,'date_start'=>$year.'-01-01','date_end'=>$year.'-12-31','source'=>'calendar_default'];
+    }
+
+    private function balanceSheetAccountBalances(int $company,string $asOf,int $places):array
+    {
+        $query=$this->pdo->prepare(
+            "SELECT a.id,a.code,a.name,a.account_type,COALESCE(b.debit_total,0) AS debit_total,COALESCE(b.credit_total,0) AS credit_total " .
+            'FROM accounting_accounts a LEFT JOIN (' .
+                'SELECT ml.account_id,SUM(ml.debit) AS debit_total,SUM(ml.credit) AS credit_total ' .
+                'FROM accounting_move_lines ml JOIN accounting_moves m ON m.id=ml.move_id ' .
+                "WHERE m.company_id=:move_company AND m.state='posted' AND m.accounting_date<=:asof " .
+                'GROUP BY ml.account_id' .
+            ') b ON b.account_id=a.id ' .
+            "WHERE a.company_id=:account_company AND (a.active=1 OR b.account_id IS NOT NULL) AND a.account_type IN ('asset_receivable','asset_cash','asset_current','asset_fixed','asset_non_current','asset_prepayments','liability_payable','liability_credit_card','liability_current','liability_non_current','equity','equity_unaffected','equity_retained') " .
+            'ORDER BY CASE WHEN a.account_type LIKE \'asset%\' THEN 1 WHEN a.account_type LIKE \'liability%\' THEN 2 ELSE 3 END,a.code,a.id'
+        );
+        $query->execute(['move_company'=>$company,'asof'=>$asOf,'account_company'=>$company]);
+        $rows=[];
+        foreach($query->fetchAll(PDO::FETCH_ASSOC) as $row){
+            $debit=$this->toMinor((string)$row['debit_total'],$places);
+            $credit=$this->toMinor((string)$row['credit_total'],$places);
+            $isAsset=str_starts_with($row['account_type'],'asset_');
+            $balanceMinor=$isAsset?$this->addMinor($debit,$this->negateMinor($credit)):$this->addMinor($credit,$this->negateMinor($debit));
+            $rows[]=[
+                'id'=>(int)$row['id'],
+                'code'=>$row['code'],
+                'name'=>$row['name'],
+                'account_type'=>$row['account_type'],
+                'debit_total'=>(string)$row['debit_total'],
+                'credit_total'=>(string)$row['credit_total'],
+                'balance'=>$this->fromMinor($balanceMinor,$places),
+                '_balance_minor'=>$balanceMinor,
+            ];
+        }
+        return $rows;
+    }
+
+    private function balanceSheetEarnings(int $company,string $fiscalYearStart,string $asOf,int $places):array
+    {
+        $query=$this->pdo->prepare(
+            "SELECT COALESCE(SUM(CASE WHEN m.accounting_date>=:current_start THEN ml.credit-ml.debit ELSE 0 END),0) AS current_year_net," .
+            "COALESCE(SUM(CASE WHEN m.accounting_date<:previous_end THEN ml.credit-ml.debit ELSE 0 END),0) AS previous_year_net " .
+            'FROM accounting_move_lines ml JOIN accounting_moves m ON m.id=ml.move_id ' .
+            'JOIN accounting_accounts a ON a.id=ml.account_id AND a.company_id=m.company_id ' .
+            "WHERE m.company_id=:company AND m.state='posted' AND m.accounting_date<=:asof AND a.account_type IN ('income','income_other','expense','expense_other','expense_depreciation','expense_direct_cost')"
+        );
+        $query->execute(['current_start'=>$fiscalYearStart,'previous_end'=>$fiscalYearStart,'company'=>$company,'asof'=>$asOf]);
+        $row=$query->fetch(PDO::FETCH_ASSOC)?:[];
+        return [
+            'current_year'=>$this->toMinor((string)($row['current_year_net']??'0'),$places),
+            'previous_year'=>$this->toMinor((string)($row['previous_year_net']??'0'),$places),
+        ];
+    }
+
+    private function balanceSheetNode(string $key,string $label,string $rowType,?string $balance,array $children=[]):array
+    {
+        return ['key'=>$key,'label'=>$label,'row_type'=>$rowType,'balance'=>$balance,'expandable'=>$children!==[],'children'=>$children];
     }
 
     private function companyDetails(int $companyId):array{$q=$this->pdo->prepare('SELECT c.id,c.name,c.currency_code,cur.decimal_places FROM companies c JOIN currencies cur ON cur.currency_code=c.currency_code WHERE c.id=:id AND c.active=1');$q->execute(['id'=>$companyId]);$row=$q->fetch();if(!$row)throw new InvalidArgumentException('Company was not found or is archived.');return['id'=>(int)$row['id'],'name'=>$row['name'],'currency_code'=>$row['currency_code'],'decimal_places'=>(int)$row['decimal_places']];}

@@ -17,6 +17,8 @@ use Erp\Modules\Export\MasterDataExportController;
 use Erp\Modules\CRM\CrmController;
 use Erp\Modules\Settings\CompanyController;
 use Erp\Modules\Settings\ApprovalController;
+use Erp\Modules\Settings\SystemSettingsController;
+use Erp\Modules\Settings\SystemSettingsRepository;
 use Erp\Modules\Settings\UserAccessController;
 use Erp\Modules\Inventory\InventoryController;
 use Erp\Modules\Inventory\InventoryCycleCountController;
@@ -26,6 +28,7 @@ use Erp\Modules\Sales\SalesTemplateController;
 use Erp\Modules\Contracts\ContractController;
 use Erp\Modules\Invoicing\InvoicingController;
 use Erp\Modules\Accounting\AccountingController;
+use Erp\Modules\Accounting\DayBookController;
 use Erp\Modules\Accounting\ManualJournalEntryController;
 use Erp\Modules\Accounting\BankStatementController;
 use Erp\Modules\Todo\TodoController;
@@ -76,6 +79,21 @@ if ($request->method() === 'GET' && $requestPath === '/') {
     ]);
     exit;
 }
+if ($request->method() === 'GET' && $requestPath === '/invite') {
+    $html = file_get_contents(__DIR__ . '/invitation.html');
+    $basePath = $config->basePath() === '/' ? '' : $config->basePath();
+    $assetVersion = (string)(filemtime(__DIR__ . '/invitation.css') ?: 0) . '-' . (string)(filemtime(__DIR__ . '/invitation.js') ?: 0);
+    header('Content-Type: text/html; charset=utf-8');
+    header('X-Content-Type-Options: nosniff');
+    header('X-Frame-Options: DENY');
+    header('Referrer-Policy: no-referrer');
+    header('Cache-Control: no-store');
+    echo strtr($html === false ? '' : $html, [
+        '@@ERP_BASE_PATH@@' => htmlspecialchars($basePath, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+        '@@ERP_ASSET_VERSION@@' => $assetVersion,
+    ]);
+    exit;
+}
 if ($request->method() === 'GET' && preg_match('#^/book/(?:[a-f0-9]{64}|cancel/[a-f0-9]{64}|manage/[a-f0-9]{64})$#', $requestPath) === 1) {
     $html = file_get_contents(__DIR__ . '/booking.html');
     $basePath = $config->basePath() === '/' ? '' : $config->basePath();
@@ -85,6 +103,14 @@ if ($request->method() === 'GET' && preg_match('#^/book/(?:[a-f0-9]{64}|cancel/[
     header('Cache-Control: no-store');
     echo str_replace('@@ERP_BASE_PATH@@', htmlspecialchars($basePath, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), $html === false ? '' : $html);
     exit;
+}
+if ($config->hasDatabaseCredentials() && !in_array($requestPath, ['/health', '/api/v1/status'], true)) {
+    try {
+        $savedTimezone = Database::connection($config)->query('SELECT timezone FROM erp_app_settings WHERE id = 1')->fetchColumn();
+        if (is_string($savedTimezone) && $savedTimezone !== '') date_default_timezone_set($savedTimezone);
+    } catch (Throwable) {
+        // Keep the APP_TIMEZONE fallback while the database or the optional Settings migration is unavailable.
+    }
 }
 $router = new Router();
 
@@ -111,17 +137,35 @@ $router->get('/api/v1/status', static fn (Request $request, array $params): Resp
     'message' => 'ERP foundation is running. Business modules are being migrated in tracked phases.',
 ]));
 
+// First-run administrator setup and public self-signup are intentionally closed.
+// UserAccessController's authenticated admin-create and invite-token flows remain available.
+$publicAccountCreationDisabled = static fn (Request $request, array $params): Response => Response::json([
+    'ok' => false,
+    'error' => 'Public account creation is disabled. Contact your administrator.',
+], 403);
+$router->get('/api/v1/auth/setup', $publicAccountCreationDisabled);
+$router->post('/api/v1/auth/setup', $publicAccountCreationDisabled);
+$router->get('/api/v1/auth/signup', $publicAccountCreationDisabled);
+$router->post('/api/v1/auth/signup', $publicAccountCreationDisabled);
+
 $dashboard = new DashboardController($config);
 $router->get('/api/v1/dashboard', [$dashboard, 'show']);
 
 $router->get('/api/v1/auth/session', static function (Request $request, array $params) use ($config): Response {
     $user = null;
     $permissions = [];
+    $systemSettings = SystemSettingsController::themeDefaults();
     $calendarPreferences = ['calendar_default_view' => 'month', 'calendar_show_weekends' => true, 'default_warehouse_id' => null];
     if (isset($_SESSION['user_id'])) {
         $user = (new AuthService(Database::connection($config)))->currentUser();
         if ($user) {
             $permissions = (new Erp\Core\Security\Authorization(Database::connection($config), $user))->permissionKeys();
+            try {
+                $settings = (new SystemSettingsRepository(Database::connection($config)))->get();
+                $systemSettings = array_intersect_key($settings, array_flip(['primary_color', 'accent_color', 'font_family', 'font_size', 'logo_size', 'timezone', 'number_format']));
+            } catch (Throwable) {
+                // Login remains available if a database has not applied the optional Settings migration yet.
+            }
             $preferenceQuery = Database::connection($config)->prepare('SELECT calendar_default_view,calendar_show_weekends,default_warehouse_id FROM users WHERE id=:id LIMIT 1');
             $preferenceQuery->execute(['id' => $user->id]);
             $savedCalendarPreferences = $preferenceQuery->fetch();
@@ -137,11 +181,12 @@ $router->get('/api/v1/auth/session', static function (Request $request, array $p
     return Response::json([
         'ok' => true,
         'authenticated' => $user !== null,
-        'user' => $user ? ['id' => $user->id, 'name' => $user->name, 'login' => $user->login] + $calendarPreferences : null,
+        'user' => $user ? ['id' => $user->id, 'name' => $user->name, 'login' => $user->login, 'avatar_url' => $user->avatarUrl] + $calendarPreferences : null,
         'companies' => $user ? $user->companyIds : [],
         'default_company_id' => $user?->defaultCompanyId,
         'superuser' => $user?->superuser ?? false,
         'permissions' => $permissions,
+        'system_settings' => $systemSettings,
         'csrf_token' => Session::csrfToken(),
     ]);
 });
@@ -292,10 +337,12 @@ $router->post('/api/v1/public/appointments/manage/{bookingToken}', [$appointment
 $router->get('/api/v1/public/appointments/cancel/{bookingToken}', [$appointments, 'publicCancellation']);
 $router->post('/api/v1/public/appointments/cancel/{bookingToken}', [$appointments, 'cancelPublicBooking']);
 $accounting = new AccountingController($config);
+$dayBook = new DayBookController($config);
 $router->get('/api/v1/accounting/dashboard', [$accounting, 'dashboard']);
 $router->get('/api/v1/accounting/options', [$accounting, 'options']);
 $router->get('/api/v1/accounting/reports', [$accounting, 'report']);
 $router->get('/api/v1/accounting/moves/{id}', [$accounting, 'showMove']);
+$router->get('/api/v1/accounting/day-book', [$dayBook, 'index']);
 $manualJournalEntries = new ManualJournalEntryController($config);
 $bankStatements = new BankStatementController($config);
 $router->get('/api/v1/accounting/bank-statements/options', [$bankStatements, 'options']);
@@ -352,11 +399,25 @@ $router->post('/api/v1/companies/{companyId}/branches', [$companies, 'createBran
 $router->patch('/api/v1/companies/{companyId}/branches/{branchId}', [$companies, 'updateBranch']);
 $router->delete('/api/v1/companies/{companyId}/branches/{branchId}', [$companies, 'archiveBranch']);
 
+$systemSettings = new SystemSettingsController($config);
+$router->get('/api/v1/settings/app', [$systemSettings, 'show']);
+$router->put('/api/v1/settings/app', [$systemSettings, 'update']);
+$router->get('/api/v1/inventory/settings', [$systemSettings, 'showInventory']);
+$router->put('/api/v1/inventory/settings', [$systemSettings, 'updateInventory']);
+
 $users = new UserAccessController($config);
 $router->get('/api/v1/users', [$users, 'index']);
 $router->get('/api/v1/users/options', [$users, 'options']);
+$router->get('/api/v1/users/login-history', [$users, 'loginHistory']);
+$router->get('/api/v1/users/me/login-history', [$users, 'ownLoginHistory']);
 $router->get('/api/v1/users/warehouse-options', [$users, 'warehouseOptions']);
 $router->post('/api/v1/users', [$users, 'create']);
+$router->get('/api/v1/users/{id}/avatar', [$users, 'avatar']);
+$router->post('/api/v1/users/{id}/avatar', [$users, 'uploadAvatar']);
+$router->delete('/api/v1/users/{id}/avatar', [$users, 'removeAvatar']);
+$router->post('/api/v1/users/{id}/invitation', [$users, 'createInvitationLink']);
+$router->post('/api/v1/public/invitations/preview', [$users, 'publicInvitationDetails']);
+$router->post('/api/v1/public/invitations/accept', [$users, 'acceptInvitation']);
 $router->get('/api/v1/users/me/sessions', [$users, 'ownSessions']);
 $router->get('/api/v1/users/me/passkeys', [$users, 'ownPasskeys']);
 $router->post('/api/v1/users/me/passkeys/register', [$users, 'beginPasskeyRegistration']);
@@ -364,6 +425,7 @@ $router->post('/api/v1/users/me/passkeys/register/complete', [$users, 'finishPas
 $router->post('/api/v1/users/me/passkeys/{id}/remove', [$users, 'removePasskey']);
 $router->post('/api/v1/users/me/sessions/{id}/logout', [$users, 'revokeOwnSession']);
 $router->post('/api/v1/users/me/password', [$users, 'changeOwnPassword']);
+$router->post('/api/v1/users/{id}/password', [$users, 'resetPassword']);
 $router->get('/api/v1/users/me/two-factor', [$users, 'twoFactorStatus']);
 $router->get('/api/v1/users/me/api-keys', [$users, 'apiKeys']);
 $router->post('/api/v1/users/me/api-keys', [$users, 'createApiKey']);
@@ -372,6 +434,7 @@ $router->post('/api/v1/users/me/two-factor/enroll', [$users, 'beginTwoFactorEnro
 $router->post('/api/v1/users/me/two-factor/confirm', [$users, 'confirmTwoFactorEnrollment']);
 $router->post('/api/v1/users/me/two-factor/disable', [$users, 'disableTwoFactor']);
 $router->patch('/api/v1/users/me/preferences', [$users, 'updateOwnPreferences']);
+$router->patch('/api/v1/users/{id}/status', [$users, 'setStatus']);
 $router->get('/api/v1/users/{id}', [$users, 'show']);
 $router->patch('/api/v1/users/{id}', [$users, 'update']);
 

@@ -9112,7 +9112,7 @@ function renderPurchaseOrderForm() {
   const paymentTermOptions = purchasePaymentTermOptions([paymentTerms]);
   const vendorReference = order?.vendorReference ?? selectedSupplier?.supplierReference ?? selectedSupplier?.reference ?? "";
   const company = order?.company || state.settings.companyName || "Arafat Chemica";
-  const buyer = order?.buyer || state.userProfile.login || "purchase3";
+  const buyer = order?.buyer || state.purchaseEditor?.buyer || selectedSupplier?.buyer || state.userProfile.login || "purchase3";
   const vendorNames = [...new Set([...vendors.map((item) => item.name), ...purchaseOrders.map((item) => item.vendor)].filter(Boolean))];
   const taxExcluded = order?.taxExcluded ?? order?.total ?? 0;
   const taxAmount = order?.taxAmount || 0;
@@ -9246,6 +9246,13 @@ function setPurchaseVendor(vendor) {
     }
     terms.value = paymentTerms;
   }
+  const buyerInput = document.querySelector("#order-buyer");
+  const buyer = String(vendor.buyer || linkedContact?.buyer || "").trim();
+  if (buyer && buyerInput) {
+    buyerInput.value = buyer;
+    if (state.purchaseEditor) state.purchaseEditor.buyer = buyer;
+  }
+  if (state.purchaseEditor && document.querySelector("#order-form")) persistPurchaseOrderEditorAutosave();
   input?.focus({ preventScroll: true });
 }
 
@@ -10811,10 +10818,12 @@ function contactRelatedRecords(contact) {
   const opportunityIds = new Set(opportunities.map((item) => String(item.id)));
   const suppliedSkus = new Set(productsForSupplier(contact).map((product) => String(product.sku || "")));
   const lots = (state.inventoryBalances || []).filter((balance) => suppliedSkus.has(String(balance.sku || "")) && (balance.lot || balance.serial || balance.lotName || balance.serialNumber));
+  const invoices = state.invoices.filter((item) => contactRecordMatchesPartner(contact, item, ["contactId", "partnerContactId", "customerId", "vendorContactId"], ["partner", "customer", "vendor"]));
   return {
     opportunities,
     sales: state.salesOrders.filter((item) => contactRecordMatchesPartner(contact, item, ["contactId", "customerId", "partnerId"], ["customer", "partner"])),
-    invoices: state.invoices.filter((item) => contactRecordMatchesPartner(contact, item, ["contactId", "partnerContactId", "customerId", "vendorContactId"], ["partner", "customer", "vendor"])),
+    invoices,
+    vendorBills: invoices.filter((item) => String(item.kind || "").startsWith("in_") && !String(item.kind || "").endsWith("refund")),
     subscriptions: state.inventoryProductSubscriptions.filter((item) => contactRecordMatchesPartner(contact, item, ["contactId", "customerContactId", "partnerId"], ["customer", "partner"])),
     purchaseOrders: purchaseOrders.filter((item) => contactRecordMatchesPartner(contact, item, ["contactId", "vendorContactId", "supplierId"], ["vendor", "supplier"])),
     receipts: state.purchaseReceipts.filter((item) => contactRecordMatchesPartner(contact, item, ["contactId", "vendorContactId", "supplierId"], ["vendor", "supplier"])),
@@ -10830,7 +10839,7 @@ function openContactRelatedRecords(contactId, section = "all") {
   const contact = state.contacts.find((item) => String(item.id) === String(contactId));
   if (!contact) { showToast("Save this contact before opening linked records."); return; }
   const related = contactRelatedRecords(contact);
-  const titleBySection = { opportunities: "Opportunities", sales: "Sales Orders & Quotations", invoices: "Documents", subscriptions: "Subscriptions", purchaseOrders: "Purchases", receipts: "Purchase Receipts", deliveries: "Inventory Deliveries", tasks: "Activities", lots: "Lots/Serial Numbers", repairs: "Repairs", mandates: "Direct Debit Mandates" };
+  const titleBySection = { opportunities: "Opportunities", sales: "Sales Orders & Quotations", invoices: "Documents", vendorBills: "Vendor Bills", subscriptions: "Subscriptions", purchaseOrders: "Purchases", receipts: "Purchase Receipts", deliveries: "Inventory Deliveries", tasks: "Activities", lots: "Lots/Serial Numbers", repairs: "Repairs", mandates: "Direct Debit Mandates" };
   const groups = Object.entries(titleBySection).filter(([key]) => section === "all" || key === section).map(([key, title]) => {
     const rows = related[key] || [];
     const buttons = rows.map((record) => {
@@ -10838,13 +10847,13 @@ function openContactRelatedRecords(contactId, section = "all") {
       const ref = record.ref || record.name || record.summary || title;
       const detail = key === "opportunities" ? `${record.stage || "New"} · ${salesCurrency(record.expectedRevenue || 0)}`
         : key === "sales" ? `${record.customer || ""} · ${record.status || "Quotation"} · ${salesCurrency(record.total || 0)}`
-        : key === "invoices" ? `${record.partner || ""} · ${invoiceLabel(record.kind)} · ${record.status || "Draft"} · ${salesCurrency(record.total || 0)}`
+        : key === "invoices" || key === "vendorBills" ? `${record.partner || ""} · ${invoiceLabel(record.kind)} · ${record.status || "Draft"} · ${salesCurrency(record.total || 0)}`
         : key === "subscriptions" ? `${record.customer || ""} · ${record.interval || "Monthly"} · ${record.status || "Draft"} · ${salesCurrency(record.recurringAmount || 0)}`
         : key === "purchaseOrders" ? `${record.vendor || ""} · ${record.status || "RFQ"} · ${salesCurrency(record.total || 0)}`
         : key === "receipts" ? `${record.vendor || ""} · ${record.status || "Waiting"}`
         : key === "deliveries" ? `${record.customer || ""} · ${record.status || "Draft"}`
         : `${record.type || "Activity"} · ${record.dueDate || ""}`;
-      const actionKey = key === "purchaseOrders" ? "purchase" : key === "receipts" ? "receipt" : key === "deliveries" ? "delivery" : key === "invoices" ? "invoice" : key === "subscriptions" ? "subscription" : key === "opportunities" ? "opportunity" : key === "tasks" ? "opportunity" : "sale";
+      const actionKey = key === "purchaseOrders" ? "purchase" : key === "receipts" ? "receipt" : key === "deliveries" ? "delivery" : key === "invoices" || key === "vendorBills" ? "invoice" : key === "subscriptions" ? "subscription" : key === "opportunities" ? "opportunity" : key === "tasks" ? "opportunity" : "sale";
       const targetId = key === "tasks" ? record.recordId : id;
       return `<button type="button" class="erp-contact-related-record" data-contact-related-open="${actionKey}" data-id="${escapeHtml(targetId)}"><strong>${escapeHtml(ref)}</strong><span>${escapeHtml(detail)}</span><span aria-hidden="true">›</span></button>`;
     }).join("");
@@ -10882,6 +10891,20 @@ function contactSmartPanelMarkup({ contact = null, related = null, salesCount = 
     attributes: { "data-contact-smart": key, ...relatedAttributes(section) },
     title: unsaved ? "Save this contact to open linked records" : "",
   }));
+  if (contact && contactHasSupplierRole(contact)) {
+    const vendorBills = counts.vendorBills || (counts.invoices || []).filter((invoice) => String(invoice.kind || "").startsWith("in_") && !String(invoice.kind || "").endsWith("refund"));
+    items.splice(0, items.length,
+      ["meetings", "▦", "Meetings", String(counts.meetings?.length || 0), "all"],
+      ["opportunities", "★", "Opportunities", String(counts.opportunities?.length || 0), "opportunities"],
+      ["sales", "🛒", "Sales", String(salesCount || counts.sales?.length || 0), "sales"],
+      ["invoices", "▣", "Invoiced", salesCurrency(invoiced), "invoices"],
+      ["vendorBills", "▣", "Vendor Bills", String(vendorBills.length), "vendorBills"],
+      ["subscriptions", "◷", "Subscriptions", String(counts.subscriptions?.length || 0), "subscriptions"],
+    );
+    items.forEach(([key, icon, label, value, section], index) => {
+      items[index] = { iconHtml: icons[icon] || escapeHtml(icon), label, value, className: "erp-contact-smart-button", attributes: { "data-contact-smart": key, ...relatedAttributes(section) }, title: "" };
+    });
+  }
   const menuIcons = {
     purchaseOrders: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="1"/><path d="M3 9h18"/></svg>',
     invoices: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM15 3v5h5M8 12h8M8 16h8"/></svg>',
@@ -10956,6 +10979,7 @@ function renderPartnerContactFormPage() {
   const returnPage = editor.returnPage || "contacts";
   const returnLabel = pageLabels[returnPage] || "Contacts";
   const value = (key, fallback = "") => contact?.[key] ?? fallback;
+  const companyType = value("companyType", value("isCompany") || value("recordType") === "company" ? "company" : "person");
   const isSupplierRole = contact ? contactHasSupplierRole(contact) : kind === "supplier";
   const isCustomerRole = contact ? contactHasDirectCustomerRole(contact) : kind === "customer";
   const isDealerRole = contact ? contactHasDealerRole(contact) : kind === "dealer";
@@ -10973,6 +10997,13 @@ function renderPartnerContactFormPage() {
   const employerOptions = employers.length ? employers : state.contacts.filter((item) => item.id !== contact?.id);
   const countryOptions = ["Bangladesh", "India", "Pakistan", "United States", "United Kingdom", "United Arab Emirates", "Saudi Arabia", "China", "Singapore"];
   const planOptions = (state.contactCommissionPlans || []).map((plan) => [plan.id, plan.name]);
+  const purchaseBuyerOptions = [...new Set([
+    state.settings.adminUser?.login,
+    state.userProfile?.login,
+    ...(state.settings.managedUsers || []).map((user) => user.login || user.name),
+    ...purchaseOrders.map((order) => order.buyer || order.buyerName),
+    value("buyer"),
+  ].map((entry) => String(entry || "").trim()).filter(Boolean))];
   const supplierStatus = isSupplierRole && contact && isSupplierApproved(contact) ? `<span class="status-pill purchase">Approved supplier</span>` : `<span class="status-pill approval">Pending supplier approval</span>`;
   const createPurchaseRfqButton = contact && isSupplierRole && isSupplierApproved(contact) ? `<button type="button" class="action-button secondary" data-contact-related-create="purchase" data-id="${escapeHtml(contact.id)}">Create Purchase Order</button>` : "";
   const bankAccountRows = value("bankAccounts", []);
@@ -10997,7 +11028,7 @@ function renderPartnerContactFormPage() {
   const invoiceFollowUpsMarkup = invoiceReminderSchedules.length
     ? `<label class="erp-contact-check"><input type="checkbox" name="invoiceFollowUpsEnabled" value="1" ${value("invoiceFollowUpsEnabled") ? "checked" : ""}> Enable automatic invoice reminders</label><p class="erp-contact-help">Reminder schedules follow the company Accounting configuration. <button type="button" class="text-link" data-module-page="invoice-reminders">Manage reminders</button></p>`
     : `<input type="hidden" name="invoiceFollowUpsEnabled" value="${value("invoiceFollowUpsEnabled") ? "1" : "0"}"><p class="erp-contact-help erp-contact-reminders-disabled">“Automatic Invoice Reminders” is currently disabled. <button type="button" class="text-link" data-module-page="invoice-reminders">Open settings</button> to enable them.</p>`;
-  const totalInvoiced = related.invoices.filter((item) => item.kind === "out_invoice").reduce((sum, item) => sum + Number(item.total || item.amountTotal || 0), 0);
+  const totalInvoiced = related.invoices.filter((item) => contact && contactHasSupplierRole(contact) ? item.kind === "in_invoice" : item.kind === "out_invoice").reduce((sum, item) => sum + Number(item.total || item.amountTotal || 0), 0);
   const salesCount = related.sales.length;
   const userAccessButton = contact?.userId || contact?.linkedUserId ? `<button type="button" class="action-button secondary settings-contact-user-access" data-open-settings-user="${escapeHtml(contact.userId || contact.linkedUserId)}">User Access</button>` : "";
   const address = contact?.street || contact?.address || "";
@@ -11008,11 +11039,11 @@ function renderPartnerContactFormPage() {
     <div class="sales-document-toolbar"><div class="sales-document-title"><button type="button" class="action-button secondary" data-contact-editor-action="discard">${escapeHtml(returnLabel)}</button><div><button type="button" class="sales-breadcrumb" data-contact-editor-action="discard">${escapeHtml(returnLabel)}</button><h1>${existing ? escapeHtml(contact.name) : `New ${kindLabel}`}</h1><small>${kindLabel} · shared across your business records</small></div></div>${userAccessButton}${contactSmartPanelMarkup({ contact, related, salesCount, invoiced: totalInvoiced, taskCount: related.tasks.length })}<button type="button" class="soft-icon-button" data-contact-editor-action="discard" aria-label="Close">×</button></div>
     <div class="sales-document-actionbar"><div class="sales-document-buttons"><button type="button" class="action-button secondary" data-contact-editor-action="discard">Discard</button><button type="submit" class="action-button" form="partner-contact-form">Save</button></div><div class="sales-statusbar invoice-statusbar"><span class="is-current">${kindLabel}</span><span>${isSupplierRole ? (contact && isSupplierApproved(contact) ? "Approved" : "Approval needed") : contactRoleSummary}</span></div></div>
     <div class="erp-finance-form-layout"><main><form id="partner-contact-form" data-id="${contact?.id ?? ""}"><article class="sales-document-card erp-contact-card">
-      <div class="erp-contact-identity">${avatar}<div class="erp-contact-primary"><input name="name" aria-label="Name" required maxlength="120" placeholder="Name (company or person)" value="${escapeHtml(contact?.name || editor.initialName || "")}"><div class="erp-contact-meta"><label class="contacts-kind-wrap">▦ ${kindSelect}</label><label>✉ <input name="email" aria-label="Email" type="email" maxlength="120" placeholder="Email" value="${escapeHtml(contact?.email || "")}"></label><label>☎ <input name="phone" aria-label="Phone" type="tel" maxlength="40" placeholder="Phone" value="${escapeHtml(contact?.phone || "")}"></label><label>▣ <input name="mobile" aria-label="Mobile" type="tel" maxlength="40" placeholder="Mobile" value="${escapeHtml(contact?.mobile || "")}"></label></div></div></div>
+      <div class="erp-contact-identity">${avatar}<div class="erp-contact-primary"><input name="name" aria-label="Name" required maxlength="120" placeholder="Name (company or person)" value="${escapeHtml(contact?.name || editor.initialName || "")}"><div class="erp-contact-company-type" role="radiogroup" aria-label="Company type"><label><input type="radio" name="companyType" value="person" ${companyType === "person" ? "checked" : ""}> Individual</label><label><input type="radio" name="companyType" value="company" ${companyType === "company" ? "checked" : ""}> Company</label></div><div class="erp-contact-meta"><label class="contacts-kind-wrap">▦ ${kindSelect}</label><label>✉ <input name="email" aria-label="Email" type="email" maxlength="120" placeholder="Email" value="${escapeHtml(contact?.email || "")}"></label><label>☎ <input name="phone" aria-label="Phone" type="tel" maxlength="40" placeholder="Phone" value="${escapeHtml(contact?.phone || "")}"></label><label>▣ <input name="mobile" aria-label="Mobile" type="tel" maxlength="40" placeholder="Mobile" value="${escapeHtml(contact?.mobile || "")}"></label></div></div></div>
       <section class="erp-contact-details"><div><h3>Address</h3><input name="street" placeholder="Street..." value="${escapeHtml(address)}"><input name="street2" placeholder="Street 2..." value="${escapeHtml(contact?.street2 || "")}"><div class="erp-contact-address-row"><input name="city" placeholder="City" aria-label="City" value="${escapeHtml(contact?.city || contact?.area || "")}"><input name="state" placeholder="State" aria-label="State" value="${escapeHtml(contact?.state || "")}"><input name="zip" placeholder="ZIP" aria-label="ZIP" value="${escapeHtml(contact?.zip || "")}"></div><div class="erp-contact-address-row"><label class="erp-contact-country">Country<input name="country" list="partner-country-options" value="${escapeHtml(contact?.country || "Bangladesh")}" placeholder="Country"><datalist id="partner-country-options">${countryOptions.map((item) => `<option>${item}</option>`).join("")}</datalist></label><div class="erp-contact-tin-fields">${field("TIN", "taxId", value("taxId"), 'placeholder="Tax Identification Number"')}${additionalTaxIdFields}</div></div></div><div class="erp-contact-extra">${field("Company Employer", "company", value("company"), 'placeholder="Company or parent contact" list="partner-company-options"')}<datalist id="partner-company-options">${employerOptions.map((item) => `<option value="${escapeHtml(item.name)}"></option>`).join("")}</datalist>${field("Job Position", "jobTitle", value("jobTitle"), 'placeholder="e.g. Sales Director"')}${field("Website", "website", value("website"), 'type="url" placeholder="https://www.example.com"')}${select("Partner Level", "partnerLevel", ["Gold", "Silver", "Bronze", "Members"], value("partnerLevel"))}${select("Language", "language", [["en_US", "English (US)"], ["bn_BD", "Bengali / Bangla"], ["en_GB", "English (UK)"], ["ar_001", "Arabic"]], value("language", "en_US"))}${field("Tags", "tags", selectedTags, 'placeholder="B2B, VIP, Consulting"')}${select("Contact Type", "recordType", [["person", "Individual"], ["company", "Company"], ["invoice", "Invoice Address"], ["delivery", "Delivery Address"], ["other", "Other Address"]], value("recordType", "person"))}${field("Area / Territory", "area", value("area", contact?.city || ""), 'placeholder="District, upazila, or route"')}</div></section>
-      <nav class="sales-document-tabs erp-contact-tabs" aria-label="Contact details"><button type="button" class="is-active" data-contact-tab="details">Contacts</button><button type="button" data-contact-tab="sales">Sales &amp; Purchase</button><button type="button" data-contact-tab="accounting">Accounting</button><button type="button" data-contact-tab="partner-assignment">Partner Assignment</button><button type="button" data-contact-tab="notes">Notes</button><button type="button" data-contact-tab="ubo">UBO</button></nav>
+      <nav class="sales-document-tabs erp-contact-tabs" aria-label="Contact details"><button type="button" class="is-active" data-contact-tab="details">Contacts &amp; Addresses</button><button type="button" data-contact-tab="sales">Sales &amp; Purchase</button><button type="button" data-contact-tab="accounting">Accounting</button><button type="button" data-contact-tab="notes">Internal Notes</button><button type="button" data-contact-tab="partner-assignment">Partner Assignment</button><button type="button" data-contact-tab="ubo">UBO</button></nav>
       <section class="sales-tab-panel is-active" data-contact-panel="details"><div class="erp-contact-tab-section"><h3>RELATED CONTACTS</h3><p class="erp-contact-help">Add the people and invoice or delivery addresses linked to this company.</p>${relatedRows}</div></section>
-      <section class="sales-tab-panel" data-contact-panel="sales"><fieldset class="erp-contact-role-controls"><legend>Contact Roles</legend><label><input type="checkbox" name="isCustomer" value="1" data-partner-role="customer" ${isCustomerRole ? "checked" : ""}> Customer <small>Sales and customer documents</small></label><label><input type="checkbox" name="isSupplier" value="1" data-partner-role="supplier" ${isSupplierRole ? "checked" : ""}> Supplier <small>Purchases and vendor bills</small></label></fieldset><section class="erp-contact-tab-section erp-contact-purchase-link"><h3>PURCHASE LINK</h3><p class="erp-contact-help">Mark this Contact as a Supplier, save it, and approve it. Purchase will use this same Contact record.</p><div data-partner-kind-panel="supplier" ${isSupplierRole ? "" : "hidden"}>${field("Supplier Reference", "supplierReference", value("supplierReference", value("reference")), 'placeholder="Supplier reference"')}${field("Supplier Agreement", "purchaseAgreement", value("purchaseAgreement"), 'maxlength="160" placeholder="Optional · configured once per supplier"')}${select("Payment Terms", "paymentTerms", purchasePaymentTermOptions([value("paymentTerms")]), value("paymentTerms", "Immediate"))}<label class="erp-contact-check"><input type="checkbox" name="defaultPurchaseVendor" value="1" ${value("defaultPurchaseVendor") ? "checked" : ""}> Default Purchase Vendor</label><div class="erp-contact-field"><label>Approval</label><div class="contacts-approval-state">${supplierStatus}</div></div>${createPurchaseRfqButton}</div></section></section><section class="sales-tab-panel" data-contact-panel="accounting"><div class="erp-contact-columns"><section class="erp-contact-tab-section"><h3>GENERAL</h3>${bankAccountsMarkup}${field("Account Receivable", "receivableAccount", value("receivableAccount", "121000 Accounts Receivable"))}${field("Account Payable", "payableAccount", value("payableAccount", "211000 Accounts Payable"))}${select("Auto-post bills", "autoPostBills", ["Always", "Ask after 3 validations without edits", "Ask each time", "Never"], value("autoPostBills", "Ask after 3 validations without edits"))}</section><section class="erp-contact-tab-section"><h3>INVOICE FOLLOW-UPS</h3>${invoiceFollowUpsMarkup}<h3 class="erp-contact-subhead">CUSTOMER INVOICES</h3><input type="hidden" name="peppolStatus" value="${escapeHtml(value("peppolStatus", "Unchecked"))}"><div class="erp-contact-peppol"><span>Peppol status</span><strong data-peppol-status>${escapeHtml(value("peppolStatus", "Unchecked"))}</strong><button type="button" class="action-button secondary" data-contact-verify-peppol>Verify</button></div><p class="erp-contact-help">Bills, invoices, payments and balances remain linked to this contact.</p></section></div></section>
+      <section class="sales-tab-panel" data-contact-panel="sales"><fieldset class="erp-contact-role-controls"><legend>Contact Roles</legend><label><input type="checkbox" name="isCustomer" value="1" data-partner-role="customer" ${isCustomerRole ? "checked" : ""}> Customer <small>Sales and customer documents</small></label><label><input type="checkbox" name="isSupplier" value="1" data-partner-role="supplier" ${isSupplierRole ? "checked" : ""}> Supplier <small>Purchases and vendor bills</small></label></fieldset><section class="erp-contact-tab-section erp-contact-purchase-link"><h3>PURCHASE LINK</h3><p class="erp-contact-help">Mark this Contact as a Supplier, save it, and approve it. Purchase will use this same Contact record.</p><div data-partner-kind-panel="supplier" ${isSupplierRole ? "" : "hidden"}>${field("Supplier Reference", "supplierReference", value("supplierReference", value("reference")), 'placeholder="Supplier reference"')}${field("Supplier Agreement", "purchaseAgreement", value("purchaseAgreement"), 'maxlength="160" placeholder="Optional · configured once per supplier"')}${select("Payment Terms", "paymentTerms", purchasePaymentTermOptions([value("paymentTerms")]), value("paymentTerms", "Immediate"))}${select("Buyer", "buyer", purchaseBuyerOptions, value("buyer", state.userProfile?.login || ""))}<label class="erp-contact-check"><input type="checkbox" name="defaultPurchaseVendor" value="1" ${value("defaultPurchaseVendor") ? "checked" : ""}> Default Purchase Vendor</label><div class="erp-contact-field"><label>Approval</label><div class="contacts-approval-state">${supplierStatus}</div></div>${createPurchaseRfqButton}</div></section></section><section class="sales-tab-panel" data-contact-panel="accounting"><div class="erp-contact-columns"><section class="erp-contact-tab-section"><h3>GENERAL</h3>${bankAccountsMarkup}${field("Account Receivable", "receivableAccount", value("receivableAccount", "121000 Accounts Receivable"))}${field("Account Payable", "payableAccount", value("payableAccount", "211000 Accounts Payable"))}${field("LEI", "lei", value("lei"), 'maxlength="20" placeholder="Legal Entity Identifier"')}${select("Auto-post bills", "autoPostBills", ["Always", "Ask after 3 validations without edits", "Ask each time", "Never"], value("autoPostBills", "Ask after 3 validations without edits"))}</section><section class="erp-contact-tab-section"><h3>INVOICE FOLLOW-UPS</h3>${invoiceFollowUpsMarkup}<h3 class="erp-contact-subhead">CUSTOMER INVOICES</h3><input type="hidden" name="peppolStatus" value="${escapeHtml(value("peppolStatus", "Unchecked"))}"><div class="erp-contact-peppol"><span>Peppol status</span><strong data-peppol-status>${escapeHtml(value("peppolStatus", "Unchecked"))}</strong><button type="button" class="action-button secondary" data-contact-verify-peppol>Verify</button></div><p class="erp-contact-help">Bills, invoices, payments and balances remain linked to this contact.</p></section></div></section>
       <section class="sales-tab-panel" data-contact-panel="partner-assignment"><div class="erp-contact-columns"><section class="erp-contact-tab-section"><h3>PARTNER ACTIVATION</h3><div class="erp-contact-plan-select">${select("Commission Plan", "commissionPlanId", planOptions, value("commissionPlanId"))}<button type="button" class="action-button secondary" data-contact-create-plan>Create</button></div>${select("Activation", "activation", ["Fully Operational", "Ramp-up", "First Contact"], value("activation"))}${field("Level Weight", "levelWeight", value("levelWeight", 0), 'type="number" min="0" step="0.01"')}</section><section class="erp-contact-tab-section"><h3>PARTNER REVIEW</h3>${field("Latest Review", "latestReview", value("latestReview"), 'type="date"')}${field("Next Review", "nextReview", value("nextReview"), 'type="date"')}${field("Partnership Date", "partnershipDate", value("partnershipDate"), 'type="date"')}</section></div><section class="erp-contact-tab-section erp-contact-geolocation"><h3>GEOLOCATION</h3><div class="erp-contact-columns">${field("Latitude", "latitude", value("latitude", "0.0000000"), 'type="number" step="0.0000001"')}${field("Longitude", "longitude", value("longitude", "0.0000000"), 'type="number" step="0.0000001"')}</div><button type="button" class="action-button secondary" data-contact-compute-location>⚙ Compute based on address</button></section></section>
       <section class="sales-tab-panel" data-contact-panel="notes"><div class="erp-contact-tab-section"><h3>NOTES</h3><div class="erp-contact-field"><label for="partner-notes">Internal Notes</label><textarea id="partner-notes" name="notes" placeholder="Notes for your team...">${escapeHtml(value("notes"))}</textarea></div><div class="erp-contact-field"><label for="partner-comment">Contact Notes</label><textarea id="partner-comment" name="comment" placeholder="Additional contact information...">${escapeHtml(value("comment"))}</textarea></div></div></section>
       <section class="sales-tab-panel" data-contact-panel="ubo"><div class="erp-contact-columns"><section class="erp-contact-tab-section"><h3>LEGAL ENTITY</h3>${select("Legal Form", "legalForm", ["Company", "Corporation", "Partnership", "Limited Liability Company", "Sole Proprietorship", "Non-profit", "Other"], value("legalForm"))}</section><section class="erp-contact-tab-section">${field("Formation Date", "formationDate", value("formationDate"), 'type="date"')}</section></div><section class="erp-contact-tab-section"><h3>BENEFICIAL OWNERS</h3>${ownerRows}</section></section>
@@ -30472,12 +30503,13 @@ document.addEventListener("submit", async (event) => {
     const isCustomer = data.get("isCustomer") === "1";
     const isDealer = data.get("isDealer") === "1";
     const isNonRegisteredDealer = data.get("isNonRegisteredDealer") === "1";
+    const companyType = get("companyType", previous?.companyType || (previous?.isCompany || previous?.recordType === "company" ? "company" : "person"));
     const record = {
       ...(previous || {}), id, kind, name,
       email: String(data.get("email") || "").trim(), phone: String(data.get("phone") || "").trim(),
       street, street2, city, state: region, zip, country: String(data.get("country") || "").trim(),
       address: [street, street2, city, region, zip, String(data.get("country") || "").trim()].filter(Boolean).join(", "),
-      website: get("website"), tags: get("tags"), recordType: get("recordType", "person"), isCompany: get("recordType", "person") === "company",
+      website: get("website"), tags: get("tags"), recordType: get("recordType", "person"), companyType, isCompany: companyType === "company", lei: get("lei"), buyer: get("buyer"),
       company: get("company"), companyEmployer: get("company"), jobTitle: get("jobTitle"), partnerLevel: get("partnerLevel"), language: get("language", "en_US"),
       reference: isSupplier ? supplierReference : partnerReference, supplierReference, partnerReference, paymentTerms: String(data.get("paymentTerms") || "Immediate").trim(),
       purchaseAgreement: isSupplier ? get("purchaseAgreement", previous?.purchaseAgreement || "") : (previous?.purchaseAgreement || ""),
@@ -30529,14 +30561,12 @@ document.addEventListener("submit", async (event) => {
     state.contactEditor = null;
     if (returnContext?.source === "invoice" && returnContext.editor) {
       const invoiceEditor = returnContext.editor;
-      if (!invoiceEditor.id) {
-        invoiceEditor.partner = name;
-        invoiceEditor.contactId = id;
-        invoiceEditor.autosaveFields = invoiceEditor.autosaveFields || {};
-        invoiceEditor.autosaveFields.partner = [{ value: name }];
-        if (!returnContext.existingContactId && (record.purchasePaymentTerms || record.paymentTerms)) {
-          invoiceEditor.autosaveFields.paymentTerms = [{ value: record.purchasePaymentTerms || record.paymentTerms }];
-        }
+      invoiceEditor.partner = name;
+      invoiceEditor.contactId = id;
+      invoiceEditor.autosaveFields = invoiceEditor.autosaveFields || {};
+      invoiceEditor.autosaveFields.partner = [{ value: name }];
+      if (!returnContext.existingContactId && (record.purchasePaymentTerms || record.paymentTerms)) {
+        invoiceEditor.autosaveFields.paymentTerms = [{ value: record.purchasePaymentTerms || record.paymentTerms }];
       }
       state.invoiceEditor = invoiceEditor;
       state.page = returnPage;

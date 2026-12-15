@@ -1788,6 +1788,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .erp-contact-primary > input { width: 100%; padding: 4px 0 7px; border: 0; border-bottom: 1px solid #078c8e; border-radius: 0; outline: 0; color: #27323b; background: transparent; font-size: clamp(23px,3vw,34px); font-weight: 400; }
 .erp-contact-primary > input::placeholder { color: #bdc7d1; }
 .erp-contact-meta { display: grid; grid-template-columns: repeat(2,minmax(0,220px)); gap: 5px 16px; padding-top: 8px; color: #61707d; font-size: 11px; }
+.erp-contact-company-type { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 8px; color: #4f5c65; font-size: 12px; }
+.erp-contact-company-type label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.erp-contact-company-type input { width: 14px; height: 14px; margin: 0; accent-color: #805675; }
 .erp-contact-meta label, .erp-contact-meta > label { display: flex; min-width: 0; align-items: center; gap: 6px; }
 .erp-contact-meta input { width: 100%; min-width: 0; padding: 3px 0; border: 0; outline: 0; color: #3d4953; background: transparent; font: inherit; }
 .erp-contact-meta input::placeholder { color: #aab5bf; }

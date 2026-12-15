@@ -659,25 +659,49 @@ function persistDesktopProductShortcuts() {
   }
 }
 
-const defaultDashboardRecords = isFreshCompanyStart ? [] : [
-  { id: "sales", name: "Sales", section: "Sales", accessGroup: "Sales / Administrator", allowedUsers: "", published: true, type: "sales" },
-  { id: "product", name: "Product", section: "Sales", accessGroup: "Sales / Administrator", allowedUsers: "", published: true, type: "product" },
-  { id: "invoicing", name: "Invoicing", section: "Finance", accessGroup: "Accounting / Invoicing", allowedUsers: "", published: true, type: "invoicing" },
+const dashboardOverviewRecord = { id: "erp-overview", name: "ERP Overview", section: "Overview", accessGroup: "All Users", allowedUsers: "", published: true, type: "overview" };
+const dashboardOverviewMigrationKey = "odooDashboardOverviewMigrationV1";
+const dashboardOverviewSectionMigrationKey = "odooDashboardOverviewSectionMigrationV1";
+const defaultDashboardRecords = [
+  { ...dashboardOverviewRecord },
+  ...(isFreshCompanyStart ? [] : [
+    { id: "sales", name: "Sales", section: "Sales", accessGroup: "Sales / Administrator", allowedUsers: "", published: true, type: "sales" },
+    { id: "product", name: "Product", section: "Sales", accessGroup: "Sales / Administrator", allowedUsers: "", published: true, type: "product" },
+    { id: "invoicing", name: "Invoicing", section: "Finance", accessGroup: "Accounting / Invoicing", allowedUsers: "", published: true, type: "invoicing" },
+  ]),
 ];
 
 function readDashboardRecords() {
   try {
     const saved = localStorage.getItem("odooDashboardRecords");
-    if (saved !== null) { const records = JSON.parse(saved); return Array.isArray(records) ? records : defaultDashboardRecords.map((record) => ({ ...record })); }
+    if (saved !== null) {
+      const records = JSON.parse(saved);
+      if (!Array.isArray(records)) return defaultDashboardRecords.map((record) => ({ ...record }));
+      if (localStorage.getItem(dashboardOverviewMigrationKey) !== "done") {
+        if (!records.some((record) => record?.id === dashboardOverviewRecord.id || record?.type === "overview")) records.unshift({ ...dashboardOverviewRecord });
+        localStorage.setItem("odooDashboardRecords", JSON.stringify(records));
+        localStorage.setItem(dashboardOverviewMigrationKey, "done");
+      }
+      return records;
+    }
   } catch { /* Use the in-memory defaults if storage is unavailable. */ }
   return defaultDashboardRecords.map((record) => ({ ...record }));
 }
 
 function readDashboardSections() {
-  const defaults = ["Sales", "Finance", "Logistics", "Services", "Marketing", "Website", "Human Resources"];
+  const defaults = ["Overview", "Sales", "Finance", "Logistics", "Services", "Marketing", "Website", "Human Resources"];
   try {
     const saved = localStorage.getItem("odooDashboardSections");
-    if (saved !== null) { const sections = JSON.parse(saved); return Array.isArray(sections) ? sections : defaults; }
+    if (saved !== null) {
+      const sections = JSON.parse(saved);
+      if (!Array.isArray(sections)) return defaults;
+      if (localStorage.getItem(dashboardOverviewSectionMigrationKey) !== "done") {
+        if (!sections.includes("Overview")) sections.unshift("Overview");
+        localStorage.setItem("odooDashboardSections", JSON.stringify(sections));
+        localStorage.setItem(dashboardOverviewSectionMigrationKey, "done");
+      }
+      return sections;
+    }
   } catch { /* Use the default section list if storage is unavailable. */ }
   return defaults;
 }
@@ -740,6 +764,7 @@ const defaultAccountingAccounts = [
   { code: "121100", name: "Products to receive", type: "asset", group: "Current Assets", accountTypeLabel: "Current Assets", reconcile: true },
   { code: "128000", name: "Prepaid Expenses", type: "asset", group: "Current Assets", accountTypeLabel: "Current Assets", reconcile: false },
   { code: "131000", name: "Tax Paid", type: "asset", group: "Current Assets", accountTypeLabel: "Current Assets", reconcile: false },
+  { code: "132000", name: "Tax Receivable", type: "asset", group: "Current Assets", accountTypeLabel: "Current Assets", reconcile: false },
   { code: "141000", name: "Prepayments", type: "asset", group: "Current Assets", accountTypeLabel: "Prepayments", reconcile: false },
   { code: "151000", name: "Fixed Asset", type: "asset", group: "Non-current Assets", accountTypeLabel: "Fixed Assets", reconcile: false },
   { code: "191000", name: "Non-current assets", type: "asset", group: "Non-current Assets", accountTypeLabel: "Non-current Assets", reconcile: false },
@@ -748,6 +773,7 @@ const defaultAccountingAccounts = [
   { code: "211000", name: "Account Payable", type: "liability", group: "Current Liabilities", accountTypeLabel: "Payable", reconcile: true },
   { code: "211100", name: "Bills to receive", type: "liability", group: "Current Liabilities", accountTypeLabel: "Current Liabilities", reconcile: true },
   { code: "212000", name: "Deferred Revenue", type: "liability", group: "Current Liabilities", accountTypeLabel: "Current Liabilities", reconcile: false },
+  { code: "220010", name: "Expenses IC", type: "expense", group: "Operating Expenses", accountTypeLabel: "Expenses", reconcile: false },
   { code: "230000", name: "Salary Payable", type: "liability", group: "Current Liabilities", accountTypeLabel: "Current Liabilities", reconcile: true },
   { code: "230100", name: "Employee Payroll Taxes", type: "liability", group: "Current Liabilities", accountTypeLabel: "Current Liabilities", reconcile: true },
   { code: "230200", name: "Employer Payroll Taxes", type: "liability", group: "Current Liabilities", accountTypeLabel: "Current Liabilities", reconcile: true },
@@ -776,6 +802,17 @@ const defaultAccountingAccounts = [
 const referenceAccountingAccountCodes = new Set(defaultAccountingAccounts
   .filter((account) => /^\d{6}$/.test(String(account.code)))
   .map((account) => String(account.code)));
+
+// The Runbot product-account "Search More" chooser contains these 43 company
+// chart accounts. Keep older local seed accounts in the accounting module, but
+// use the same reference set in the product-account chooser.
+const inventoryProductAccountPickerCodes = new Set([
+  "101000", "101402", "101403", "101404", "101701", "110100", "110200", "110300", "110400", "121100",
+  "131000", "132000", "141000", "151000", "191000", "201000", "211100", "220010", "230000", "230100",
+  "230200", "251000", "252000", "291000", "301000", "302000", "400000", "441000", "442000", "443000",
+  "450000", "500000", "600000", "611000", "612000", "620000", "630000", "641000", "642000", "643000",
+  "961000", "962000", "999999",
+]);
 
 const defaultAccountingJournals = [
   { code: "INV", name: "Sales", type: "sales", accountCode: "400000", active: true },
@@ -5212,13 +5249,18 @@ function salesProductConfigurationIssues(form) {
   const stockUom = value("[data-product-config-stock-uom]");
   const quantity = value("[data-product-config-quantity]");
   const purchasePrice = value("[data-product-config-purchase-price]");
-  const salePrice = value("[data-product-config-base-sale-price]");
+  const salePackagePriceText = value("[data-product-config-package-sale-price]");
+  const baseSalePriceText = value("[data-product-config-base-sale-price]");
+  const salePackageQuantity = Number(quantity || (purchaseUom && stockUom && purchaseUom.toLowerCase() === stockUom.toLowerCase() ? 1 : 0));
+  const salePriceText = salePackagePriceText !== "" && salePackageQuantity > 0
+    ? String(roundAccounting(Number(salePackagePriceText) / salePackageQuantity))
+    : baseSalePriceText;
   const netContentValue = value('[name="netContentValue"]');
   if (!name) issues.push({ key: "product", label: "Product name", tab: "configuration", focus: "[data-product-name]" });
   if (!category || !categories.some((item) => item.name.toLowerCase() === category.toLowerCase())) issues.push({ key: "category", label: "Product category", tab: "configuration", focus: "[data-product-category]" });
   if (!purchaseUom || !stockUom || (purchaseUom.toLowerCase() !== stockUom.toLowerCase() && (!quantity || !Number.isFinite(Number(quantity)) || Number(quantity) <= 0))) issues.push({ key: "packaging", label: "Unit and package quantity", tab: "unit-pricing", focus: "[data-product-config-purchase-uom]" });
   if (!purchasePrice || !Number.isFinite(Number(purchasePrice)) || Number(purchasePrice) < 0) issues.push({ key: "purchase-price", label: "Purchase price", tab: "unit-pricing", focus: "[data-product-config-purchase-price]" });
-  if (!salePrice || !Number.isFinite(Number(salePrice)) || Number(salePrice) < 0) issues.push({ key: "sale-price", label: "Selling price", tab: "unit-pricing", focus: "[data-product-config-package-sale-price]" });
+  if (salePriceText === "" || !Number.isFinite(Number(salePriceText)) || Number(salePriceText) < 0 || (salePackagePriceText !== "" && salePackageQuantity <= 0)) issues.push({ key: "sale-price", label: "Selling price", tab: "unit-pricing", focus: "[data-product-config-package-sale-price]" });
   if (netContentValue && (!Number.isFinite(Number(netContentValue)) || Number(netContentValue) <= 0)) issues.push({ key: "net-content", label: "A positive net content amount", tab: "unit-pricing", focus: '[name="netContentValue"]' });
 
   const consumerOfferRows = [...form.querySelectorAll("[data-consumer-offer-row]")];
@@ -6465,16 +6507,22 @@ function inventoryCategoryAccountRows() {
   const picker = state.inventoryCategoryAccountPicker;
   const journalEntryPicker = picker?.target === "journal-entry";
   const productPicker = picker?.target === "product";
-  const pageSize = journalEntryPicker ? 80 : 16;
+  const pageSize = journalEntryPicker || productPicker ? 80 : 16;
   const query = String(state.inventoryCategoryAccountSearch || "").trim().toLocaleLowerCase();
   const allowedTypes = inventoryCategoryAccountTypes(picker?.field);
-  const availableAccounts = journalEntryPicker ? accountingEntryAvailableAccounts() : state.accountingAccounts;
+  const availableAccounts = journalEntryPicker
+    ? accountingEntryAvailableAccounts()
+    : productPicker
+      ? state.accountingAccounts.filter((account) => inventoryProductAccountPickerCodes.has(String(account.code)))
+      : state.accountingAccounts;
   const accounts = availableAccounts.filter((account) => {
-    if (allowedTypes && !allowedTypes.includes(String(account.type || "").toLowerCase())) return false;
+    if (account.active === false) return false;
+    if (!productPicker && allowedTypes && !allowedTypes.includes(String(account.type || "").toLowerCase())) return false;
     if (!query) return true;
     const searchable = [account.code, account.name, account.type, accountingAccountTypeLabel(account), account.group, account.currency, account.company, account.reconcile ? "yes allowed enabled" : "no disabled"];
     return searchable.some((value) => String(value || "").toLocaleLowerCase().includes(query));
   });
+  if (productPicker) accounts.sort((left, right) => String(left.code).localeCompare(String(right.code), undefined, { numeric: true }));
   const pageCount = Math.max(1, Math.ceil(accounts.length / pageSize));
   state.inventoryCategoryAccountPage = Math.min(Math.max(0, state.inventoryCategoryAccountPage), pageCount - 1);
   const start = state.inventoryCategoryAccountPage * pageSize;
@@ -6483,12 +6531,9 @@ function inventoryCategoryAccountRows() {
     : null;
   const selectedCode = entryLine?.querySelector("[name='accountCode']")?.value || "";
   const rows = accounts.slice(start, start + pageSize).map((account) => {
-    if (productPicker) {
-      return `<tr><td>${escapeHtml(account.code)}</td><td>${escapeHtml(account.name)}</td><td>${escapeHtml(account.type || "")}</td><td><button type="button" class="action-button secondary inventory-account-select" data-inventory-category-account-choice="${escapeHtml(account.code)}">Select</button></td></tr>`;
-    }
     const accountCode = escapeHtml(account.code);
     const accountName = escapeHtml(account.name);
-    const typeLabel = journalEntryPicker ? accountingAccountTypeLabel(account) : account.type || "";
+    const typeLabel = journalEntryPicker || productPicker ? accountingAccountTypeLabel(account) : account.type || "";
     const reconcile = Boolean(account.reconcile);
     const selected = journalEntryPicker && String(account.code) === String(selectedCode);
     const rowClass = journalEntryPicker && selected ? " class=\"is-selected\" aria-selected=\"true\"" : journalEntryPicker ? " aria-selected=\"false\"" : "";
@@ -6499,9 +6544,12 @@ function inventoryCategoryAccountRows() {
     if (journalEntryPicker) {
       return `<tr${rowClass} data-inventory-category-account-choice="${accountCode}"><td>${selection}${accountCode}</button></td><td>${selection}${accountName}</button></td><td>${escapeHtml(typeLabel)}</td><td>${reconciliation}</td><td>${escapeHtml(account.currency || "")}</td><td>${companyChip}</td></tr>`;
     }
+    if (productPicker) {
+      return `<tr data-inventory-category-account-choice="${accountCode}" tabindex="0" aria-label="Select account ${accountCode} ${accountName}"><td>${accountCode}</td><td><strong>${accountName}</strong></td><td>${escapeHtml(typeLabel)}</td><td>${reconciliation}</td><td>${escapeHtml(account.currency || "")}</td><td>${companyChip}</td></tr>`;
+    }
     return `<tr data-inventory-category-account-choice="${accountCode}"><td>${accountCode}</td><td><strong>${accountName}</strong></td><td>${escapeHtml(typeLabel)}</td><td>${reconciliation}</td><td>${escapeHtml(account.currency || "BDT")}</td><td>${companyChip}</td><td><button type="button" class="action-button secondary inventory-account-select" data-inventory-category-account-choice="${accountCode}">Select</button></td></tr>`;
   }).join("");
-  const columnCount = productPicker ? 4 : journalEntryPicker ? 6 : 7;
+  const columnCount = journalEntryPicker || productPicker ? 6 : 7;
   return { accounts, rows: rows || `<tr><td colspan="${columnCount}" class="inventory-account-no-results">No matching accounts.</td></tr>`, count: accounts.length ? `${start + 1}-${Math.min(start + pageSize, accounts.length)} / ${accounts.length}` : `0 / ${accounts.length}`, pageCount };
 }
 
@@ -6533,7 +6581,7 @@ function openInventoryCategoryAccountPicker(field, target = "category", lineKey 
   const fieldTitle = journalEntryPicker ? "Account" : ({ incomeAccount: "Income Account", expenseAccount: "Expense Account", invoicesToIssueAccount: "Invoices to be Issued Account", invoicedNotDeliveredAccount: "Invoiced Not Delivered Account", billsToReceiveAccount: "Bills to Receive Account", billedNotReceivedAccount: "Billed Not Received Account", stockAccount: "Stock Account", stockVariationAccount: "Stock Variation" })[field] || "Account";
   const productPicker = target === "product";
   const accountTableHead = productPicker
-    ? "<th>Code</th><th>Account Name</th><th>Type</th><th>Action</th>"
+    ? "<th>Code</th><th>Account Name</th><th>Type</th><th>Allow Reconciliation</th><th>Account Currency</th><th>Company</th>"
     : journalEntryPicker
       ? "<th>Code</th><th>Account Name</th><th>Type</th><th>Payment Reconciliation</th><th>Account Currency</th><th>Companies</th>"
       : "<th>Code</th><th>Account Name</th><th>Type</th><th>Allow Reconciliation</th><th>Account Currency</th><th>Companies</th><th>Action</th>";
@@ -6543,7 +6591,7 @@ function openInventoryCategoryAccountPicker(field, target = "category", lineKey 
   const categoryFile = canManageAccounts ? `<input type="file" accept=".csv,text/csv" data-inventory-category-account-file hidden>` : "";
   const categoryNew = canManageAccounts ? `<button type="button" class="action-button" data-inventory-category-account-new>New</button>` : "";
   openModal(`<section class="inventory-category-account-modal ${productPicker ? "is-product-account-picker" : ""} ${journalEntryPicker ? "accounting-entry-account-reference-modal" : ""}"><header class="inventory-category-account-header"><h2>Search: ${fieldTitle}</h2><button type="button" class="modal-close" data-action="close-inventory-category-account-picker" aria-label="Close">×</button></header><div class="inventory-category-account-toolbar">${categoryActions}<label class="search-box">⌕ <input id="inventory-category-account-search" type="search" value="${escapeHtml(state.inventoryCategoryAccountSearch)}" placeholder="Search..." autocomplete="off" aria-label="Search accounts"></label><span data-inventory-category-account-count aria-live="polite">${result.count}</span><button type="button" class="pager-button" data-inventory-category-account-page="prev" aria-label="Previous page" ${state.inventoryCategoryAccountPage <= 0 ? "disabled" : ""}>‹</button><button type="button" class="pager-button" data-inventory-category-account-page="next" aria-label="Next page" ${state.inventoryCategoryAccountPage >= result.pageCount - 1 ? "disabled" : ""}>›</button></div><div class="inventory-category-account-table-wrap"><table class="data-table inventory-category-account-table"><thead><tr>${accountTableHead}</tr></thead><tbody>${result.rows}</tbody></table></div>${categoryFile}<footer class="modal-footer">${categoryNew}<button type="button" class="action-button secondary" data-action="close-inventory-category-account-picker">Close</button></footer></section>`);
-  modalRoot.querySelector(".modal-card")?.classList.add("inventory-category-account-modal-card", ...(journalEntryPicker ? ["accounting-entry-account-reference-modal"] : []));
+  modalRoot.querySelector(".modal-card")?.classList.add("inventory-category-account-modal-card", ...(journalEntryPicker ? ["accounting-entry-account-reference-modal"] : []), ...(productPicker ? ["inventory-product-account-picker-card"] : []));
   modalRoot.querySelector("#inventory-category-account-search")?.focus({ preventScroll: true });
 }
 
@@ -7161,7 +7209,7 @@ function renderInventoryPage() {
     const pageRange = catalogProducts.length ? `${pageStart + 1}-${Math.min(pageStart + pageSize, catalogProducts.length)} / ${catalogProducts.length}` : `0-0 / 0`;
     const pager = `<span>${pageRange}</span><button type="button" class="pager-button" data-product-page="prev" aria-label="Previous page" ${state.inventoryProductPage <= 0 ? "disabled" : ""}>‹</button><button type="button" class="pager-button" data-product-page="next" aria-label="Next page" ${state.inventoryProductPage >= pageCount - 1 || !catalogProducts.length ? "disabled" : ""}>›</button>`;
     const content = state.view === "kanban"
-      ? productGroups.map((group) => `${group.label ? `<h2 class="inventory-product-group-heading">${escapeHtml(group.label)}</h2>` : ""}<section class="inventory-product-grid">${group.products.map(inventoryProductCardMarkup).join("")}</section>`).join("")
+      ? productGroups.map((group) => `${group.label ? `<h2 class="inventory-product-group-heading">${escapeHtml(group.label)}</h2>` : ""}<section class="inventory-product-grid">${group.products.map((product) => inventoryProductCardMarkup(product, { inventoryProductsView: true })).join("")}</section>`).join("")
       : state.inventoryProductSortMode === "manual" && !state.productGroupBy
         ? inventorySortableTable("inventory-products", productHeaders, visibleProducts, (product) => inventoryProductListRowMarkup(product, { sortable: true, cellsOnly: true }), "No products configured", { selectable: true, help: "Use the six-dot handle to manually move products. Your order is saved in this browser." })
         : inventoryTable(productHeaders, productGroups.flatMap((group) => [...(group.label ? [`<tr class="inventory-product-group-row"><th colspan="16">${escapeHtml(group.label)}</th></tr>`] : []), ...group.products.map((product) => inventoryProductListRowMarkup(product))]), "No products configured", { selectable: true, allSelected, indeterminate: someSelected && !allSelected, help: "Products are the same SKUs used by Sales, Purchase and invoices.", create: "new-product", createLabel: "New Product" });
@@ -7294,6 +7342,7 @@ function currentListTable() {
   if (state.salesEditor) return pageContent.querySelector(".sales-order-lines-panel .sales-native-lines");
   if (state.purchaseEditor) return pageContent.querySelector("#order-form .sale-order-lines");
   if (state.page === "inventory-receipts") return pageContent.querySelector(".inventory-receipts-table");
+  if (state.page === "accounting-bills") return pageContent.querySelector(".accounting-vendor-bills-page .invoice-table");
   const toolbar = pageContent.querySelector(".list-toolbar");
   return toolbar?.nextElementSibling?.querySelector("table") || null;
 }
@@ -7357,6 +7406,7 @@ function defaultColumnVisibility(page) {
   if (page === "sales-order-lines") return ["Product Description", "Variant", "Packaging", "Quantity", "Unit Price", "Total Amount"];
   if (page === "purchase-order-lines") return ["Product Description", "Variant", "Packaging", "Quantity", "Unit Price", "Total Amount TK"];
   if (page === "invoice-lines") return ["Product Description", "Variant", "Packaging", "Quantity", "Unit Price", "Total Amount TK"];
+  if (page === "accounting-bills") return ["1::Number", "2::Vendor", "4::Bill Date", "6::Due Date", "7::Last Reminder", "10::Reference", "13::Tax Excluded", "15::Total", "16::Amount Due", "18::Status"];
   if (page === "rfq" || page === "orders") return [
     "2::Reference", "3::Vendor", "4::Company", "5::Buyer", "6::Order Deadline", "7::Activities", "8::Source Document", "9::Total", "10::Status",
   ];
@@ -7689,18 +7739,19 @@ function toggleColumnChooser(button) {
   const menu = document.createElement("div");
   const orderLineColumns = ["sales-order-lines", "purchase-order-lines", "invoice-lines"].includes(key);
   const receiptColumnMenu = key === "inventory-receipts";
-  menu.className = `column-popover${orderLineColumns ? " sales-line-column-popover" : ""}${receiptColumnMenu ? " inventory-receipt-column-popover" : ""}`;
+  const vendorBillColumnMenu = key === "accounting-bills";
+  menu.className = `column-popover${orderLineColumns ? " sales-line-column-popover" : ""}${receiptColumnMenu ? " inventory-receipt-column-popover" : ""}${vendorBillColumnMenu ? " accounting-vendor-bills-column-popover" : ""}`;
   const discountVisibility = state.purchaseEditor ? `<div class="column-popover-extra"><span>SUMMARY</span><label><input type="checkbox" data-purchase-discount-visibility ${purchaseDiscountVisible() ? "checked" : ""}><span>Discount (${purchaseDiscountRateForEditor().toLocaleString("en-US", { maximumFractionDigits: 2 })}%)</span></label></div>` : "";
-  menu.innerHTML = `<strong>${orderLineColumns ? "Customize View" : "Optional Columns"}</strong>${columns.map(({ index, label }) => {
+  menu.innerHTML = `${vendorBillColumnMenu ? "" : `<strong>${orderLineColumns ? "Customize View" : "Optional Columns"}</strong>`}${columns.map(({ index, label }) => {
     const token = columnVisibilityToken(key, index, label);
     const checked = !Array.isArray(saved) || saved.includes(token);
     return `<label><input type="checkbox" data-column-index="${index}" data-column-label="${escapeHtml(label)}" ${checked ? "checked" : ""}><span>${escapeHtml(label)}</span></label>`;
   }).join("")}${discountVisibility}${["activities", "inventory-stock"].includes(state.page) ? `<button class="column-reset" type="button" data-action="add-custom-column">＋ Add Custom Field</button>` : `<button class="column-reset" type="button" data-action="reset-columns">Reset to default</button>`}`;
-  const host = orderLineColumns || receiptColumnMenu
+  const host = orderLineColumns || receiptColumnMenu || vendorBillColumnMenu
     ? document.body
     : button.closest(".list-toolbar-right, .purchase-tabs-toolbar");
   host?.append(menu);
-  if (receiptColumnMenu) {
+  if (receiptColumnMenu || vendorBillColumnMenu) {
     const rect = button.getBoundingClientRect();
     const menuRect = menu.getBoundingClientRect();
     const left = Math.max(8, Math.min(rect.right - menuRect.width, window.innerWidth - menuRect.width - 8));
@@ -8638,11 +8689,11 @@ function purchaseCatalogImage(product) {
   return `<span aria-hidden="true">${escapeHtml(fallback || "P")}</span>`;
 }
 
-function renderSharedProductCatalogCardFrame(product, { isSelected = false, topMarkup = "", titleMarkup = "", variant = "", priceMarkup = "", packageMarkup = "", stockMarkup = "", demandMarkup = "", detailsMarkup = "", footerMarkup = "", editOnCard = false } = {}) {
+function renderSharedProductCatalogCardFrame(product, { isSelected = false, topMarkup = "", titleMarkup = "", variant = "", priceMarkup = "", packageMarkup = "", stockMarkup = "", demandMarkup = "", detailsMarkup = "", footerMarkup = "", editOnCard = false, inventoryProductsView = false } = {}) {
   const productName = escapeHtml(product.name || "Product");
   const title = titleMarkup || `<strong>${productName}</strong>`;
   const variantMarkup = variant ? `<div class="purchase-catalog-variant-row"><span class="purchase-catalog-variant-label">Variant</span><strong class="purchase-catalog-variant">${escapeHtml(variant)}</strong></div>` : "";
-  return `<article class="purchase-catalog-card shared-catalog-card ${topMarkup ? "shared-inventory-catalog-card" : ""} ${editOnCard ? "inventory-product-card-editable" : ""} ${isSelected ? "is-selected" : ""}" ${editOnCard ? `data-inventory-product-card-edit="${escapeHtml(product.id)}" title="Click to edit product"` : ""}>${topMarkup}<header><div>${title}<small>${escapeHtml(product.sku || "")}</small></div><span class="purchase-catalog-image" aria-hidden="true">${purchaseCatalogImage(product)}</span></header>${priceMarkup}${variantMarkup}${packageMarkup}${stockMarkup}${demandMarkup}${detailsMarkup}<footer>${footerMarkup}</footer></article>`;
+  return `<article class="purchase-catalog-card shared-catalog-card ${topMarkup ? "shared-inventory-catalog-card" : ""} ${inventoryProductsView ? "inventory-products-kanban-card" : ""} ${editOnCard ? "inventory-product-card-editable" : ""} ${isSelected ? "is-selected" : ""}" ${editOnCard ? `data-inventory-product-card-edit="${escapeHtml(product.id)}" title="Click to edit product"` : ""}>${topMarkup}<header><div>${title}<small>${escapeHtml(product.sku || "")}</small></div><span class="purchase-catalog-image" aria-hidden="true">${purchaseCatalogImage(product)}</span></header>${priceMarkup}${variantMarkup}${packageMarkup}${stockMarkup}${demandMarkup}${detailsMarkup}<footer>${footerMarkup}</footer></article>`;
 }
 
 function inventoryProductCardStockMarkup(product, forecast) {
@@ -9353,7 +9404,7 @@ function inventoryProductCardGiftMarkup(product) {
   return `<small class="inventory-product-card-gift" title="${escapeHtml(`${label}: ${names}`)}"><strong>${label}:</strong> ${escapeHtml(names)}</small>`;
 }
 
-function inventoryProductCardMarkup(product) {
+function inventoryProductCardMarkup(product, { inventoryProductsView = false } = {}) {
   const label = String(product.name || "Product").replace(/^\[DEMO\]\s*/i, "");
   const selected = state.selected.has(Number(product.id));
   const forecast = Number(product.onHand || 0) + inventoryIncoming(product) - inventoryOutgoing(product);
@@ -9372,6 +9423,7 @@ function inventoryProductCardMarkup(product) {
     detailsMarkup: details,
     footerMarkup: "",
     editOnCard: true,
+    inventoryProductsView,
   });
 }
 
@@ -9711,7 +9763,13 @@ function createPurchaseVendor(values, select = true) {
 }
 
 function openPurchaseVendorCreateModal(name = "") {
-  openModal(`<header class="modal-header"><div><h2>Create Vendor</h2><p>Supplier contact shared with Purchase and Accounting</p></div><button class="modal-close" type="button" data-action="close-modal" aria-label="Close">×</button></header><form id="purchase-vendor-create-form"><div class="modal-body"><div class="form-grid"><div class="field wide"><label for="purchase-vendor-name">Vendor Name</label><input id="purchase-vendor-name" name="name" required maxlength="120" value="${escapeHtml(name)}" placeholder="Company or person"></div><div class="field"><label>Email</label><input name="email" type="email" maxlength="120" placeholder="supplier@example.com"></div><div class="field"><label>Phone</label><input name="phone" type="tel" maxlength="40" placeholder="+880"></div><div class="field"><label>Supplier Reference</label><input name="reference" maxlength="60" placeholder="Vendor code"></div><div class="field"><label>Tax ID / BIN</label><input name="taxId" maxlength="60" placeholder="Optional"></div><div class="field"><label>Payment Terms</label><select name="paymentTerms"><option>Immediate</option><option>Cash on delivery</option><option>Credit · 7 days</option><option>Credit · 15 days</option><option>Credit · 30 days</option></select></div><div class="field"><label>Supplier Agreement</label><input name="purchaseAgreement" maxlength="160" placeholder="Optional · stored on supplier"></div><div class="field"><label>Address</label><input name="address" maxlength="180" placeholder="District, city"></div></div></div><footer class="modal-footer"><button class="action-button secondary" type="button" data-action="close-modal">Discard</button><button class="action-button" type="submit">Create Vendor</button></footer></form>`, true);
+  const form = document.querySelector("#order-form");
+  if (state.purchaseEditor && form) persistPurchaseOrderEditorAutosave(form);
+  closeModal();
+  openPartnerContactForm("supplier", null, {
+    initialName: String(name || "").trim(),
+    returnContext: { source: "purchase", searchName: String(name || "").trim() },
+  });
 }
 
 function renderPurchaseVendorPicker(query = "") {
@@ -10429,12 +10487,87 @@ function sharedDocumentMoney(value) {
   return new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(value || 0));
 }
 
+function invoiceDocumentPrintSettings(layout = state.invoiceLayout || {}) {
+  const color = (value, fallback) => /^#[0-9a-f]{6}$/i.test(String(value || "")) ? String(value) : fallback;
+  const fonts = {
+    lato: 'Lato, Arial, sans-serif',
+    roboto: 'Roboto, Arial, sans-serif',
+    "open-sans": '"Open Sans", Arial, sans-serif',
+    montserrat: 'Montserrat, Arial, sans-serif',
+    oswald: 'Oswald, Arial, sans-serif',
+    raleway: 'Raleway, Arial, sans-serif',
+    tajawal: 'Tajawal, Arial, sans-serif',
+    arial: 'Arial, Helvetica, sans-serif',
+  };
+  const allowedLayouts = ["light", "boxed", "bold", "striped"];
+  const allowedBackgrounds = ["blank", "geometric", "custom"];
+  const allowedPaperFormats = ["A4", "Letter"];
+  const fontKey = String(layout.fontFamily || "lato").toLowerCase();
+  const backgroundKey = String(layout.backgroundStyle || "blank").toLowerCase();
+  const backgroundImage = /^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(String(layout.backgroundImage || "")) ? String(layout.backgroundImage) : "";
+  const companyLogo = /^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(String(layout.companyLogo || "")) ? String(layout.companyLogo) : "";
+  return {
+    layout: allowedLayouts.includes(String(layout.documentStyle || "").toLowerCase()) ? String(layout.documentStyle).toLowerCase() : "light",
+    fontFamily: fonts[fontKey] ? fontKey : "lato",
+    fontStack: fonts[fontKey] || fonts.lato,
+    primaryColor: color(layout.primaryColor, "#555555"),
+    secondaryColor: color(layout.secondaryColor, "#000000"),
+    background: allowedBackgrounds.includes(backgroundKey) ? backgroundKey : "blank",
+    backgroundImage,
+    paperFormat: allowedPaperFormats.includes(String(layout.paperFormat || "")) ? String(layout.paperFormat) : "Letter",
+    companyLogo,
+  };
+}
+
+function invoiceDocumentPrintStyle(settings = invoiceDocumentPrintSettings()) {
+  return `--invoice-document-primary:${settings.primaryColor};--invoice-document-ink:${settings.secondaryColor};--invoice-document-font:${settings.fontStack};`;
+}
+
+function setInvoicePrintPageFormat(format = invoiceDocumentPrintSettings().paperFormat) {
+  const pageFormat = format === "A4" ? "A4" : "Letter";
+  let style = document.getElementById("invoice-document-print-page-format");
+  if (!style) {
+    style = document.createElement("style");
+    style.id = "invoice-document-print-page-format";
+    document.head.append(style);
+  }
+  style.textContent = `@media print { @page { size: ${pageFormat}; margin: 0; } }`;
+}
+
+function invoiceCompanyDocumentAddress(layout = state.invoiceLayout || {}) {
+  const countryValue = String(layout.country || state.settings?.country || "");
+  const country = companyProfileCountryNames[countryValue] || countryValue;
+  const normalizePart = (value) => String(value || "").trim().toLocaleLowerCase().replace(/[.,]/g, "").replace(/\s+/g, " ");
+  const legacyAddress = String(layout.street || layout.address || "").trim();
+  const legacyParts = legacyAddress.split(/[\n,]+/).map((part) => part.trim()).filter(Boolean);
+  if (legacyParts.length && normalizePart(legacyParts[legacyParts.length - 1]) === normalizePart(country)) legacyParts.pop();
+  const addressParts = [legacyParts.join("\n"), layout.street2, layout.city, [layout.region, layout.zip].filter(Boolean).join(" "), country]
+    .filter((part) => String(part || "").trim());
+  const addressWithoutCountry = [legacyParts.join("\n"), layout.street2, layout.city, layout.region, layout.zip]
+    .some((part) => String(part || "").trim());
+  if (!addressWithoutCountry && !layout.address) return "House: Khalishpur BIDC Road\n43, Road 4\nPost Office: Khulna\nPS: Khalishpur";
+  if (!addressWithoutCountry && !legacyParts.length) return country || "Address not provided";
+  return addressParts.length ? addressParts.join("\n") : "House: Khalishpur BIDC Road\n43, Road 4\nPost Office: Khulna\nPS: Khalishpur";
+}
+
+function invoiceLayoutDraftPreviewData() {
+  const draft = (state.invoices || []).find((invoice) => invoice.kind === "out_invoice" && invoice.status === "Draft");
+  if (draft) return { ...draft, invoiceRecord: draft, title: "Draft Invoice · Print Preview" };
+  const date = inputLocalDate();
+  return {
+    kind: "out_invoice", status: "Draft", ref: `${state.invoiceLayout.invoicePrefix || "INV"}/DRAFT-PREVIEW`,
+    partner: "Sample customer", invoiceDate: date, dueDate: "", lines: [], taxExcluded: 0, taxAmount: 0, total: 0,
+    currency: "BDT", invoiceRecord: { status: "Draft", kind: "out_invoice", amountDue: 0, total: 0 }, title: "Draft Invoice · Print Preview",
+  };
+}
+
 function isSharedDocumentSpecialLine(line) {
   return line?.type === "section" || line?.type === "note";
 }
 
-function renderSharedBusinessDocument(documentData, compact = false) {
-  const layout = state.invoiceLayout || {};
+function renderSharedBusinessDocument(documentData, compact = false, layoutOverride = null) {
+  const layout = layoutOverride || state.invoiceLayout || {};
+  const printSettings = invoiceDocumentPrintSettings(layout);
   const partner = String(documentData.partner || "").trim();
   const supplier = documentData.supplier === true;
   const contact = sharedDocumentContact(partner, documentData.contactId, supplier);
@@ -10472,8 +10605,14 @@ function renderSharedBusinessDocument(documentData, compact = false) {
   }).join("");
   const summary = (label, amount, strong = false) => `<div class="shared-print-summary-row ${strong ? "is-strong" : ""}"><span>${label}</span><strong>${sharedDocumentMoney(amount)}</strong></div>`;
   const companyName = layout.companyName || state.settings.companyName || "SF Enterprise";
-  const companyAddress = layout.address || "House: Khalishpur BIDC Road\n43, Road 4\nPost Office: Khulna\nPS: Khalishpur";
+  const companyAddress = invoiceCompanyDocumentAddress(layout);
   const companyPhone = layout.phone || "01711328469";
+  const companyMobile = layout.mobile || "";
+  const companyWebsite = layout.website || "";
+  const companyEmailDomain = layout.emailDomain || "";
+  const companyDetails = String(layout.companyDetails || "").trim();
+  const companyTagline = String(layout.tagline || "").trim();
+  const footerText = String(layout.footerNote || layout.documentFooter || "").trim();
   const refLabel = supplier ? (documentData.kind === "in_invoice" ? "Vendor Bill No." : "Purchase Order No.") : (documentData.kind === "out_invoice" ? "Invoice No." : documentData.kind === "out_order" ? "Sales Order No." : "Quotation No.");
   const partyLabel = supplier ? "Supplier:" : "Customer:";
   const destination = documentData.destination || documentData.deliveryAddress || documentData.address || "Same as billing address";
@@ -10481,21 +10620,28 @@ function renderSharedBusinessDocument(documentData, compact = false) {
   const rawWords = String(salesAmountInWords(currentTotal) || "zero taka only");
   const wordsWithoutCurrency = rawWords.replace(/^minus /i, "").replace(/ taka(?= and | only)/i, "");
   const words = `${rawWords.startsWith("minus ") ? "Minus " : ""}Taka ${wordsWithoutCurrency}`;
-  const paymentStatus = documentData.invoiceRecord ? invoiceDisplayStatus(documentData.invoiceRecord).toUpperCase() : "UNPAID";
+  const isDraftInvoice = documentData.kind === "out_invoice" && (documentData.status === "Draft" || documentData.invoiceRecord?.status === "Draft");
+  const paymentStatus = isDraftInvoice ? "DRAFT" : documentData.invoiceRecord ? invoiceDisplayStatus(documentData.invoiceRecord).toUpperCase() : "UNPAID";
+  const backgroundMarkup = printSettings.background === "custom" && printSettings.backgroundImage
+    ? `<div class="shared-print-background" aria-hidden="true"><img src="${printSettings.backgroundImage}" alt=""></div>`
+    : `<div class="shared-print-background" aria-hidden="true"></div>`;
   const dueDateValue = String(due || "").trim();
   const displayDueDate = !dueDateValue || dueDateValue === "—" ? "—" : invoiceDateText(dueDateValue.slice(0, 10));
-  return `<article class="shared-print-document ${compact ? "is-compact" : ""}">
-    <header class="shared-print-header"><section class="shared-print-company"><h1>${escapeHtml(companyName)}</h1><div>${escapeHtml(companyAddress).split(/\r?\n/).map((part) => `<span>${escapeHtml(part)}</span>`).join("")}</div><span>${escapeHtml(layout.phone || companyPhone)}</span>${layout.email ? `<span>${escapeHtml(layout.email)}</span>` : ""}${layout.bin ? `<span>BIN: ${escapeHtml(layout.bin)}</span>` : ""}</section><dl class="shared-print-meta"><div><dt>${refLabel}</dt><dd>${escapeHtml(documentData.ref || "Draft")}</dd></div><div><dt>${supplier ? "Supplier Ref. No." : "Customer Ref. No."}</dt><dd>${escapeHtml(documentData.partnerRef || "—")}</dd></div><div><dt>Date of Issue</dt><dd>${escapeHtml(invoiceDateText(issueDate))}</dd></div><div><dt>Issue Time</dt><dd>${escapeHtml(documentData.issueTime || issueTime)}</dd></div><div><dt>Issued By</dt><dd>${escapeHtml(documentData.issuedBy || state.userProfile?.name || "—")}</dd></div><div><dt>Due Date</dt><dd>${escapeHtml(displayDueDate)}</dd></div></dl></header>
+  return `<article class="shared-print-document ${compact ? "is-compact" : ""} is-${printSettings.layout}" data-paper-format="${printSettings.paperFormat}" data-layout-background="${printSettings.background}" style="${invoiceDocumentPrintStyle(printSettings)}">
+    ${backgroundMarkup}
+    <header class="shared-print-header"><section class="shared-print-company"><div class="shared-print-company-brand">${printSettings.companyLogo ? `<img class="shared-print-company-logo" src="${printSettings.companyLogo}" alt="${escapeHtml(companyName)} logo">` : ""}<div class="shared-print-company-heading"><h1>${escapeHtml(companyName)}</h1>${companyTagline ? `<span class="shared-print-tagline">${escapeHtml(companyTagline)}</span>` : ""}</div></div><div>${escapeHtml(companyAddress).split(/\r?\n/).map((part) => `<span>${escapeHtml(part)}</span>`).join("")}</div>${companyDetails ? `<div class="shared-print-company-details">${escapeHtml(companyDetails).split(/\r?\n/).map((part) => `<span>${escapeHtml(part)}</span>`).join("")}</div>` : ""}<span>${escapeHtml(layout.phone || companyPhone)}</span>${companyMobile ? `<span>Mobile: ${escapeHtml(companyMobile)}</span>` : ""}${layout.email ? `<span>${escapeHtml(layout.email)}</span>` : ""}${companyEmailDomain ? `<span>Email Domain: ${escapeHtml(companyEmailDomain)}</span>` : ""}${companyWebsite ? `<span>${escapeHtml(companyWebsite)}</span>` : ""}${layout.bin ? `<span>BIN: ${escapeHtml(layout.bin)}</span>` : ""}${layout.lei ? `<span>LEI: ${escapeHtml(layout.lei)}</span>` : ""}${layout.companyIdNumber || layout.companyId ? `<span>Company ID: ${escapeHtml(layout.companyIdNumber || layout.companyId)}</span>` : ""}</section><dl class="shared-print-meta"><div><dt>${refLabel}</dt><dd>${escapeHtml(documentData.ref || "Draft")}</dd></div><div><dt>${supplier ? "Supplier Ref. No." : "Customer Ref. No."}</dt><dd>${escapeHtml(documentData.partnerRef || "—")}</dd></div><div><dt>Date of Issue</dt><dd>${escapeHtml(invoiceDateText(issueDate))}</dd></div><div><dt>Issue Time</dt><dd>${escapeHtml(documentData.issueTime || issueTime)}</dd></div><div><dt>Issued By</dt><dd>${escapeHtml(documentData.issuedBy || state.userProfile?.name || "—")}</dd></div><div><dt>Due Date</dt><dd>${escapeHtml(displayDueDate)}</dd></div></dl></header>
+    ${isDraftInvoice ? `<div class="shared-print-proforma">PROFORMA · DRAFT INVOICE</div>` : ""}
     <section class="shared-print-parties"><div class="shared-print-party"><h2>${partyLabel}</h2><strong>${supplier ? "Supplier" : "Customer"}: ${escapeHtml(partner || (supplier ? "Supplier not selected" : "Customer not selected"))}</strong><span>Address: ${escapeHtml(address)}</span><span>${supplier ? "Destination of Supply" : "Delivery Address"}: ${escapeHtml(destination)}</span><span>Mobile Number: ${escapeHtml(phone)}</span><span>Receiver Name: ${escapeHtml(receiver)}</span><small>${supplier ? "Supplier" : "Customer"} ID: ${escapeHtml(contact.supplierId || contact.customerId || contact.id || "—")}</small></div><div class="shared-print-account"><h2>Account Summary:</h2>${summary("Previous Outstanding (+)", outstanding.previousOutstanding)}${summary("Payments (-)", outstanding.currentPayments)}${summary("Adjustments (-)", outstanding.currentAdjustment)}${summary("Current Charges (+)", currentCharges)}${summary("Total Outstanding", outstanding.totalOutstanding, true)}</div></section>
     <table class="shared-print-table"><colgroup><col class="col-sl"><col class="col-description"><col class="col-cp"><col class="col-price"><col class="col-supply"><col class="col-qty"><col class="col-amount"></colgroup><thead><tr><th>SL</th><th>Product Description</th><th>CP</th><th>Unit Price (Tk)</th><th>Supply</th><th>Qty</th><th>Amount (Tk)</th></tr></thead><tbody>${rows || `<tr><td colspan="7" class="shared-print-empty">No products added</td></tr>`}<tr class="shared-print-words"><td colspan="7">Amount in words: ${escapeHtml(words)}</td></tr></tbody></table>
     <section class="shared-print-balance"><strong>Amount Due: BDT ${sharedDocumentMoney(outstanding.currentDue)}</strong><strong>Current outstanding: BDT ${sharedDocumentMoney(outstanding.totalOutstanding)}</strong><span>Payment status: ${escapeHtml(paymentStatus)}</span></section>
-    ${documentData.terms ? `<p class="shared-print-terms">${escapeHtml(documentData.terms)}</p>` : ""}
+    ${documentData.terms ? `<p class="shared-print-terms">${escapeHtml(documentData.terms)}</p>` : ""}${footerText ? `<p class="shared-print-footer">${escapeHtml(footerText)}</p>` : ""}
     <footer class="shared-print-signatures"><div><span></span><strong>Issued By</strong><small>${escapeHtml(documentData.issuedBy || state.userProfile?.name || "")}</small></div><div><span></span><strong>Customer Received</strong><small>${escapeHtml(receiver === "—" ? "" : receiver)}</small></div><em>Page 1 of 1</em></footer>
   </article>`;
 }
 
-function openSharedBusinessDocumentPreview(documentData, { autoPrint = false, backLabel = "Back" } = {}) {
-  const preview = renderSharedBusinessDocument(documentData);
+function openSharedBusinessDocumentPreview(documentData, { autoPrint = false, backLabel = "Back", layoutOverride = null } = {}) {
+  setInvoicePrintPageFormat(invoiceDocumentPrintSettings(layoutOverride || state.invoiceLayout).paperFormat);
+  const preview = renderSharedBusinessDocument(documentData, false, layoutOverride);
   openModal(`<header class="modal-header"><div><h2>${escapeHtml(documentData.title || "Document Preview")}</h2><p>Shared Sales · Purchase · Invoice document layout</p></div><button class="modal-close" type="button" data-action="close-modal">×</button></header><div class="modal-body sales-preview-body shared-document-preview-body">${preview}</div><footer class="modal-footer"><button type="button" class="action-button secondary" data-action="close-modal">${escapeHtml(backLabel)}</button><button type="button" class="action-button" data-action="print-shared-document">Print / Save PDF</button></footer>`);
   if (autoPrint) window.setTimeout(() => window.print(), 150);
 }
@@ -10593,14 +10739,41 @@ function openSalesCustomerModal() {
   openPartnerContactForm("dealer");
 }
 
-function openPartnerContactForm(kind = "contact", id = null) {
+function openPartnerContactForm(kind = "contact", id = null, options = {}) {
   const contactId = id === undefined || id === null || id === "" ? null : id;
-  state.contactEditor = { type: "partner", kind, id: contactId, returnPage: state.page };
+  state.contactEditor = { type: "partner", kind, id: contactId, returnPage: options.returnPage || state.page, initialName: String(options.initialName || ""), returnContext: options.returnContext || null };
   render();
 }
 
 function openInvoiceVendorModal() {
   openPartnerContactForm("supplier");
+}
+
+function findSupplierContact(value, preferredId = "") {
+  const term = String(value || "").trim().toLowerCase();
+  const contacts = state.contacts.filter(contactHasSupplierRole);
+  if (preferredId) {
+    const preferred = contacts.find((contact) => String(contact.id) === String(preferredId));
+    if (preferred) return preferred;
+  }
+  if (!term) return null;
+  const exact = contacts.find((contact) => [contact.name, contact.email, contact.phone, contact.mobile, contact.taxId, contact.supplierReference, contact.reference]
+    .some((candidate) => String(candidate || "").trim().toLowerCase() === term));
+  if (exact) return exact;
+  return preferredId ? contacts.find((contact) => String(contact.id) === String(preferredId)) || null : null;
+}
+
+function openInvoiceVendorProfile() {
+  const form = document.querySelector("#invoice-form");
+  if (!form || !state.invoiceEditor || !String(form.dataset.kind || "").startsWith("in_")) return;
+  persistInvoiceEditorAutosave(form);
+  const name = String(form.querySelector("#invoice-vendor")?.value || state.invoiceEditor.partner || "").trim();
+  const contact = findSupplierContact(name, state.invoiceEditor.contactId || "");
+  const editor = JSON.parse(JSON.stringify(state.invoiceEditor));
+  openPartnerContactForm("supplier", contact?.id || null, {
+    initialName: contact?.name || name,
+    returnContext: { source: "invoice", editor, existingContactId: contact?.id || null },
+  });
 }
 
 function renderPartnerContactFormPageLegacy() {
@@ -10835,7 +11008,7 @@ function renderPartnerContactFormPage() {
     <div class="sales-document-toolbar"><div class="sales-document-title"><button type="button" class="action-button secondary" data-contact-editor-action="discard">${escapeHtml(returnLabel)}</button><div><button type="button" class="sales-breadcrumb" data-contact-editor-action="discard">${escapeHtml(returnLabel)}</button><h1>${existing ? escapeHtml(contact.name) : `New ${kindLabel}`}</h1><small>${kindLabel} · shared across your business records</small></div></div>${userAccessButton}${contactSmartPanelMarkup({ contact, related, salesCount, invoiced: totalInvoiced, taskCount: related.tasks.length })}<button type="button" class="soft-icon-button" data-contact-editor-action="discard" aria-label="Close">×</button></div>
     <div class="sales-document-actionbar"><div class="sales-document-buttons"><button type="button" class="action-button secondary" data-contact-editor-action="discard">Discard</button><button type="submit" class="action-button" form="partner-contact-form">Save</button></div><div class="sales-statusbar invoice-statusbar"><span class="is-current">${kindLabel}</span><span>${isSupplierRole ? (contact && isSupplierApproved(contact) ? "Approved" : "Approval needed") : contactRoleSummary}</span></div></div>
     <div class="erp-finance-form-layout"><main><form id="partner-contact-form" data-id="${contact?.id ?? ""}"><article class="sales-document-card erp-contact-card">
-      <div class="erp-contact-identity">${avatar}<div class="erp-contact-primary"><input name="name" aria-label="Name" required maxlength="120" placeholder="Name (company or person)" value="${escapeHtml(contact?.name || "")}"><div class="erp-contact-meta"><label class="contacts-kind-wrap">▦ ${kindSelect}</label><label>✉ <input name="email" aria-label="Email" type="email" maxlength="120" placeholder="Email" value="${escapeHtml(contact?.email || "")}"></label><label>☎ <input name="phone" aria-label="Phone" type="tel" maxlength="40" placeholder="Phone" value="${escapeHtml(contact?.phone || "")}"></label></div></div></div>
+      <div class="erp-contact-identity">${avatar}<div class="erp-contact-primary"><input name="name" aria-label="Name" required maxlength="120" placeholder="Name (company or person)" value="${escapeHtml(contact?.name || editor.initialName || "")}"><div class="erp-contact-meta"><label class="contacts-kind-wrap">▦ ${kindSelect}</label><label>✉ <input name="email" aria-label="Email" type="email" maxlength="120" placeholder="Email" value="${escapeHtml(contact?.email || "")}"></label><label>☎ <input name="phone" aria-label="Phone" type="tel" maxlength="40" placeholder="Phone" value="${escapeHtml(contact?.phone || "")}"></label><label>▣ <input name="mobile" aria-label="Mobile" type="tel" maxlength="40" placeholder="Mobile" value="${escapeHtml(contact?.mobile || "")}"></label></div></div></div>
       <section class="erp-contact-details"><div><h3>Address</h3><input name="street" placeholder="Street..." value="${escapeHtml(address)}"><input name="street2" placeholder="Street 2..." value="${escapeHtml(contact?.street2 || "")}"><div class="erp-contact-address-row"><input name="city" placeholder="City" aria-label="City" value="${escapeHtml(contact?.city || contact?.area || "")}"><input name="state" placeholder="State" aria-label="State" value="${escapeHtml(contact?.state || "")}"><input name="zip" placeholder="ZIP" aria-label="ZIP" value="${escapeHtml(contact?.zip || "")}"></div><div class="erp-contact-address-row"><label class="erp-contact-country">Country<input name="country" list="partner-country-options" value="${escapeHtml(contact?.country || "Bangladesh")}" placeholder="Country"><datalist id="partner-country-options">${countryOptions.map((item) => `<option>${item}</option>`).join("")}</datalist></label><div class="erp-contact-tin-fields">${field("TIN", "taxId", value("taxId"), 'placeholder="Tax Identification Number"')}${additionalTaxIdFields}</div></div></div><div class="erp-contact-extra">${field("Company Employer", "company", value("company"), 'placeholder="Company or parent contact" list="partner-company-options"')}<datalist id="partner-company-options">${employerOptions.map((item) => `<option value="${escapeHtml(item.name)}"></option>`).join("")}</datalist>${field("Job Position", "jobTitle", value("jobTitle"), 'placeholder="e.g. Sales Director"')}${field("Website", "website", value("website"), 'type="url" placeholder="https://www.example.com"')}${select("Partner Level", "partnerLevel", ["Gold", "Silver", "Bronze", "Members"], value("partnerLevel"))}${select("Language", "language", [["en_US", "English (US)"], ["bn_BD", "Bengali / Bangla"], ["en_GB", "English (UK)"], ["ar_001", "Arabic"]], value("language", "en_US"))}${field("Tags", "tags", selectedTags, 'placeholder="B2B, VIP, Consulting"')}${select("Contact Type", "recordType", [["person", "Individual"], ["company", "Company"], ["invoice", "Invoice Address"], ["delivery", "Delivery Address"], ["other", "Other Address"]], value("recordType", "person"))}${field("Area / Territory", "area", value("area", contact?.city || ""), 'placeholder="District, upazila, or route"')}</div></section>
       <nav class="sales-document-tabs erp-contact-tabs" aria-label="Contact details"><button type="button" class="is-active" data-contact-tab="details">Contacts</button><button type="button" data-contact-tab="sales">Sales &amp; Purchase</button><button type="button" data-contact-tab="accounting">Accounting</button><button type="button" data-contact-tab="partner-assignment">Partner Assignment</button><button type="button" data-contact-tab="notes">Notes</button><button type="button" data-contact-tab="ubo">UBO</button></nav>
       <section class="sales-tab-panel is-active" data-contact-panel="details"><div class="erp-contact-tab-section"><h3>RELATED CONTACTS</h3><p class="erp-contact-help">Add the people and invoice or delivery addresses linked to this company.</p>${relatedRows}</div></section>
@@ -11236,9 +11409,19 @@ function renderSalesProductForm() {
   const image = state.salesProductImageData || savedManualImage || autoSalesProductImage(initialBaseName, initialCategory, productImageVariant);
   const enabledIn = product?.enabledIn || {};
   const accountingCategory = categories.find((item) => String(item.name || "").toLowerCase() === String(initialCategory || "").toLowerCase());
-  const productAccountCode = (field, fallback) => String(product?.[field] || accountingCategory?.[field] || fallback);
-  const incomeAccountCode = productAccountCode("incomeAccount", "4000");
-  const expenseAccountCode = productAccountCode("expenseAccount", "5000");
+  const productAccountCode = (field, fallback) => {
+    const allowedTypes = inventoryCategoryAccountTypes(field) || [];
+    const activeAccount = (code) => state.accountingAccounts.find((item) => String(item.code) === String(code || "") && item.active !== false);
+    const productAccount = activeAccount(product?.[field]);
+    if (productAccount) return String(productAccount.code);
+    const categoryAccount = activeAccount(accountingCategory?.[field]);
+    if (categoryAccount && allowedTypes.includes(String(categoryAccount.type || "").toLowerCase())) return String(categoryAccount.code);
+    const fallbackAccount = activeAccount(fallback);
+    if (fallbackAccount && allowedTypes.includes(String(fallbackAccount.type || "").toLowerCase())) return String(fallbackAccount.code);
+    return String(state.accountingAccounts.find((account) => account.active !== false && allowedTypes.includes(String(account.type || "").toLowerCase()))?.code || "");
+  };
+  const incomeAccountCode = productAccountCode("incomeAccount", invoiceJournalAccountCode("out_invoice"));
+  const expenseAccountCode = productAccountCode("expenseAccount", invoiceJournalAccountCode("in_invoice"));
   const stockAccountCode = productAccountCode("stockAccount", "1200");
   const stockVariationAccountCode = productAccountCode("stockVariationAccount", "5100");
   const vendorNames = [...new Set([
@@ -11299,10 +11482,10 @@ function renderSalesProductForm() {
   const field = (label, name, value = "", attrs = "", help = "") => `<div class="erp-product-field"><label for="product-${name}">${label}</label><input id="product-${name}" name="${name}" value="${escapeHtml(value)}" ${attrs}>${help ? `<small>${help}</small>` : ""}</div>`;
   const selectField = (label, name, values, selected, attrs = "") => `<div class="erp-product-field"><label for="product-${name}">${label}</label><select id="product-${name}" name="${name}" ${attrs}>${options(values, selected)}</select></div>`;
   const productAccountField = (name, label, code, capability = "") => {
-    const account = state.accountingAccounts.find((item) => String(item.code) === String(code));
-    const text = account ? `${account.code} · ${account.name}` : code || "Select an account";
+    const account = state.accountingAccounts.find((item) => String(item.code) === String(code) && item.active !== false);
+    const text = account ? `${account.code} · ${account.name}` : code ? `${code} · Select an active account` : "Select an account";
     const capabilityAttribute = capability ? `data-product-capability-field="${capability}"` : "";
-    return `<div class="erp-product-field erp-product-account-field" ${capabilityAttribute}><label>${escapeHtml(label)}</label><input type="hidden" name="${name}" value="${escapeHtml(code)}"><button type="button" class="inventory-category-account-value erp-product-account-picker" data-product-account-field="${name}" aria-label="Select ${escapeHtml(label)}"><span data-product-account-value="${name}">${escapeHtml(text)}</span><span aria-hidden="true">⌕</span></button></div>`;
+    return `<div class="erp-product-field erp-product-account-field" ${capabilityAttribute}><label>${escapeHtml(label)}</label><input type="hidden" name="${name}" value="${escapeHtml(code)}"><button type="button" class="inventory-category-account-value erp-product-account-picker${account || !code ? "" : " is-required-missing"}" data-product-account-field="${name}" aria-label="Select ${escapeHtml(label)}"><span data-product-account-value="${name}">${escapeHtml(text)}</span><span aria-hidden="true">⌕</span></button></div>`;
   };
   const section = (title, body) => `<section class="erp-product-detail-section"><h3>${title}</h3>${body}</section>`;
   const table = (key, columns, rows = []) => {
@@ -11381,7 +11564,7 @@ function renderSalesProductForm() {
        <section class="erp-product-panel" data-product-panel="subscriptions" data-product-capability-panel="subscriptions"><div class="erp-product-panel-title"><h2>Subscriptions</h2><span>Recurring billing settings for subscription products.</span></div><div class="erp-product-columns">${section("RECURRING BILLING", `${field("Billing Interval", "subscriptionInterval", product?.subscriptionInterval ?? 1, 'type="number" min="1" step="1"')}${selectField("Interval Unit", "subscriptionIntervalUnit", ["Week", "Month", "Year"], product?.subscriptionIntervalUnit || "Month")}`)}${section("INVOICE POLICY", `<p class="erp-product-tab-help">Subscription invoices follow the product invoicing policy: ${escapeHtml(product?.invoicePolicy || state.salesSettings.invoicePolicy || "Ordered quantities")}.</p>`)}</div></section>
        <section class="erp-product-panel" data-product-panel="point-of-sale" data-product-capability-panel="pos"><div class="erp-product-panel-title"><h2>Point of Sale</h2><span>Keep the POS setup light for counter sales.</span></div><div class="erp-product-columns">${section("POS DETAILS", `${field("POS Category", "posCategory", product?.posCategory || "", 'placeholder="e.g. General"')}${field("POS Display Name", "posDisplayName", product?.posDisplayName || initialVariantTitle, 'placeholder="Product name shown at checkout"')}`)}</div></section>
        <section class="erp-product-panel" data-product-panel="expenses" data-product-capability-panel="expenses"><div class="erp-product-panel-title"><h2>Expenses</h2><span>Use this only when this product is billed as a reimbursable expense.</span></div><div class="erp-product-columns">${section("REINVOICING", `<div class="erp-product-field"><label for="product-reinvoiceCosts">Re-invoice Costs</label><select id="product-reinvoiceCosts" name="reinvoiceCosts"><option value="no" ${!product?.reinvoiceCosts || product.reinvoiceCosts === "no" ? "selected" : ""}>Do not re-invoice</option><option value="cost" ${product?.reinvoiceCosts === "cost" ? "selected" : ""}>At cost</option><option value="sale" ${product?.reinvoiceCosts === "sale" ? "selected" : ""}>At sales price</option></select></div>${field("Expense Reference", "expenseReference", product?.expenseReference || "", 'placeholder="Optional note for supplier bills"')}`)}</div></section>
-       <section class="erp-product-panel" data-product-panel="accounting"><div class="erp-product-panel-title"><h2>Accounting</h2><span>Category defaults are applied for this product; choose another account only when needed.</span></div><div class="erp-product-columns"><div>${section("COST &amp; REVENUE", `${productAccountField("incomeAccount", "Income Account", incomeAccountCode, "sales")}${productAccountField("expenseAccount", "Expense Account", expenseAccountCode, "purchase,expenses")}`)}${section("INVOICING", `<p class="erp-product-tab-help">Default policy: ${escapeHtml(product?.invoicePolicy || state.salesSettings.invoicePolicy || "Ordered quantities")}.</p><p class="erp-product-tab-help">Product category: ${escapeHtml(initialCategory || "Uncategorized")}</p>`)}</div><div>${section("INVENTORY VALUATION", `${productAccountField("stockAccount", "Stock Account", stockAccountCode)}${productAccountField("stockVariationAccount", "Stock Variation", stockVariationAccountCode)}`)}${section("SMALL DEPO OPERATING EXPENSES", `<p class="erp-product-tab-help">The chart includes practical Rent and Electricity accounts for supplier bills and operating expenses.</p>`)}</div></div></section>
+       <section class="erp-product-panel" data-product-panel="accounting"><div class="erp-product-panel-title"><h2>Accounting</h2><span>Category defaults are applied for this product; choose another account only when needed.</span></div><div class="erp-product-columns"><div>${section("COST &amp; REVENUE", `${productAccountField("incomeAccount", "Income Account", incomeAccountCode, "sales")}${productAccountField("expenseAccount", "Expense Account", expenseAccountCode, "purchase,expenses")}`)}${section("INVOICING", `<p class="erp-product-tab-help">Default policy: ${escapeHtml(product?.invoicePolicy || state.salesSettings.invoicePolicy || "Ordered quantities")}.</p><p class="erp-product-tab-help">Product category: ${escapeHtml(initialCategory || "Uncategorized")}</p>`)}</div><div>${section("INVENTORY VALUATION", `${productAccountField("stockAccount", "Stock Account", stockAccountCode)}${productAccountField("stockVariationAccount", "Stock Variation", stockVariationAccountCode)}<p class="erp-product-tab-help">Account mappings are saved. Automatic receipt/delivery valuation posting is not enabled; the manual valuation report currently uses account 1200.</p>`)}${section("SMALL DEPO OPERATING EXPENSES", `<p class="erp-product-tab-help">The chart includes practical Rent and Electricity accounts for supplier bills and operating expenses.</p>`)}</div></div></section>
        <section class="erp-product-panel" data-product-panel="inventory"><div class="erp-product-columns"><div>${section("OPERATIONS", `<label class="erp-product-check"><input type="checkbox" name="routeDropship" ${product?.routeDropship ? "checked" : ""}> Dropship</label><label class="erp-product-check inventory-track-sack-check"><input type="checkbox" name="trackBySack" ${product?.trackBySack || selectedConfiguration?.trackBySack ? "checked" : ""}> Track stock in sacks</label><small class="inventory-track-sack-help">Stock stays in ${escapeHtml(stockUnit)}. Add a Sack or Bag conversion below to show its stock equivalent.</small>${field("Responsible", "inventoryResponsible", product?.inventoryResponsible || "", 'placeholder="Responsible user"')}`)}</div>${section("LOGISTICS", `${field("Weight", "weight", product?.weight ?? 0, 'type="number" min="0" step="0.001"')}<span class="erp-product-unit-hint">kg</span>${field("Volume", "volume", product?.volume ?? 0, 'type="number" min="0" step="0.001"')}<span class="erp-product-unit-hint">m³</span>${field("Delivery Time", "deliveryTime", product?.deliveryTime ?? 0, 'type="number" min="0" step="1"')}<span class="erp-product-unit-hint">days</span>`)}</div><div class="erp-product-columns">${section("DESCRIPTION FOR RECEIPTS", `<textarea class="erp-product-description" name="receiptDescription" placeholder="Storage instructions">${escapeHtml(product?.receiptDescription || "")}</textarea>`)}${section("DESCRIPTION FOR DELIVERY", `<textarea class="erp-product-description" name="deliveryDescription" placeholder="Delivery instructions">${escapeHtml(product?.deliveryDescription || "")}</textarea>`)}</div>${section("DESCRIPTION FOR INTERNAL TRANSFERS", `<textarea class="erp-product-description" name="transferDescription" placeholder="Picking instructions">${escapeHtml(product?.transferDescription || "")}</textarea>`)}</section>
       <section class="erp-product-panel inventory-config-panel" data-product-panel="unit-pricing" data-product-capability-panel-any="sales,purchase"><div class="erp-product-field product-configuration-selector"><label for="product-productConfigurationId">Saved Product Configuration</label><select id="product-productConfigurationId" name="productConfigurationId" data-product-configuration><option value="">Create from current setup when saved</option>${configurationOptions}</select><small>Select a saved setup to fill these fields, or edit the package details below.</small></div><div class="inventory-config-editor-grid product-config-advanced-fields">
         <section class="inventory-config-editor-section">
@@ -11574,7 +11757,7 @@ function openCreditNoteAccountCreate(context = "line", index = 0) {
   modalRoot.querySelector(".modal-card")?.classList.add("credit-account-create-modal");
 }
 
-function renderInvoiceHeaderPreview(invoice, compact = false) {
+function renderInvoiceHeaderPreview(invoice, compact = false, layoutOverride = null) {
   const supplier = String(invoice.kind || "").startsWith("in_");
   const lines = (invoice.lines || []).map((line) => ({
     ...line,
@@ -11587,7 +11770,7 @@ function renderInvoiceHeaderPreview(invoice, compact = false) {
     issueDate: invoice.invoiceDate, dueDate: invoice.dueDate, issuedBy: invoice.issuedBy || state.userProfile?.name,
     createdAt: invoice.createdAt, lines, taxExcluded: invoice.taxExcluded || 0, taxAmount: invoice.taxAmount || 0,
     total: invoice.total || 0, invoiceRecord: invoice,
-  }, compact);
+  }, compact, layoutOverride);
 }
 
 function createInvoiceFromSaleOrder(order, options = {}) {
@@ -11786,7 +11969,7 @@ const state = {
   todoQuickCreateStage: null,
   todoStageMenu: null,
   todoCollapsedGroups: new Set(),
-  dashboardActive: "sales",
+  dashboardActive: "overview",
   dashboardPeriod: 90,
   dashboardOffset: 0,
   dashboardRecords: readDashboardRecords(),
@@ -12683,13 +12866,11 @@ function toggleUserProfilePopover(button) {
 }
 
 function closeMenus() {
-  menuPopover.hidden = true;
-  menuPopover.innerHTML = "";
+  closePrimaryNavMenu();
   closeUserProfilePopover();
   document.querySelector(".settings-user-record-menu")?.remove();
   document.querySelector(".settings-users-kebab")?.setAttribute("aria-expanded", "false");
   document.querySelector("[data-settings-users-list-menu]")?.setAttribute("aria-expanded", "false");
-  document.querySelectorAll(".primary-nav button.is-open").forEach((button) => button.classList.remove("is-open"));
   document.querySelectorAll(".inventory-category-action-menu").forEach((menu) => { menu.hidden = true; });
   document.querySelectorAll(".inventory-category-marketing-submenu").forEach((menu) => { menu.hidden = true; });
   document.querySelectorAll(".inventory-category-gear").forEach((button) => button.setAttribute("aria-expanded", "false"));
@@ -12699,6 +12880,23 @@ function closeMenus() {
   document.querySelectorAll(".erp-product-header-dropdown").forEach((menu) => menu.remove());
   document.querySelectorAll("[data-product-header-menu]").forEach((button) => button.setAttribute("aria-expanded", "false"));
 }
+
+function closePrimaryNavMenu() {
+  menuPopover.hidden = true;
+  menuPopover.replaceChildren();
+  menuPopover.removeAttribute("data-menu");
+  document.querySelectorAll(".primary-nav button.is-open").forEach((button) => button.classList.remove("is-open"));
+}
+
+document.addEventListener("pointerover", (event) => {
+  if (event.pointerType !== "mouse" || menuPopover.hidden || !menuPopover.dataset.menu?.startsWith("accounting-")) return;
+  const target = event.target instanceof Element ? event.target : null;
+  if (!target || menuPopover.contains(target)) return;
+  const activeTrigger = [...document.querySelectorAll("#primary-nav button[data-menu]")]
+    .find((button) => button.dataset.menu === menuPopover.dataset.menu);
+  if (activeTrigger?.contains(target)) return;
+  closePrimaryNavMenu();
+});
 
 function openLauncher() {
   flushWorkspaceFormDraftSave();
@@ -14364,11 +14562,11 @@ function companyProfileFieldsMarkup(profile, options = {}) {
   </div>`;
 }
 
-function companyLogoUploadMarkup(logo, inputId, previewAttribute = "data-company-logo-preview") {
+function companyLogoUploadMarkup(logo, inputId, previewAttribute = "data-company-logo-preview", uploadAttribute = "") {
   const preview = logo
     ? `<img src="${escapeHtml(logo)}" alt="Company logo">`
     : '<span class="settings-company-logo-placeholder"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6.1 5.2 7.2 3.7h5.6l1.1 1.5h2.6c.8 0 1.4.6 1.4 1.4v8.2c0 .8-.6 1.4-1.4 1.4H3.5c-.8 0-1.4-.6-1.4-1.4V6.6c0-.8.6-1.4 1.4-1.4h2.6Z" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/><circle cx="10" cy="10.5" r="3" fill="none" stroke="currentColor" stroke-width="1.45"/></svg><span>Your logo</span></span>';
-  return `<label class="settings-company-logo-control" for="${escapeHtml(inputId)}" title="Upload company logo"><span class="settings-company-logo-preview" ${previewAttribute}>${preview}</span></label><input id="${escapeHtml(inputId)}" type="file" accept="image/png,image/jpeg,image/webp" hidden>`;
+  return `<label class="settings-company-logo-control" for="${escapeHtml(inputId)}" title="Upload company logo"><span class="settings-company-logo-preview" ${previewAttribute}>${preview}</span></label><input id="${escapeHtml(inputId)}" type="file" accept="image/png,image/jpeg,image/webp" ${inputId === "invoice-company-data-logo-upload" ? "data-invoice-layout-logo-upload" : ""} ${uploadAttribute} hidden>`;
 }
 
 function openCompanyBranchCreateModal(parentCompanyId) {
@@ -16673,9 +16871,9 @@ function dashboardDateTitle() {
   return `${fmt(start)} – ${fmt(end)}`;
 }
 
-function dashboardToolbar() {
+function dashboardToolbar(showDateRange = true) {
   const period = Number(state.dashboardPeriod) || 90;
-  return `<section class="dashboard-toolbar"><div class="dashboard-toolbar-title"><h1>Dashboards</h1><span>${escapeHtml(dashboardDateTitle())}</span></div><label class="search-box dashboard-search">${icon("search")}<input id="global-search" type="search" value="${escapeHtml(state.search)}" placeholder="Search..." autocomplete="off"><span class="dashboard-search-caret">▾</span></label><div class="dashboard-date-controls"><label class="dashboard-period-select"><span aria-hidden="true">▦</span><select aria-label="Dashboard date range" data-dashboard-period><option value="30" ${period === 30 ? "selected" : ""}>Last 30 Days</option><option value="90" ${period === 90 ? "selected" : ""}>Last 90 Days</option></select></label><button type="button" class="dashboard-arrow-button" data-action="dashboard-previous" aria-label="Previous date range">‹</button><button type="button" class="dashboard-arrow-button" data-action="dashboard-next" aria-label="Next date range" ${state.dashboardOffset >= 0 ? "disabled" : ""}>›</button></div><div class="dashboard-header-actions"><button type="button" data-action="dashboard-share">${icon("share")} Share</button><button type="button" class="dashboard-favorite ${state.dashboardFavorites.has(state.dashboardActive) ? "is-active" : ""}" data-action="dashboard-favorite" aria-label="Toggle favorite">★</button></div></section>`;
+  return `<section class="dashboard-toolbar ${showDateRange ? "" : "is-overview"}"><div class="dashboard-toolbar-title"><h1>Dashboards</h1><span>${showDateRange ? escapeHtml(dashboardDateTitle()) : "Live cross-module summary"}</span></div><label class="search-box dashboard-search">${icon("search")}<input id="global-search" type="search" value="${escapeHtml(state.search)}" placeholder="Search..." autocomplete="off"><span class="dashboard-search-caret">▾</span></label>${showDateRange ? `<div class="dashboard-date-controls"><label class="dashboard-period-select"><span aria-hidden="true">▦</span><select aria-label="Dashboard date range" data-dashboard-period><option value="30" ${period === 30 ? "selected" : ""}>Last 30 Days</option><option value="90" ${period === 90 ? "selected" : ""}>Last 90 Days</option></select></label><button type="button" class="dashboard-arrow-button" data-action="dashboard-previous" aria-label="Previous date range">‹</button><button type="button" class="dashboard-arrow-button" data-action="dashboard-next" aria-label="Next date range" ${state.dashboardOffset >= 0 ? "disabled" : ""}>›</button></div>` : ""}<div class="dashboard-header-actions"><button type="button" data-action="dashboard-share">${icon("share")} Share</button><button type="button" class="dashboard-favorite ${state.dashboardFavorites.has(state.dashboardActive) ? "is-active" : ""}" data-action="dashboard-favorite" aria-label="Toggle favorite">★</button></div></section>`;
 }
 
 function dashboardSectionNav() {
@@ -16743,13 +16941,76 @@ function renderDashboardInventoryStock() {
   return `<div class="dashboard-inventory-stock-heading"><div><h2>Inventory at Date</h2><p>Stock totals for active products${state.inventoryStockReportDateTime ? ` · ${escapeHtml(formatInventoryStockDateTime(state.inventoryStockReportDateTime))}` : " · Live stock"}</p></div><button type="button" class="action-button secondary" data-module-page="inventory-stock">Open Inventory</button></div><div class="dashboard-kpi-grid">${dashboardKpi("Products", products.length.toLocaleString("en-BD"), "Active products", "blue")}${dashboardKpi("On Hand", totalOnHand.toLocaleString("en-BD", { maximumFractionDigits: 3 }), "Total stock units", "teal")}${dashboardKpi("Stock Value", salesCurrency(totalValue), "On hand × unit cost", "violet")}${dashboardKpi("Incoming", totalIncoming.toLocaleString("en-BD", { maximumFractionDigits: 3 }), `${lowStock} items at or below reorder level`, lowStock ? "amber" : "teal")}</div><article class="dashboard-chart-card dashboard-inventory-stock-table-card"><header><h2>On Hand by Product</h2><span>Top 10 products</span></header><div class="table-wrap"><table class="data-table"><thead><tr><th>Product</th><th>Reference</th><th>Category</th><th>On Hand</th><th>Incoming</th><th>Outgoing</th><th>Unit</th></tr></thead><tbody>${body}</tbody></table></div></article>`;
 }
 
+function dashboardOverviewMetric(label, value, detail = "") {
+  return `<div class="dashboard-overview-metric"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong>${detail ? `<small>${escapeHtml(detail)}</small>` : ""}</div>`;
+}
+
+function dashboardOverviewCard(title, page, metrics) {
+  return `<article class="dashboard-overview-card"><header><h2>${escapeHtml(title)}</h2><button type="button" data-module-page="${escapeHtml(page)}" aria-label="Open ${escapeHtml(title)}">Open <span aria-hidden="true">↗</span></button></header><div class="dashboard-overview-metrics">${metrics.join("")}</div></article>`;
+}
+
+function renderDashboardOverview() {
+  const salesOrders = Array.isArray(state.salesOrders) ? state.salesOrders : [];
+  const confirmedSales = dashboardConfirmedSales(salesOrders);
+  const quotations = salesOrders.filter((order) => ["Quotation", "Quotation Sent"].includes(order.status));
+  const products = salesProducts.filter((product) => !product.archived);
+  const stockAsOf = inputLocalDate();
+  const onHand = products.reduce((sum, product) => sum + inventoryStockHistoricalQty(product, stockAsOf), 0);
+  const incoming = products.reduce((sum, product) => sum + inventoryIncoming(product), 0);
+  const confirmedPurchases = purchaseOrders.filter(purchaseOrderIsPurchase);
+  const openPurchaseRequests = purchaseOrders.filter((order) => !purchaseOrderIsPurchase(order) && !["cancelled", "cancel"].includes(purchaseOrderStatusKey(order)));
+  const documents = (state.invoices || []).filter((invoice) => ["out_invoice", "in_invoice"].includes(invoice.kind) && ["Posted", "Partial", "Paid", "Overdue"].includes(invoiceDisplayStatus(invoice)));
+  const outstanding = (kind) => (state.invoices || []).filter((invoice) => invoice.kind === kind && ["Posted", "Partial", "Overdue"].includes(invoiceDisplayStatus(invoice))).reduce((sum, invoice) => sum + Math.max(0, Number(invoice.amountDue ?? invoice.total ?? 0)), 0);
+  const crm = window.crmModule?.getWorkspace?.() || {};
+  const crmRecords = Array.isArray(crm.opportunities) ? crm.opportunities : [];
+  const wonStages = new Set((Array.isArray(crm.stages) ? crm.stages : []).filter((stage) => stage.won).map((stage) => String(stage.name)));
+  const openOpportunities = crmRecords.filter((item) => !item.isLead && !wonStages.has(String(item.stage || "")));
+  const leads = crmRecords.filter((item) => Boolean(item.isLead));
+  const contacts = Array.isArray(state.contacts) ? state.contacts : [];
+  const customers = contacts.filter(contactHasCustomerRole);
+  const suppliers = contacts.filter(contactHasSupplierRole);
+  const cards = [
+    dashboardOverviewCard("Sales", "sales-orders", [
+      dashboardOverviewMetric("Quotations", quotations.length.toLocaleString("en-BD")),
+      dashboardOverviewMetric("Confirmed Orders", confirmedSales.length.toLocaleString("en-BD")),
+      dashboardOverviewMetric("Order Value", salesCurrency(confirmedSales.reduce((sum, order) => sum + Number(order.total || 0), 0)), "Confirmed orders"),
+    ]),
+    dashboardOverviewCard("Purchase", "orders", [
+      dashboardOverviewMetric("Requests for Quotation", openPurchaseRequests.length.toLocaleString("en-BD")),
+      dashboardOverviewMetric("Confirmed Orders", confirmedPurchases.length.toLocaleString("en-BD")),
+      dashboardOverviewMetric("Purchase Receipts", (state.purchaseReceipts || []).length.toLocaleString("en-BD"), "Receipt records"),
+    ]),
+    dashboardOverviewCard("Inventory", "inventory-overview", [
+      dashboardOverviewMetric("Active Products", products.length.toLocaleString("en-BD")),
+      dashboardOverviewMetric("On Hand", onHand.toLocaleString("en-BD", { maximumFractionDigits: 3 }), "Stock base units"),
+      dashboardOverviewMetric("Incoming", incoming.toLocaleString("en-BD", { maximumFractionDigits: 3 }), "Confirmed purchase orders"),
+    ]),
+    dashboardOverviewCard("Accounting", "accounting-dashboard", [
+      dashboardOverviewMetric("Posted Invoices & Bills", documents.length.toLocaleString("en-BD")),
+      dashboardOverviewMetric("Receivable", salesCurrency(outstanding("out_invoice")), "Open customer invoices"),
+      dashboardOverviewMetric("Payable", salesCurrency(outstanding("in_invoice")), "Open vendor bills"),
+    ]),
+    dashboardOverviewCard("CRM", "crm-pipeline", [
+      dashboardOverviewMetric("Open Opportunities", openOpportunities.length.toLocaleString("en-BD")),
+      dashboardOverviewMetric("Leads", leads.length.toLocaleString("en-BD")),
+      dashboardOverviewMetric("Activities", (Array.isArray(crm.activities) ? crm.activities.length : 0).toLocaleString("en-BD"), "CRM activity records"),
+    ]),
+    dashboardOverviewCard("Contacts", "contacts", [
+      dashboardOverviewMetric("All Contacts", contacts.length.toLocaleString("en-BD")),
+      dashboardOverviewMetric("Customers", customers.length.toLocaleString("en-BD")),
+      dashboardOverviewMetric("Vendors", suppliers.length.toLocaleString("en-BD")),
+    ]),
+  ];
+  return `<section class="dashboard-overview"><header class="dashboard-overview-heading"><div><h2>ERP Overview</h2><p>Live counts and balances from the current workspace across Sales, Purchase, Inventory, Accounting, CRM, and Contacts.</p></div><span>Current records</span></header><div class="dashboard-overview-grid">${cards.join("")}</div></section>`;
+}
+
 function renderDashboardWorkspace() {
-  const typeByPage = { "dashboards-sales": "sales", "dashboards-product": "product", "dashboards-invoicing": "invoicing", "dashboards-inventory-stock": "inventory-stock" };
-  const type = typeByPage[state.page] || state.dashboardActive || "sales";
+  const typeByPage = { "dashboards-home": "overview", "dashboards-overview": "overview", "dashboards-sales": "sales", "dashboards-product": "product", "dashboards-invoicing": "invoicing", "dashboards-inventory-stock": "inventory-stock" };
+  const type = typeByPage[state.page] || state.dashboardActive || "overview";
   state.dashboardActive = type;
   const data = dashboardPeriods();
-  const content = type === "inventory-stock" ? renderDashboardInventoryStock() : type === "product" ? renderDashboardProduct(data.currentSales) : type === "invoicing" ? renderDashboardInvoicing(data.currentInvoices, data.priorInvoices) : renderDashboardSales(data.currentSales, data.priorSales);
-  return `${dashboardToolbar()}<section class="dashboard-layout ${state.dashboardSidebarCollapsed ? "is-collapsed" : ""}">${dashboardSectionNav()}<main class="dashboard-main">${content}</main></section>`;
+  const content = type === "overview" ? renderDashboardOverview() : type === "inventory-stock" ? renderDashboardInventoryStock() : type === "product" ? renderDashboardProduct(data.currentSales) : type === "invoicing" ? renderDashboardInvoicing(data.currentInvoices, data.priorInvoices) : renderDashboardSales(data.currentSales, data.priorSales);
+  return `${dashboardToolbar(type !== "overview")}<section class="dashboard-layout ${state.dashboardSidebarCollapsed ? "is-collapsed" : ""}">${dashboardSectionNav()}<main class="dashboard-main">${content}</main></section>`;
 }
 
 function dashboardConfigToolbar(title, action, label) {
@@ -16793,7 +17054,7 @@ function persistDashboardSections() {
 
 function openDashboardModal(record = null) {
   const editing = Boolean(record);
-  const types = [["sales", "Sales"], ["product", "Product"], ["invoicing", "Invoicing"], ["inventory-stock", "Inventory (Stock)"]];
+  const types = [["overview", "ERP Overview"], ["sales", "Sales"], ["product", "Product"], ["invoicing", "Invoicing"], ["inventory-stock", "Inventory (Stock)"]];
   const content = `<header class="modal-header"><div><h2>${editing ? "Edit Dashboard" : "New Dashboard"}</h2><p>Configure a local dashboard entry and its access group.</p></div><button class="modal-close" type="button" data-action="close-modal" aria-label="Close">×</button></header><form id="dashboard-form" data-id="${escapeHtml(record?.id || "")}"><div class="modal-body"><div class="form-grid"><div class="field"><label>Dashboard Name</label><input name="name" required maxlength="70" value="${escapeHtml(record?.name || "")}" placeholder="e.g. Depot Sales"></div><div class="field"><label>Section</label><select name="section">${state.dashboardSections.map((section) => `<option ${record?.section === section ? "selected" : ""}>${escapeHtml(section)}</option>`).join("")}</select></div><div class="field"><label>Dashboard View</label><select name="type">${types.map(([value, label]) => `<option value="${value}" ${record?.type === value ? "selected" : ""}>${label}</option>`).join("")}</select></div><div class="field"><label>Access Group</label><select name="accessGroup">${["Sales / Administrator", "Sales / User: Own Documents Only", "Accounting / Invoicing", "Accounting / Read-only", "All Users"].map((group) => `<option ${record?.accessGroup === group ? "selected" : ""}>${escapeHtml(group)}</option>`).join("")}</select></div><div class="field wide"><label>Allowed Users</label><input name="allowedUsers" value="${escapeHtml(record?.allowedUsers || "")}" placeholder="Optional user names or emails"></div><div class="field wide"><label class="check-label"><input type="checkbox" name="published" ${record ? (record.published ? "checked" : "") : "checked"}> Published</label></div></div></div><footer class="modal-footer"><button type="button" class="action-button secondary" data-action="close-modal">Discard</button><button type="submit" class="action-button">Save Dashboard</button></footer></form>`;
   openModal(content, true);
 }
@@ -16893,10 +17154,13 @@ function invoiceToolbar(title, options = {}) {
   const showNew = options.newAction !== false;
   const uploadAvailable = options.upload || ["invoice-customer-invoices", "accounting-invoices"].includes(state.page) || invoiceKindForPage() === "in_invoice";
   const upload = uploadAvailable ? `<button class="action-button secondary" type="button" data-action="invoice-upload">Upload</button>` : "";
-  const views = options.views === false ? "" : `<div class="view-controls" role="group" aria-label="View type">${["list", "kanban", "pivot", "chart", "calendar", "activity"].map((view) => `<button class="view-button ${state.view === view ? "is-active" : ""}" type="button" data-view="${view}" title="${view}" aria-label="${view} view">${icon(view === "activity" ? "clock" : view)}</button>`).join("")}</div>`;
+  const viewTypes = Array.isArray(options.views) ? options.views : ["list", "kanban", "pivot", "chart", "calendar", "activity"];
+  const viewLabels = { chart: "Graph", activity: "Activity" };
+  const views = options.views === false ? "" : `<div class="view-controls" role="group" aria-label="View type">${viewTypes.map((view) => `<button class="view-button ${state.view === view ? "is-active" : ""}" type="button" data-view="${view}" title="${viewLabels[view] || view}" aria-label="${viewLabels[view] || view} view">${icon(view === "activity" ? "clock" : view)}</button>`).join("")}</div>`;
   const pager = Number.isFinite(options.pagerCount) ? `<div class="invoice-list-pager" aria-label="Invoice pages"><span>${options.pagerCount ? `1-${options.pagerCount} / ${options.pagerCount}` : "0 / 0"}</span><button type="button" aria-label="Previous page" disabled>‹</button><button type="button" aria-label="Next page" disabled>›</button></div>` : "";
   const searchFacet = options.searchFacet && !state.accountingCreditNoteFacetHidden ? `<button class="invoice-search-filter-button" type="button" aria-label="Search filters" title="Search filters">${icon("filter")}</button><span class="invoice-search-facet">${escapeHtml(options.searchFacet)}<button type="button" data-action="clear-accounting-credit-note-filter" aria-label="Remove Credit Notes filter">×</button></span>` : "";
-  return `<section class="page-toolbar invoice-toolbar"><div class="toolbar-title">${showNew ? `<button class="action-button" type="button" data-action="new-record">New</button>` : ""}${upload}<span class="page-title">${escapeHtml(title)}</span><button class="more-button" type="button" data-action="toolbar-more" aria-label="More options">⋮</button></div><label class="search-box invoice-search">${icon("search")}${searchFacet}<input id="global-search" type="search" value="${escapeHtml(state.search)}" placeholder="Search..." autocomplete="off"></label><div class="sales-toolbar-end">${pager}${views}</div></section>`;
+  const filters = options.filters ? `<button class="invoice-search-filter-button" type="button" data-action="filters" aria-label="Filters" title="Filters">${icon("filter")}</button>` : "";
+  return `<section class="page-toolbar invoice-toolbar"><div class="toolbar-title">${showNew ? `<button class="action-button" type="button" data-action="new-record">New</button>` : ""}${upload}<span class="page-title">${escapeHtml(title)}</span><button class="more-button" type="button" data-action="toolbar-more" aria-label="More options">⋮</button></div><label class="search-box invoice-search">${icon("search")}${filters}${searchFacet}<input id="global-search" type="search" value="${escapeHtml(state.search)}" placeholder="Search..." autocomplete="off"></label><div class="sales-toolbar-end">${pager}${views}</div></section>`;
 }
 
 function invoiceStatusClass(status) {
@@ -16973,16 +17237,16 @@ function customerInvoiceOnboarding() {
   const sent = state.invoices.some((invoice) => invoice.kind === "out_invoice" && ["Sent", "Posted", "Partial", "Paid", "Overdue"].includes(invoiceDisplayStatus(invoice)));
   const completedIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>';
   const icons = [
-    '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 40V10h18l10 10v20H10Z"/><path d="M28 10v11h10M16 27h16M16 33h16"/><circle cx="17" cy="17" r="2"/></svg>',
-    '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M11 8h20l8 8v24H11z"/><path d="M31 8v9h8M17 23h16M17 29h16M17 35h10"/><path d="m31 31 3 3 6-7"/></svg>',
-    '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M14 7h16l8 8v26H14z"/><path d="M30 7v10h8M20 25h12M20 31h7"/><path d="m25 37 4 4 9-10"/></svg>',
-    '<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="12" width="36" height="24" rx="3"/><path d="M7 20h34M13 29h10M31 29h5"/><circle cx="33" cy="29" r="1"/></svg>',
+    '<svg viewBox="0 0 64 72" aria-hidden="true"><path d="M17 9.5h25l10 10v40H17z" fill="#fff" stroke="#435987" stroke-width="1.45"/><path d="M42 9.5v11h10" fill="#edf3fb" stroke="#435987" stroke-width="1.35"/><path d="M23 28h20M23 34h15" fill="none" stroke="#8fa4c2" stroke-width="1.35" stroke-linecap="round"/><circle cx="31.5" cy="47" r="8.3" fill="#eaf2ff" stroke="#435987" stroke-width="1.3"/><path d="M33.4 43.8c-.6-.5-1.3-.8-2.2-.8-1.4 0-2.5.8-2.5 1.9 0 2.8 5.1 1.4 5.1 4.2 0 1.2-1.2 2-2.7 2-.9 0-1.8-.3-2.6-1" fill="none" stroke="#465c91" stroke-width="1.25" stroke-linecap="round"/><path d="M31.5 41.7v11" stroke="#465c91" stroke-width="1.05"/><path d="m43 54 7-7 3 3-7 7-4 1z" fill="#edb85c" stroke="#435987" stroke-width="1.1" stroke-linejoin="round"/><path d="m43 54 3 3" stroke="#435987" stroke-width="1"/></svg>',
+    '<svg viewBox="0 0 64 72" aria-hidden="true"><path d="M14 10h27l9 9v43H14z" fill="#fff" stroke="#435987" stroke-width="1.45"/><path d="M41 10v10h9" fill="#edf3fb" stroke="#435987" stroke-width="1.3"/><path d="M21 28.5h21M21 35h21M21 41.5h12" fill="none" stroke="#8fa4c2" stroke-width="1.3" stroke-linecap="round"/><path d="m19 28 1.7 1.8 3.4-4" fill="none" stroke="#465c91" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="m19 34.5 1.7 1.8 3.4-4" fill="none" stroke="#465c91" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="m42 42 8-8 3.4 3.4-8 8-4.4 1z" fill="#f2c66d" stroke="#435987" stroke-width="1.2" stroke-linejoin="round"/><path d="m49.6 34.4 3.4 3.4" stroke="#435987" stroke-width="1.1"/></svg>',
+    '<svg viewBox="0 0 64 72" aria-hidden="true"><path d="M16 8.5h27l9 9v45H16z" fill="#fff" stroke="#435987" stroke-width="1.45"/><path d="M43 8.5v10h9" fill="#edf3fb" stroke="#435987" stroke-width="1.3"/><path d="m22 28 2.3 2.3 4.2-5" fill="none" stroke="#465c91" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M32 28h13M22 39l2.3 2.3 4.2-5M32 39h13M22 50l2.3 2.3 4.2-5M32 50h13" fill="none" stroke="#8fa4c2" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 59h23" stroke="#435987" stroke-width="1.2" stroke-linecap="round"/></svg>',
+    '<svg viewBox="0 0 64 72" aria-hidden="true"><path d="m8 20 39-14 9 6-39 14z" fill="#fff" stroke="#435987" stroke-width="1.45" stroke-linejoin="round"/><path d="m8 20 39-14v35L8 55z" fill="#f7fbff" stroke="#435987" stroke-width="1.45" stroke-linejoin="round"/><path d="m47 6 9 6v35l-9-6z" fill="#d8e4f3" stroke="#435987" stroke-width="1.35" stroke-linejoin="round"/><path d="m11 24 33-12v7L11 31z" fill="#465b8c"/><path d="m15 40 12-4" stroke="#13a99a" stroke-width="2" stroke-linecap="round"/><circle cx="17" cy="48" r="2.8" fill="#f2b26a" stroke="#435987" stroke-width="1"/><path d="m31 35 12-4" stroke="#9db5d7" stroke-width="2" stroke-linecap="round"/></svg>',
   ];
   const steps = [
-    { title: "Company Data", description: "Set your company's data for documents header/footer.", action: `<button type="button" class="invoice-onboarding-cta" data-module-page="invoice-document-layout">Let's start!</button>`, complete: Boolean(state.invoiceLayout.companyName && state.invoiceLayout.address) },
+    { title: "Company Data", description: "Set your company's data for documents header/footer.", action: `<button type="button" class="invoice-onboarding-cta" data-action="open-invoice-company-data">Let's start!</button>`, complete: Boolean(state.invoiceLayout.companyName && state.invoiceLayout.address) },
     { title: "Documents Layout", description: "Customize the look of your documents.", action: `<button type="button" class="invoice-onboarding-cta" data-module-page="invoice-document-layout">Customize</button>`, complete: Boolean(state.invoiceLayout.companyName && state.invoiceLayout.address) },
     { title: "Create Invoice", description: "Create your first invoice.", action: sent ? `<span class="invoice-onboarding-complete">${completedIcon} First invoice sent!</span>` : `<button type="button" class="invoice-onboarding-cta" data-action="new-record">Create Invoice</button>`, complete: sent },
-    { title: "Online Payments", description: "Enable credit &amp; debit card payments supported by Stripe.", action: `<button type="button" class="invoice-onboarding-cta" data-module-page="invoice-online-payments">Activate Stripe</button><small class="invoice-onboarding-note">Review setup · Not connected</small>`, complete: Boolean(state.invoiceConfig?.onlinePaymentProvider === "stripe" && state.invoiceConfig?.onlinePaymentEnabled) },
+    { title: "Online Payments", description: "Enable credit &amp; debit card payments supported by Stripe.", action: `<button type="button" class="invoice-onboarding-cta" data-module-page="invoice-online-payments">Activate Stripe</button>`, complete: Boolean(state.invoiceConfig?.onlinePaymentProvider === "stripe" && state.invoiceConfig?.onlinePaymentEnabled) },
   ];
   return `<section class="customer-invoice-onboarding" aria-label="Invoice setup steps"><button class="invoice-onboarding-dismiss" type="button" data-action="dismiss-invoice-onboarding" aria-label="Hide invoice setup steps" title="Hide setup steps">×</button><div class="invoice-onboarding-track" aria-hidden="true"></div><div class="invoice-onboarding-grid">${steps.map((step, index) => `<article class="invoice-onboarding-step ${step.complete ? "is-complete" : ""}"><div class="invoice-onboarding-icon">${icons[index]}</div><h2>${escapeHtml(step.title)}</h2><p>${step.description}</p><div class="invoice-onboarding-action">${step.action}</div></article>`).join("")}</div></section>`;
 }
@@ -16992,19 +17256,26 @@ function renderInvoiceList() {
   const kind = invoiceKindForPage();
   const vendor = kind.startsWith("in_");
   const vendorRegisterPage = ["accounting-bills", "accounting-refunds"].includes(state.page);
+  const vendorBillsRegister = state.page === "accounting-bills";
   const showVendorAccountingColumns = vendorRegisterPage;
   const accountingCreditNotes = state.page === "accounting-credit-notes";
   const customerRegister = ["invoice-customer-invoices", "accounting-invoices"].includes(state.page);
+  const accountingDocumentRegister = customerRegister || vendorBillsRegister;
   const uploadAvailable = customerRegister || kind === "in_invoice" || accountingCreditNotes;
-  const registerClass = customerRegister ? " customer-invoice-register" : accountingCreditNotes ? " accounting-credit-note-register" : "";
-  const toolbar = invoiceToolbar(pageLabels[state.page], { upload: uploadAvailable, pagerCount: vendorRegisterPage || customerRegister || accountingCreditNotes ? rows.length : undefined, searchFacet: accountingCreditNotes ? "Credit Notes" : "" });
-  if (state.view !== "list") return `<section class="invoice-record-list${registerClass}${vendorRegisterPage ? " accounting-vendor-page accounting-vendor-bills-page" : ""}">${toolbar}${customerRegister ? customerInvoiceOnboarding() : ""}${renderInvoiceAlternateView(rows)}</section>`;
+  const registerClass = `${customerRegister ? " customer-invoice-register" : accountingCreditNotes ? " accounting-credit-note-register" : ""}${accountingDocumentRegister ? " accounting-document-register" : ""}`;
+  const accountingViews = ["list", "kanban", "pivot", "chart", "activity"];
+  const toolbar = invoiceToolbar(pageLabels[state.page], { upload: uploadAvailable, pagerCount: vendorRegisterPage || customerRegister || accountingCreditNotes ? rows.length : undefined, searchFacet: accountingCreditNotes ? "Credit Notes" : "", filters: accountingDocumentRegister, views: accountingDocumentRegister ? accountingViews : undefined });
+  const sectionClasses = `${registerClass}${vendorRegisterPage ? " accounting-vendor-page" : ""}${vendorBillsRegister ? " accounting-vendor-bills-page" : ""}`;
+  if (state.view !== "list") return `<section class="invoice-record-list${sectionClasses}">${toolbar}${customerRegister ? customerInvoiceOnboarding() : ""}${renderInvoiceAlternateView(rows)}</section>`;
   if (accountingCreditNotes) return renderAccountingCreditNoteRegister(rows, toolbar);
-  const headers = showVendorAccountingColumns
+  const headers = vendorBillsRegister
+    ? ["", "Number", "Vendor", "Journal", "Bill Date", "Accounting Date", "Due Date", "Last Reminder", "Source Document", "Payment Reference", "Reference", "Activities", "Company", "Tax Excluded", "Tax", "Total", "Amount Due", "Bill Currency", "Status"]
+    : showVendorAccountingColumns
     ? ["", "Number", "Vendor", "Bill Date", "Due Date", "Last Reminder", "Reference", "Tax Excluded", "Total", "Amount Due", "Status"]
     : vendor ? ["", "Number", "Vendor", "Bill Date", "Due Date", "Last Reminder", "Total", "Amount Due", "Status"]
-      : customerRegister ? ["", "Number", "Customer", "Invoice Date", "Due Date", "Activities", "Tax Excluded", "Total", "Total in Currency", "Payment", "Status", ""]
+    : customerRegister ? ["", "Number", "Customer", "Invoice Date", "Due Date", "Activities", "Tax Excluded", "Total", "Total in Currency", "Payment", "Status", ""]
         : ["", "Number", "Customer", "Invoice Date", "Due Date", "Last Reminder", "Total", "Amount Due", "Status"];
+  const visibleHeaders = vendorBillsRegister ? [...headers, ""] : headers;
   const body = rows.length ? rows.map((invoice) => {
     const status = invoiceDisplayStatus(invoice);
     const documentLabel = kind === "out_refund" ? "Customer Credit Note" : kind === "in_refund" ? "Vendor Refund" : vendor ? "Vendor Bill" : "Customer Invoice";
@@ -17014,9 +17285,13 @@ function renderInvoiceList() {
     const paidAmount = linkedPayments.length ? linkedPayments.reduce((sum, payment) => sum + Number(payment.amount || 0), 0) : Math.max(0, Number(invoice.total || 0) - Number(invoice.amountDue ?? invoice.total ?? 0));
     const currencyTotal = Number(invoice.totalInCurrency ?? invoice.foreignCurrencyTotal ?? invoice.total ?? 0);
     const activityCell = Array.isArray(invoice.activities) && invoice.activities.length ? `<button class="invoice-list-activity" type="button" data-open-invoice="${invoice.id}" aria-label="Open invoice activities">${icon("clock")}<span>${invoice.activities.length}</span></button>` : "";
+    const billPurchaseOrder = vendorBillsRegister ? purchaseOrders.find((order) => Number(order.id) === Number(invoice.purchaseOrderId || invoice.orderId)) : null;
+    const billSourceDocument = billPurchaseOrder ? purchaseOrderDisplayRef(billPurchaseOrder) : invoice.sourceDocument || "—";
+    const invoiceCompany = typeof invoice.company === "string" ? invoice.company : invoice.company?.name || state.settings?.companyName || "—";
+    const billCells = vendorBillsRegister ? `<td>${escapeHtml(invoice.journal || "—")}</td><td>${invoiceDateText(invoice.invoiceDate)}</td><td>${invoiceDateText(invoice.accountingDate)}</td><td>${invoiceDateText(invoice.dueDate)}</td><td>${invoice.reminderDate ? invoiceDateText(invoice.reminderDate) : "—"}</td><td>${escapeHtml(billSourceDocument)}</td><td>${escapeHtml(invoice.paymentReference || "—")}</td><td>${escapeHtml(reference)}</td><td class="invoice-activity-cell">${activityCell || "—"}</td><td>${escapeHtml(invoiceCompany)}</td><td class="money-cell">${salesCurrency(taxExcluded)}</td><td class="money-cell">${salesCurrency(invoice.taxAmount || 0)}</td><td class="money-cell">${amountForInvoice(invoice, "total")}</td><td class="money-cell">${amountForInvoice(invoice, "amountDue")}</td><td>${escapeHtml(invoice.currency || invoice.currencyCode || "BDT")}</td><td><span class="status-pill ${invoiceStatusClass(status)}">${escapeHtml(status)}</span></td>` : "";
     const customerCells = customerRegister ? `<td class="invoice-activity-cell">${activityCell}</td><td class="money-cell">${salesCurrency(taxExcluded)}</td><td class="money-cell">${amountForInvoice(invoice, "total")}</td><td class="money-cell">${salesCurrency(currencyTotal)}</td><td class="money-cell">${paidAmount > 0 ? salesCurrency(paidAmount) : ""}</td>` : "";
-    return `<tr class="invoice-open-row" data-open-invoice-row="${invoice.id}" tabindex="0" aria-label="Open ${documentLabel} ${escapeHtml(invoice.ref)}"><td><input type="checkbox" aria-label="Select ${escapeHtml(invoice.ref)}"></td><td><button type="button" class="reference-link" data-open-invoice="${invoice.id}">${escapeHtml(invoice.ref)}</button></td><td>${escapeHtml(invoice.partner || "—")}</td><td>${invoiceDateText(invoice.invoiceDate)}</td><td>${invoiceDateText(invoice.dueDate)}</td>${customerRegister ? customerCells : `<td>${invoice.reminderDate ? invoiceDateText(invoice.reminderDate) : "—"}</td>`}${showVendorAccountingColumns ? `<td>${escapeHtml(reference)}</td><td class="money-cell">${salesCurrency(taxExcluded)}</td>` : ""}${customerRegister ? `<td><span class="status-pill ${invoiceStatusClass(status)}">${escapeHtml(status)}</span></td><td class="invoice-list-config-cell"></td>` : `<td class="money-cell">${amountForInvoice(invoice, "total")}</td><td class="money-cell">${amountForInvoice(invoice, "amountDue")}</td><td><span class="status-pill ${invoiceStatusClass(status)}">${escapeHtml(status)}</span></td>`}</tr>`;
-  }).join("") : `<tr><td colspan="${headers.length}"><div class="empty-state invoice-empty ${customerRegister ? "invoice-customer-empty" : ""}">${customerRegister ? `<h2>No invoices found</h2><p>Invoices from confirmed Sales Orders or entered manually will appear here.</p><button class="action-button" type="button" data-action="new-record">Create Invoice</button>` : `<div class="empty-illustration">${icon("doc")}</div><h2>${kind === "out_invoice" ? "Create a customer invoice" : kind === "out_refund" ? "Create a customer credit note" : kind === "in_refund" ? "Create a vendor refund" : "Create a vendor bill"}</h2><p>Documents created from confirmed Sales Orders appear here as drafts. You can also create this document manually and review its shared invoice header before printing.</p><button class="action-button" type="button" data-action="new-record">Create</button>`}</div></td></tr>`;
+    return `<tr class="invoice-open-row" data-open-invoice-row="${invoice.id}" tabindex="0" aria-label="Open ${documentLabel} ${escapeHtml(invoice.ref)}"><td><input type="checkbox" aria-label="Select ${escapeHtml(invoice.ref)}"></td><td><button type="button" class="reference-link" data-open-invoice="${invoice.id}">${escapeHtml(invoice.ref)}</button></td><td>${escapeHtml(invoice.partner || "—")}</td>${vendorBillsRegister ? `${billCells}<td class="invoice-list-config-cell"></td>` : `<td>${invoiceDateText(invoice.invoiceDate)}</td><td>${invoiceDateText(invoice.dueDate)}</td>${customerRegister ? customerCells : `<td>${invoice.reminderDate ? invoiceDateText(invoice.reminderDate) : "—"}</td>`}${showVendorAccountingColumns ? `<td>${escapeHtml(reference)}</td><td class="money-cell">${salesCurrency(taxExcluded)}</td>` : ""}${customerRegister ? `<td><span class="status-pill ${invoiceStatusClass(status)}">${escapeHtml(status)}</span></td><td class="invoice-list-config-cell"></td>` : `<td class="money-cell">${amountForInvoice(invoice, "total")}</td><td class="money-cell">${amountForInvoice(invoice, "amountDue")}</td><td><span class="status-pill ${invoiceStatusClass(status)}">${escapeHtml(status)}</span></td>${vendorBillsRegister ? `<td class="invoice-list-config-cell"></td>` : ""}`}`}</tr>`;
+  }).join("") : `<tr><td colspan="${visibleHeaders.length}"><div class="empty-state invoice-empty ${customerRegister ? "invoice-customer-empty" : ""}">${customerRegister ? `<h2>No invoices found</h2><p>Invoices from confirmed Sales Orders or entered manually will appear here.</p><button class="action-button" type="button" data-action="new-record">Create Invoice</button>` : `<div class="empty-illustration">${icon("doc")}</div><h2>${kind === "out_invoice" ? "Create a customer invoice" : kind === "out_refund" ? "Create a customer credit note" : kind === "in_refund" ? "Create a vendor refund" : "Create a vendor bill"}</h2><p>Documents created from confirmed Sales Orders appear here as drafts. You can also create this document manually and review its shared invoice header before printing.</p><button class="action-button" type="button" data-action="new-record">Create</button>`}</div></td></tr>`;
   const total = rows.reduce((sum, invoice) => sum + Number(invoice.total || 0), 0);
   const totals = rows.reduce((sum, invoice) => {
     const lineTotal = invoiceTaxExcludedAmount(invoice);
@@ -17028,7 +17303,12 @@ function renderInvoiceList() {
     return sum;
   }, { taxExcluded: 0, total: 0, currency: 0, payment: 0 });
   const customerFooter = customerRegister && rows.length ? `<tfoot><tr><td colspan="6"></td><td class="money-cell">${salesCurrency(totals.taxExcluded)}</td><td class="money-cell">${salesCurrency(totals.total)}</td><td class="money-cell">${salesCurrency(totals.currency)}</td><td class="money-cell">${totals.payment > 0 ? salesCurrency(totals.payment) : ""}</td><td colspan="2"></td></tr></tfoot>` : "";
-  return `<section class="invoice-record-list${registerClass}${vendorRegisterPage ? " accounting-vendor-page accounting-vendor-bills-page" : ""}">${invoiceToolbar(pageLabels[state.page], { upload: uploadAvailable, pagerCount: vendorRegisterPage || customerRegister ? rows.length : undefined })}${customerRegister ? customerInvoiceOnboarding() : ""}<section class="list-toolbar"><div class="list-toolbar-left"><span class="results-count">${rows.length} document${rows.length === 1 ? "" : "s"}</span></div><div class="list-toolbar-right"><button class="soft-icon-button" type="button" data-action="filters" aria-label="Filters">${icon("filter")}</button><button class="soft-icon-button" type="button" data-action="configure-columns" aria-label="Configure columns">☷</button></div></section><div class="table-wrap"><table class="data-table invoice-table"><thead><tr>${headers.map((header, index) => `<th class="${["Tax Excluded", "Total", "Amount Due", "Total in Currency", "Payment"].includes(header) ? "money-cell" : ""}${customerRegister && index === headers.length - 1 ? " invoice-list-config-cell" : ""}">${customerRegister && index === headers.length - 1 ? `<button class="soft-icon-button" type="button" data-action="configure-columns" title="List settings" aria-label="Configure columns">${icon("sliders")}</button>` : header ? escapeHtml(header) : ""}</th>`).join("")}</tr></thead><tbody>${body}</tbody>${customerFooter}</table></div>${rows.length && !customerRegister ? `<div class="table-total"><span>Total</span><strong>${salesCurrency(total)}</strong></div>` : ""}</section>`;
+  const registerHeader = (header, index) => {
+    const configCell = (customerRegister && index === headers.length - 1) || (vendorBillsRegister && index === visibleHeaders.length - 1);
+    return `<th class="${["Tax Excluded", "Total", "Amount Due", "Total in Currency", "Payment"].includes(header) ? "money-cell" : ""}${configCell ? " invoice-list-config-cell" : ""}">${configCell ? `<button class="soft-icon-button" type="button" data-action="configure-columns" title="List settings" aria-label="Configure columns">${icon("sliders")}</button>` : header ? escapeHtml(header) : ""}</th>`;
+  };
+  const auxiliaryToolbar = accountingDocumentRegister ? "" : `<section class="list-toolbar"><div class="list-toolbar-left"><span class="results-count">${rows.length} document${rows.length === 1 ? "" : "s"}</span></div><div class="list-toolbar-right"><button class="soft-icon-button" type="button" data-action="filters" aria-label="Filters">${icon("filter")}</button><button class="soft-icon-button" type="button" data-action="configure-columns" aria-label="Configure columns">☷</button></div></section>`;
+  return `<section class="invoice-record-list${sectionClasses}">${toolbar}${customerRegister ? customerInvoiceOnboarding() : ""}${auxiliaryToolbar}<div class="table-wrap"><table class="data-table invoice-table"><thead><tr>${visibleHeaders.map(registerHeader).join("")}</tr></thead><tbody>${body}</tbody>${customerFooter}</table></div>${rows.length && !customerRegister ? `<div class="table-total"><span>Total</span><strong>${salesCurrency(total)}</strong></div>` : ""}</section>`;
 }
 
 function renderInvoiceAlternateView(rows) {
@@ -17885,10 +18165,289 @@ async function openDocumentTemplate(slotKey) {
   }
 }
 
-function renderInvoiceLayoutForm(fromSales = false) {
-  const layout = state.invoiceLayout;
-  return `<form id="invoice-layout-form"><section class="settings-section"><header>Shared company header</header><div class="settings-section-body sales-settings-grid"><div class="field"><label>Company / Trading Name</label><input name="companyName" value="${escapeHtml(layout.companyName || "")}" placeholder="Company name"></div><div class="field"><label>Invoice Number Prefix</label><input name="invoicePrefix" value="${escapeHtml(layout.invoicePrefix || "")}" placeholder="INV"></div><div class="field"><label>Contact Phone</label><input name="phone" value="${escapeHtml(layout.phone || "")}" placeholder="+880"></div><div class="field"><label>Business Email</label><input name="email" type="email" value="${escapeHtml(layout.email || "")}" placeholder="accounts@company.com"></div><div class="field wide"><label>Registered / Depot Address</label><textarea name="address" placeholder="Business address">${escapeHtml(layout.address || "")}</textarea></div><div class="field"><label>VAT / BIN (if registered)</label><input name="bin" value="${escapeHtml(layout.bin || "")}" placeholder="Enter verified BIN"></div><div class="field"><label>Print Currency</label><input value="Bangladeshi Taka · BDT · ৳" readonly></div><div class="field wide"><label>Standard Invoice Footer</label><textarea name="footerNote" placeholder="Payment, delivery, return, or bank details">${escapeHtml(layout.footerNote || "")}</textarea></div></div></section>${renderDocumentTemplateLibrary()}<section class="invoice-layout-preview"><span class="settings-eyebrow">LIVE PREVIEW · ENGLISH</span>${renderInvoiceHeaderPreview({ ref: `${layout.invoicePrefix || "INV"}/2026/0001`, partner: "Sample dealer", invoiceDate: inputLocalDate(), dueDate: "", lines: [], taxExcluded: 0, taxAmount: 0, total: 0 }, true)}</section><div class="sales-form-actions"><button class="action-button" type="submit">Save Shared Layout</button>${fromSales ? `<button class="action-button secondary" type="button" data-module-page="invoice-dashboard">Open Invoicing</button>` : ""}</div></form>`;
+function invoiceCompanyLayoutProfile() {
+  const companies = Array.isArray(state.settings?.companies) ? state.settings.companies : [];
+  const companyName = String(state.settings?.companyName || "").trim().toLowerCase();
+  const activeCompany = companies.find((company) => String(company.name || "").trim().toLowerCase() === companyName) || (companies.length === 1 ? companies[0] : null);
+  const source = { ...companyProfileFromSettings(state.settings), ...(activeCompany || {}) };
+  const countryValue = String(source.countryCode || source.country || state.settings?.country || "BD");
+  const countryCode = companyProfileCountryCodes[countryValue] || (companyProfileCountryNames[countryValue] ? countryValue : "BD");
+  return {
+    ...source,
+    name: source.name || state.settings?.companyName || "",
+    tagline: source.tagline || state.settings?.companyTagline || "",
+    email: source.email || state.settings?.companyEmail || "",
+    phone: source.phone || state.settings?.companyPhone || "",
+    mobile: source.mobile || state.settings?.companyMobile || "",
+    street: source.street || state.settings?.companyStreet || "",
+    street2: source.street2 || state.settings?.companyStreet2 || "",
+    city: source.city || state.settings?.companyCity || "",
+    region: source.region || state.settings?.companyState || "",
+    zip: source.zip || state.settings?.companyZip || "",
+    countryCode,
+    country: companyProfileCountryNames[countryCode] || countryCode,
+    vat: source.vat || state.settings?.companyVat || "",
+    registry: source.registry || state.settings?.companyRegistry || "",
+    currency: source.currency || state.settings?.currency || "BDT",
+    emailDomain: source.emailDomain || state.settings?.companyEmailDomain || "",
+    website: source.website || state.settings?.companyWebsite || "",
+    color: source.color || state.settings?.companyColor || "#875a7b",
+    logo: source.logo || source.image || state.settings?.companyLogo || "",
+  };
 }
+
+function openInvoiceCompanyDataModal({ tab = "general" } = {}) {
+  const profile = invoiceCompanyLayoutProfile();
+  const rows = Array.isArray(state.settings?.companies) ? state.settings.companies : [];
+  const activeCompany = rows.find((company) => String(company.name || "").trim().toLowerCase() === String(profile.name || "").trim().toLowerCase()) || (rows.length === 1 ? rows[0] : null);
+  const companyId = activeCompany?.id || "main-company";
+  const branches = rows.filter((company) => String(company.parentCompanyId || "") === String(companyId));
+  const branchRows = branches.length
+    ? branches.map((branch) => `<tr><td>${escapeHtml(branch.name || "")}</td><td>${escapeHtml(branch.partnerName || "")}</td><td>${escapeHtml(branch.branchLabel || "")}</td></tr>`).join("")
+    : '<tr><td colspan="3" class="settings-company-empty-branches">No branches yet</td></tr>';
+  const countryOptions = [["", ""], ...companyProfileCountryChoices].map(([code, label]) => `<option value="${escapeHtml(code)}" ${String(profile.countryCode || "BD") === code ? "selected" : ""}>${escapeHtml(label)}</option>`).join("");
+  const textField = (label, name, value, type = "text", placeholder = "") => `<label class="settings-company-profile-row"><span>${label}</span><input name="${name}" type="${type}" value="${escapeHtml(value || "")}"${placeholder ? ` placeholder="${escapeHtml(placeholder)}"` : ""}></label>`;
+  const addressFields = `<div class="settings-company-address-row"><span>Address</span><div class="settings-company-address-inputs"><input name="street" type="text" value="${escapeHtml(profile.street || "")}" placeholder="Street..." aria-label="Street"><input name="street2" type="text" value="${escapeHtml(profile.street2 || "")}" placeholder="Street 2..." aria-label="Street 2"><div class="settings-company-address-locality"><input name="city" type="text" value="${escapeHtml(profile.city || "")}" placeholder="City" aria-label="City"><input name="region" type="text" value="${escapeHtml(profile.region || "")}" placeholder="State" aria-label="State"><input name="zip" type="text" value="${escapeHtml(profile.zip || "")}" placeholder="ZIP" aria-label="ZIP"></div><select name="country" aria-label="Country">${countryOptions}</select></div></div>`;
+  const logo = Object.prototype.hasOwnProperty.call(state.invoiceLayout || {}, "companyLogo") ? state.invoiceLayout.companyLogo : profile.logo;
+  state.companyProfileEditor = { companyId, isActive: true, isNew: false, returnSection: "invoice-company-data", profile: { ...profile, name: profile.name || state.settings.companyName, logo }, tab };
+  const form = `<header class="modal-header"><div><h2>Set your company data</h2></div><button class="modal-close" type="button" data-action="close-modal" aria-label="Close">×</button></header><form id="invoice-company-data-form"><div class="modal-body inventory-invoice-company-data-body"><div class="inventory-invoice-company-identity"><label class="settings-company-name-field"><span>Company Name</span><input name="companyName" type="text" value="${escapeHtml(profile.name || state.settings.companyName || "")}" required></label><div class="settings-company-record-logo">${companyLogoUploadMarkup(logo || "", "invoice-company-data-logo-upload", "data-invoice-company-logo-preview")}</div></div><input type="hidden" name="companyLogo" value="${escapeHtml(logo || "")}"><nav class="settings-company-record-tabs inventory-invoice-company-tabs" aria-label="Company sections"><button type="button" class="${tab === "general" ? "is-active" : ""}" data-invoice-company-tab="general">General Information</button><button type="button" class="${tab === "branches" ? "is-active" : ""}" data-invoice-company-tab="branches">Branches</button></nav><section class="settings-company-profile-panel inventory-invoice-company-panel" data-invoice-company-panel="general" ${tab !== "general" ? "hidden" : ""}><div class="settings-company-profile-fields inventory-invoice-company-fields"><div class="settings-company-address-fields">${addressFields}${textField('Tax ID <small title="Tax identification number">?</small>', "bin", state.invoiceLayout?.bin || profile.vat)}${textField("LEI", "lei", state.invoiceLayout?.lei || profile.lei)}${textField("Company ID", "companyIdNumber", state.invoiceLayout?.companyIdNumber || profile.registry)}<label class="settings-company-profile-row"><span>Currency</span><input name="currency" type="text" value="${escapeHtml(String(profile.currency || state.settings.currency || "BDT").split("·")[0].trim())}" readonly aria-label="Company currency"></label></div><div class="settings-company-contact-fields">${textField("Phone", "phone", profile.phone, "tel")}${textField("Mobile", "mobile", profile.mobile, "tel")}${textField("Email", "email", profile.email, "email")}${textField("Website", "website", profile.website, "url")}${textField("Email Domain", "emailDomain", profile.emailDomain)}<label class="settings-company-profile-row settings-company-color-row"><span>Color</span><input name="companyColor" type="color" value="${escapeHtml(profile.color || "#875a7b")}" aria-label="Company color"></label></div></div></section><section class="settings-company-profile-panel inventory-invoice-company-panel" data-invoice-company-panel="branches" ${tab === "branches" ? "" : "hidden"}><div class="settings-company-branches"><table><thead><tr><th>Company Name</th><th>Partner</th><th>Branches</th></tr></thead><tbody>${branchRows}</tbody><tfoot><tr><td colspan="3"><button type="button" class="text-action" data-action="add-invoice-company-branch">Add a line</button></td></tr></tfoot></table></div></section></div><footer class="modal-footer inventory-invoice-company-footer"><button class="action-button" type="submit">Save</button><button class="action-button secondary" type="button" data-action="close-modal">Discard</button></footer></form>`;
+  openModal(form);
+  modalRoot.querySelector(".modal-card")?.classList.add("inventory-invoice-company-data-modal");
+}
+
+function renderInvoiceLayoutForm(fromSales = false) {
+  const layout = state.invoiceLayout || {};
+  const profile = invoiceCompanyLayoutProfile();
+  const printSettings = invoiceDocumentPrintSettings(layout);
+  const countryValue = String(layout.country || profile.countryCode || "BD");
+  const countryCode = companyProfileCountryCodes[countryValue] || (companyProfileCountryNames[countryValue] ? countryValue : profile.countryCode);
+  const currencyValue = String(layout.currency || profile.currency || "BDT").split("·")[0].trim();
+  const savedLogo = Object.prototype.hasOwnProperty.call(layout, "companyLogo") ? layout.companyLogo : profile.logo;
+  const logoSource = invoiceDocumentPrintSettings({ ...layout, companyLogo: savedLogo }).companyLogo;
+  const logoPreview = logoSource ? `<img src="${logoSource}" alt="Company logo">` : `<span class="invoice-document-logo-placeholder" aria-hidden="true">▧</span>`;
+  const previewLayout = {
+    ...layout,
+    companyName: layout.companyName || profile.name,
+    companyLogo: savedLogo,
+    street: layout.street || layout.address || profile.street,
+    street2: layout.street2 || profile.street2,
+    city: layout.city || profile.city,
+    region: layout.region || profile.region,
+    zip: layout.zip || profile.zip,
+    country: layout.country || profile.countryCode,
+    currency: layout.currency || profile.currency,
+    phone: layout.phone || profile.phone,
+    mobile: layout.mobile || profile.mobile,
+    email: layout.email || profile.email,
+    emailDomain: layout.emailDomain || profile.emailDomain,
+    website: layout.website || profile.website,
+    bin: layout.bin || profile.vat,
+    companyIdNumber: layout.companyIdNumber || layout.companyId || profile.registry,
+    companyColor: layout.companyColor || profile.color,
+    tagline: layout.tagline || profile.tagline,
+  };
+  const layoutChoices = [["light", "Light"], ["boxed", "Boxed"], ["bold", "Bold"], ["striped", "Striped"]];
+  const layoutRadios = layoutChoices.map(([value, label]) => `<label class="invoice-layout-choice"><input type="radio" name="documentStyle" value="${value}" ${printSettings.layout === value ? "checked" : ""} data-invoice-layout-live><span>${label}</span></label>`).join("");
+  const countryOptions = companyProfileCountryChoices.map(([code, label]) => `<option value="${escapeHtml(code)}" ${countryCode === code ? "selected" : ""}>${escapeHtml(label)}</option>`).join("");
+  const draft = invoiceLayoutDraftPreviewData();
+  return `<form id="invoice-layout-form">
+    <section class="settings-section">
+      <header>Company Data</header>
+      <div class="settings-section-body invoice-company-data-grid">
+        <div class="field invoice-company-logo-field"><label>Company Logo</label><div class="invoice-document-logo-control"><span class="invoice-document-logo-preview" data-invoice-company-logo-preview>${logoPreview}</span><div><strong>Printed company logo</strong><small>Shared by Sales, Purchase, and Invoicing documents.</small><div class="invoice-document-logo-actions"><label class="action-button secondary">${logoSource ? "Change Logo" : "Upload Logo"}<input type="file" accept="image/png,image/jpeg,image/webp" data-invoice-layout-logo-upload></label><button type="button" class="text-link" data-action="clear-invoice-layout-logo" ${logoSource ? "" : "disabled"}>Remove</button></div></div></div><input type="hidden" name="companyLogo" value="${escapeHtml(logoSource)}"></div>
+        <div class="field"><label>Company / Trading Name</label><input name="companyName" value="${escapeHtml(layout.companyName || profile.name)}" placeholder="Company name" required></div>
+        <div class="field"><label>Invoice Number Prefix</label><input name="invoicePrefix" value="${escapeHtml(layout.invoicePrefix || "INV")}" placeholder="INV"></div>
+        <div class="field"><label>Street</label><input name="street" value="${escapeHtml(layout.street || layout.address || profile.street)}" placeholder="Street address"></div>
+        <div class="field"><label>Street 2</label><input name="street2" value="${escapeHtml(layout.street2 || profile.street2)}" placeholder="Additional address"></div>
+        <div class="field"><label>City</label><input name="city" value="${escapeHtml(layout.city || profile.city)}" placeholder="City"></div>
+        <div class="field"><label>State</label><input name="region" value="${escapeHtml(layout.region || profile.region)}" placeholder="State"></div>
+        <div class="field"><label>ZIP</label><input name="zip" value="${escapeHtml(layout.zip || profile.zip)}" placeholder="ZIP / postal code"></div>
+        <div class="field"><label>Country</label><select name="country" data-invoice-layout-live>${countryOptions}</select></div>
+        <div class="field"><label>Tax ID / VAT / BIN</label><input name="bin" value="${escapeHtml(layout.bin || profile.vat)}" placeholder="Tax identification number"></div>
+        <div class="field"><label>LEI</label><input name="lei" value="${escapeHtml(layout.lei || "")}" placeholder="Legal Entity Identifier"></div>
+        <div class="field"><label>Company ID</label><input name="companyIdNumber" value="${escapeHtml(layout.companyIdNumber || layout.companyId || profile.registry)}" placeholder="Company registration ID"></div>
+        <div class="field"><label>Currency</label><input name="currency" value="${escapeHtml(currencyValue)}" readonly aria-label="Company currency"><small>Base currency is managed in the company profile; change it there before posting transactions.</small></div>
+        <div class="field"><label>Color</label><input type="color" name="companyColor" value="${escapeHtml(layout.companyColor || profile.color)}" aria-label="Company color"></div>
+        <div class="field"><label>Phone</label><input name="phone" type="tel" value="${escapeHtml(layout.phone || profile.phone)}" placeholder="+880"></div>
+        <div class="field"><label>Mobile</label><input name="mobile" type="tel" value="${escapeHtml(layout.mobile || profile.mobile)}" placeholder="+880"></div>
+        <div class="field"><label>Email</label><input name="email" type="email" value="${escapeHtml(layout.email || profile.email)}" placeholder="accounts@company.com"></div>
+        <div class="field"><label>Email Domain</label><input name="emailDomain" value="${escapeHtml(layout.emailDomain || profile.emailDomain)}" placeholder="company.com"></div>
+        <div class="field"><label>Website</label><input name="website" type="url" value="${escapeHtml(layout.website || profile.website)}" placeholder="https://example.com"></div>
+        <div class="field wide"><label>Standard Invoice Footer</label><textarea name="footerNote" placeholder="Payment, delivery, return, or bank details">${escapeHtml(layout.footerNote || layout.documentFooter || "")}</textarea></div>
+      </div>
+      <div class="invoice-company-branches-note"><span>Branch records use the existing shared company registry.</span><button type="button" class="text-link" data-action="open-invoice-company-branches">Manage Companies &amp; Branches</button></div>
+    </section>
+    <section class="settings-section invoice-document-style-section" id="invoice-document-layout-controls">
+      <header>Documents Layout</header>
+      <div class="settings-section-body invoice-document-style-grid">
+        <fieldset class="invoice-layout-radio-field"><legend>Layout</legend><div class="invoice-layout-choices">${layoutRadios}</div></fieldset>
+        <div class="field"><label for="invoice-document-font">Font</label><select id="invoice-document-font" name="fontFamily" data-invoice-layout-live><option value="lato" ${printSettings.fontFamily === "lato" ? "selected" : ""}>Lato</option><option value="roboto" ${printSettings.fontFamily === "roboto" ? "selected" : ""}>Roboto</option><option value="open-sans" ${printSettings.fontFamily === "open-sans" ? "selected" : ""}>Open Sans</option><option value="montserrat" ${printSettings.fontFamily === "montserrat" ? "selected" : ""}>Montserrat</option><option value="oswald" ${printSettings.fontFamily === "oswald" ? "selected" : ""}>Oswald</option><option value="raleway" ${printSettings.fontFamily === "raleway" ? "selected" : ""}>Raleway</option><option value="tajawal" ${printSettings.fontFamily === "tajawal" ? "selected" : ""}>Tajawal</option></select><small>Uses the selected font when it is available on this device, with an Arial fallback.</small></div>
+        <div class="field"><label>Colors</label><div class="invoice-document-colors"><label>Primary<input type="color" name="primaryColor" value="${printSettings.primaryColor}" data-invoice-layout-live></label><label>Text<input type="color" name="secondaryColor" value="${printSettings.secondaryColor}" data-invoice-layout-live></label></div></div>
+        <div class="field"><label for="invoice-document-background">Layout Background</label><select id="invoice-document-background" name="backgroundStyle" data-invoice-layout-live><option value="blank" ${printSettings.background === "blank" ? "selected" : ""}>Blank</option><option value="geometric" ${printSettings.background === "geometric" ? "selected" : ""}>Geometric</option><option value="custom" ${printSettings.background === "custom" ? "selected" : ""}>Custom</option></select><div class="invoice-background-upload-row"><label class="action-button secondary">${printSettings.backgroundImage ? "Replace Background" : "Upload Background"}<input type="file" accept="image/png,image/jpeg,image/webp" data-invoice-layout-background-upload></label><button type="button" class="text-link" data-action="clear-invoice-layout-background" ${printSettings.backgroundImage ? "" : "disabled"}>Remove</button><small>${printSettings.backgroundImage ? "Custom background ready" : "Upload an image to use Custom background."}</small></div><input type="hidden" name="backgroundImage" value="${escapeHtml(printSettings.backgroundImage)}"></div>
+        <div class="field"><label for="invoice-paper-format">Paper format</label><select id="invoice-paper-format" name="paperFormat" data-invoice-layout-live><option value="Letter" ${printSettings.paperFormat === "Letter" ? "selected" : ""}>US Letter</option><option value="A4" ${printSettings.paperFormat === "A4" ? "selected" : ""}>A4</option><option value="QR Codes Page" disabled>QR Codes Page · QR generation unavailable</option></select><small>QR Codes Page requires an invoice QR integration that is not connected in this project.</small></div>
+        <div class="field wide"><label>Company Tagline</label><textarea name="tagline">${escapeHtml(layout.tagline || profile.tagline)}</textarea></div>
+        <div class="field wide"><label>Company Details</label><textarea name="companyDetails" placeholder="Additional company details printed below the address">${escapeHtml(layout.companyDetails || "")}</textarea></div>
+      </div>
+    </section>
+    ${renderDocumentTemplateLibrary()}
+    <section class="invoice-layout-preview"><span class="settings-eyebrow">LIVE PREVIEW · DRAFT INVOICE</span>${renderInvoiceHeaderPreview(draft, true, previewLayout)}</section>
+    <div class="sales-form-actions"><button type="button" class="action-button secondary" data-action="preview-invoice-layout-draft">Preview Draft Print</button><button class="action-button" type="submit">Save Shared Layout</button>${fromSales ? `<button class="action-button secondary" type="button" data-module-page="invoice-dashboard">Open Invoicing</button>` : ""}</div>
+  </form>`;
+}
+function invoiceLayoutValuesFromForm(form) {
+  const values = { ...(state.invoiceLayout || {}), ...Object.fromEntries(new FormData(form).entries()) };
+  const rawCountry = String(values.country || "");
+  const countryCode = companyProfileCountryCodes[rawCountry] || (companyProfileCountryNames[rawCountry] ? rawCountry : "BD");
+  values.country = countryCode;
+  const addressCore = [values.street, values.street2, values.city, [values.region, values.zip].filter(Boolean).join(" ")]
+    .filter((part) => String(part || "").trim());
+  values.address = addressCore.length
+    ? [...addressCore, companyProfileCountryNames[countryCode] || countryCode].join("\n")
+    : String(state.invoiceLayout?.address || "");
+  return values;
+}
+
+function syncInvoiceCompanyProfile(layout = state.invoiceLayout || {}) {
+  const previousSettings = state.settings;
+  const previousCompanyName = String(state.settings?.companyName || "").trim().toLowerCase();
+  const companyRows = Array.isArray(state.settings?.companies) ? state.settings.companies : [];
+  const activeCompany = companyRows.find((company) => String(company.name || "").trim().toLowerCase() === previousCompanyName) || (companyRows.length === 1 ? companyRows[0] : null);
+  const rawCountry = String(layout.country || "BD");
+  const countryCode = companyProfileCountryCodes[rawCountry] || (companyProfileCountryNames[rawCountry] ? rawCountry : "BD");
+  const countryName = companyProfileCountryNames[countryCode] || countryCode;
+  const profile = {
+    ...companyProfileFromSettings(state.settings),
+    name: String(layout.companyName || "").trim(),
+    tagline: String(layout.tagline || "").trim(),
+    email: String(layout.email || "").trim(),
+    phone: String(layout.phone || "").trim(),
+    mobile: String(layout.mobile || "").trim(),
+    street: String(layout.street || "").trim(),
+    street2: String(layout.street2 || "").trim(),
+    city: String(layout.city || "").trim(),
+    region: String(layout.region || "").trim(),
+    zip: String(layout.zip || "").trim(),
+    country: countryCode,
+    currency: String(layout.currency || "BDT").trim(),
+    vat: String(layout.bin || "").trim(),
+    registry: String(layout.companyIdNumber || "").trim(),
+    lei: String(layout.lei || "").trim(),
+    emailDomain: String(layout.emailDomain || "").trim(),
+    color: String(layout.companyColor || "#875a7b"),
+    logo: String(layout.companyLogo || ""),
+    website: String(layout.website || "").trim(),
+  };
+  const nextSettings = { ...state.settings, ...companyProfileSettingsPatch(profile) };
+  if (activeCompany) {
+    const updatedCompany = {
+      ...activeCompany,
+      name: profile.name,
+      tagline: profile.tagline,
+      email: profile.email,
+      phone: profile.phone,
+      mobile: profile.mobile,
+      street: profile.street,
+      street2: profile.street2,
+      city: profile.city,
+      region: profile.region,
+      zip: profile.zip,
+      country: countryName,
+      countryCode,
+      currency: profile.currency,
+      vat: profile.vat,
+      registry: profile.registry,
+      lei: profile.lei,
+      emailDomain: profile.emailDomain,
+      color: profile.color,
+      logo: profile.logo,
+      website: profile.website,
+    };
+    nextSettings.companies = companyRows.map((company) => company === activeCompany || (activeCompany.id != null && String(company.id) === String(activeCompany.id)) ? updatedCompany : company);
+  }
+  state.settings = nextSettings;
+  if (persistGeneralSettings()) return true;
+  state.settings = previousSettings;
+  return false;
+}
+
+function updateInvoiceLayoutLivePreview(form) {
+  if (!form || form.id !== "invoice-layout-form") return;
+  const layout = invoiceLayoutValuesFromForm(form);
+  const preview = form.querySelector(".invoice-layout-preview");
+  if (!preview) return;
+  preview.innerHTML = `<span class="settings-eyebrow">LIVE PREVIEW · DRAFT INVOICE</span>${renderInvoiceHeaderPreview(invoiceLayoutDraftPreviewData(), true, layout)}`;
+  setInvoicePrintPageFormat(invoiceDocumentPrintSettings(layout).paperFormat);
+}
+
+function readInvoiceLayoutImage(file, maxSide = 1200) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("The image file could not be read."));
+    reader.onload = () => {
+      const image = new Image();
+      image.onerror = () => reject(new Error("The selected image could not be loaded."));
+      image.onload = () => {
+        const scale = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+        const context = canvas.getContext("2d");
+        if (!context) { reject(new Error("The image preview could not be prepared.")); return; }
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL("image/webp", 0.82));
+      };
+      image.src = String(reader.result || "");
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+document.addEventListener("input", (event) => {
+  const form = event.target.closest?.("#invoice-layout-form");
+  if (form) updateInvoiceLayoutLivePreview(form);
+});
+
+document.addEventListener("change", async (event) => {
+  const input = event.target;
+  if (!input?.matches?.("[data-invoice-layout-logo-upload], [data-invoice-layout-background-upload]")) return;
+  const form = input.closest("#invoice-layout-form, #invoice-company-data-form");
+  const file = input.files?.[0];
+  if (!form || !file) return;
+  if (!/^image\/(?:png|jpeg|webp)$/i.test(file.type) || file.size > 5 * 1024 * 1024) {
+    input.value = "";
+    showToast("Choose a PNG, JPG, or WebP image smaller than 5 MB.");
+    return;
+  }
+  input.disabled = true;
+  try {
+    const isLogo = input.matches("[data-invoice-layout-logo-upload]");
+    const data = await readInvoiceLayoutImage(file, isLogo ? 480 : 1600);
+    const hidden = form.querySelector(`[name="${isLogo ? "companyLogo" : "backgroundImage"}"]`);
+    if (hidden) hidden.value = data;
+    if (isLogo) {
+      const preview = form.querySelector("[data-invoice-company-logo-preview]");
+      if (preview) preview.innerHTML = `<img src="${escapeHtml(data)}" alt="Company logo">`;
+      const clearButton = form.querySelector('[data-action="clear-invoice-layout-logo"]');
+      if (clearButton) { clearButton.disabled = false; clearButton.textContent = "Remove"; }
+      const label = input.closest("label");
+      if (label) label.childNodes[0].textContent = "Change Logo";
+    } else {
+      const row = input.closest(".invoice-background-upload-row");
+      const note = row?.querySelector("small");
+      if (note) note.textContent = `${file.name} ready · save to keep it`;
+      const clearButton = row?.querySelector('[data-action="clear-invoice-layout-background"]');
+      if (clearButton) clearButton.disabled = false;
+      const label = input.closest("label");
+      if (label) label.childNodes[0].textContent = "Replace Background";
+    }
+    if (form.id === "invoice-layout-form") updateInvoiceLayoutLivePreview(form);
+    showToast(`${isLogo ? "Company logo" : "Custom background"} ready. Save the shared layout to keep it.`);
+  } catch (error) {
+    showToast(error?.message || "This image could not be prepared.");
+  } finally {
+    if (input.isConnected) { input.disabled = false; input.value = ""; }
+  }
+});
 
 function renderInvoiceConfigPage() {
   if (state.page === "invoice-settings" || state.page === "invoice-document-layout") {
@@ -19306,6 +19865,11 @@ function invoiceAccountCode(value, expectedType) {
   return account?.code || "";
 }
 
+function invoiceProductAccountCode(value) {
+  const code = String(value || "").trim().match(/^([A-Za-z0-9.-]+)/)?.[1] || "";
+  return (state.accountingAccounts || []).find((item) => String(item.code) === code && item.active !== false)?.code || "";
+}
+
 function invoiceJournalAccountCode(kind, journalName = "") {
   const purchase = String(kind || "").startsWith("in_");
   const expectedType = purchase ? "expense" : "income";
@@ -19325,15 +19889,14 @@ function invoiceLineAccountCode(line, kind, product = null, journalName = "") {
     ? (state.accountingAccounts || []).find((item) => String(item.code) === explicitCode && item.active !== false)
     : null;
   if (explicitAccount) return explicitAccount.code;
-  const journalAccountCode = invoiceJournalAccountCode(kind, journalName);
-  // Explicit line accounts take precedence; the selected journal supplies the default.
-  if (!purchase && kind === "out_invoice" && journalAccountCode) return journalAccountCode;
   const matchedProduct = product || salesProducts.find((item) => (line?.sku && item.sku === line.sku) || (line?.product && item.name === line.product));
-  const productCode = invoiceAccountCode(purchase ? matchedProduct?.expenseAccount : matchedProduct?.incomeAccount, expectedType);
+  const productCode = invoiceProductAccountCode(purchase ? matchedProduct?.expenseAccount : matchedProduct?.incomeAccount);
   if (productCode) return productCode;
   const category = categories.find((item) => String(item.name || "").toLowerCase() === String(matchedProduct?.category || "").toLowerCase());
   const categoryCode = invoiceAccountCode(purchase ? category?.expenseAccount : category?.incomeAccount, expectedType);
   if (categoryCode) return categoryCode;
+  // Product/category mappings are the source of truth; the journal is a fallback.
+  const journalAccountCode = invoiceJournalAccountCode(kind, journalName);
   if (journalAccountCode) return journalAccountCode;
   const referenceCode = purchase ? "500000" : "400000";
   return (state.accountingAccounts || []).find((item) => String(item.code) === referenceCode && item.active !== false && item.type === expectedType)?.code
@@ -19996,7 +20559,7 @@ function renderShellContext() {
   } else if (state.module === "dashboards") {
     brand.innerHTML = appBrandMarkup(`<span class="dashboard-brand-mark"><i></i><b></b><em></em><strong></strong></span>`, "Dashboards");
     nav.setAttribute("aria-label", "Dashboards navigation");
-    nav.innerHTML = `<button type="button" data-module-page="dashboards-home" class="${state.page === "dashboards-home" || state.page.startsWith("dashboards-sales") || state.page.startsWith("dashboards-product") || state.page.startsWith("dashboards-invoicing") || state.page === "dashboards-inventory-stock" ? "is-current" : ""}">Dashboards</button><button type="button" data-menu="dashboards-configuration" class="${["dashboards-config", "dashboards-sections"].includes(state.page) ? "is-current" : ""}">Configuration</button>`;
+    nav.innerHTML = `<button type="button" data-module-page="dashboards-home" class="${state.page === "dashboards-home" || state.page.startsWith("dashboards-overview") || state.page.startsWith("dashboards-sales") || state.page.startsWith("dashboards-product") || state.page.startsWith("dashboards-invoicing") || state.page === "dashboards-inventory-stock" ? "is-current" : ""}">Dashboards</button><button type="button" data-menu="dashboards-configuration" class="${["dashboards-config", "dashboards-sections"].includes(state.page) ? "is-current" : ""}">Configuration</button>`;
   } else if (state.module === "discuss") {
     brand.innerHTML = appBrandMarkup(`<span class="discuss-brand-mark">✉</span>`, "Discuss");
     nav.setAttribute("aria-label", "Discuss navigation");
@@ -20073,6 +20636,19 @@ function applySavedColumnVisibility(table = currentListTable()) {
   if (!columns.length) return;
 
   let saved = state.columnVisibility[key];
+  if (key === "accounting-bills" && Array.isArray(saved)) {
+    const migrated = saved.map((token) => {
+      const separator = String(token).indexOf("::");
+      const label = separator >= 0 ? String(token).slice(separator + 2) : String(token);
+      const column = columns.find((item) => item.label === label);
+      return column ? columnVisibilityToken(key, column.index, column.label) : null;
+    }).filter(Boolean);
+    if (migrated.some((token, index) => token !== saved[index]) || migrated.length !== saved.length) {
+      saved = [...new Set(migrated)];
+      state.columnVisibility[key] = saved;
+      try { localStorage.setItem("odooColumnVisibility", JSON.stringify(state.columnVisibility)); } catch { /* Keep the migrated layout for this session. */ }
+    }
+  }
   if (key === "inventory-stock" && localStorage.getItem("odooInventoryStockColumnsVersion") !== "2") {
     const customCount = (state.inventoryStockCustomColumns || []).length;
     if (Array.isArray(saved)) {
@@ -20240,6 +20816,11 @@ function renderInvoiceDocumentForm() {
   if (kind === "out_refund") return renderCreditNoteDocumentForm(record, editor);
 
   const isVendorBill = kind === "in_invoice";
+  const isVendorRefund = kind === "in_refund";
+  const isVendorDocument = isVendorBill || isVendorRefund;
+  const returnPage = editor.returnPage || state.page;
+  const accountingRegisterForm = ["accounting-invoices", "accounting-bills", "accounting-refunds"].includes(returnPage);
+  const isDebitNote = (record?.adjustmentType || editor.adjustmentType) === "debit_note";
   const purchaseOrderId = Number(record?.purchaseOrderId || editor.purchaseOrderId) || null;
   const purchaseOrder = purchaseOrders.find((order) => Number(order.id) === purchaseOrderId) || null;
   const editable = !record || record.status === "Draft";
@@ -20259,7 +20840,7 @@ function renderInvoiceDocumentForm() {
     const optionKey = optionValue.toLowerCase();
     if (optionValue && !customerOptionValues.has(optionKey)) customerOptionValues.set(optionKey, { value: optionValue, label: String(label || "").trim() });
   };
-  if (!isVendorBill) {
+  if (!isVendorDocument) {
     const customerRecords = [
       ...state.salesCustomers,
       ...state.contacts.filter(contactHasCustomerRole),
@@ -20273,7 +20854,7 @@ function renderInvoiceDocumentForm() {
   }
   const customerPartnerOptionsMarkup = [...customerOptionValues.values()]
     .map(({ value, label }) => `<option value="${escapeHtml(value)}" label="${escapeHtml(label)}"></option>`).join("");
-  const partnerOptionsMarkup = isVendorBill
+  const partnerOptionsMarkup = isVendorDocument
     ? partners.map((name) => `<option value="${escapeHtml(name)}"></option>`).join("")
     : customerPartnerOptionsMarkup;
   const journalType = kind.startsWith("out_") ? "sales" : "purchase";
@@ -20292,7 +20873,7 @@ function renderInvoiceDocumentForm() {
   const accountCreditNoteHeader = `<thead><tr><th class="sale-col-grip" aria-label="Reorder lines"></th><th class="account-credit-note-col-description">Description</th><th class="account-credit-note-col-account">Account</th><th class="account-credit-note-col-analytic">Analytic</th><th class="account-credit-note-col-quantity">Quantity</th><th class="account-credit-note-col-unit">Unit</th><th class="account-credit-note-col-price">Price</th><th class="account-credit-note-col-taxes">Taxes</th><th class="account-credit-note-col-amount money-cell">Amount</th><th class="sale-col-actions"><div class="sales-line-columns-anchor"><button class="sales-line-column-button" type="button" data-action="configure-columns" aria-label="Customize invoice line columns" title="Customize view"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/><circle cx="7" cy="5" r="2"/><circle cx="13" cy="10" r="2"/><circle cx="8" cy="15" r="2"/></svg></button></div></th></tr></thead>`;
   const lineHeader = accountsModuleCreditNote ? accountCreditNoteHeader : renderSharedOrderLineHeader('invoice', { lineNumbers: false });
   const grossTaxExcluded = roundAccounting(currentLines.filter((line) => line && line.type !== "section" && line.type !== "note").reduce((sum, line) => sum + Number(line.subtotal ?? (Number(line.qty || 0) * Number(line.price || 0))), 0));
-  const calculatedSalesDiscount = isVendorBill ? { basis: 0, amount: 0 } : currentLines.filter((line) => line && line.type !== "section" && line.type !== "note").reduce((totals, line) => {
+  const calculatedSalesDiscount = isVendorDocument ? { basis: 0, amount: 0 } : currentLines.filter((line) => line && line.type !== "section" && line.type !== "note").reduce((totals, line) => {
     const quantity = Math.max(0, Number(line.qty || 0));
     const price = Math.max(0, Number(line.price || 0));
     const tax = (state.invoiceConfig.taxes || []).find((item) => Number(item.id) === Number(line.taxId) && item.active) || defaultInvoiceTax(kind);
@@ -20304,12 +20885,12 @@ function renderInvoiceDocumentForm() {
   }, { basis: 0, amount: 0 });
   const salesDiscountBasis = roundAccounting(calculatedSalesDiscount.basis);
   const storedSalesDiscountAmount = Number(record?.salesDiscountAmount || 0);
-  const salesDiscountAmount = isVendorBill ? 0 : roundAccounting(storedSalesDiscountAmount > 0 ? storedSalesDiscountAmount : calculatedSalesDiscount.amount);
+  const salesDiscountAmount = isVendorDocument ? 0 : roundAccounting(storedSalesDiscountAmount > 0 ? storedSalesDiscountAmount : calculatedSalesDiscount.amount);
   const storedSalesDiscountRate = Number(record?.salesDiscountRate || 0);
   const salesDiscountRate = storedSalesDiscountRate > 0
     ? Math.max(0, Math.min(100, storedSalesDiscountRate))
     : salesDiscountBasis > 0 ? roundAccounting(salesDiscountAmount / salesDiscountBasis * 100) : 0;
-  const salesDiscountSummaryMarkup = !isVendorBill && salesDiscountAmount > 0
+  const salesDiscountSummaryMarkup = !isVendorDocument && salesDiscountAmount > 0
     ? `<div class="invoice-shared-summary-row"><span>Discount (${salesDiscountRate.toLocaleString("en-US", { maximumFractionDigits: 2 })}%)</span><strong>${salesCurrency(salesDiscountAmount)}</strong></div>`
     : "";
   const draftVendorBill = isVendorBill && editable;
@@ -20331,22 +20912,23 @@ function renderInvoiceDocumentForm() {
     : 0;
   const taxExcluded = draftVendorBill
     ? roundAccounting(grossTaxExcluded - purchaseDiscountAmount)
-    : (record?.taxExcluded ?? (isVendorBill ? roundAccounting(grossTaxExcluded - purchaseDiscountAmount) : 0));
+    : (record?.taxExcluded ?? (isVendorDocument ? roundAccounting(grossTaxExcluded - purchaseDiscountAmount) : 0));
   const taxAmount = draftVendorBill ? draftBillTax : (record?.taxAmount ?? 0);
   const total = draftVendorBill ? roundAccounting(taxExcluded + taxAmount) : (record?.total ?? 0);
   const due = draftVendorBill ? total : (record?.amountDue ?? total);
   const matchingPercent = purchaseOrder ? purchaseBillMatchPercent(purchaseOrder, currentLines) : null;
-  const title = record ? invoiceLabel(kind) : (kind.startsWith("in_") ? "Draft Bill" : "Draft Invoice");
+  const title = isDebitNote ? (record ? "Debit Note" : "Draft Debit Note") : record ? invoiceLabel(kind) : isVendorRefund ? "Draft Vendor Refund" : kind.startsWith("in_") ? "Draft Bill" : "Draft Invoice";
   const displayStatus = record ? invoiceDisplayStatus(record) : "Draft";
   const relatedPayments = record ? (state.invoicePayments || []).filter((payment) => Number(payment.invoiceId) === Number(record.id)) : [];
   const paidAmount = relatedPayments.reduce((sum, payment) => sum + Number(payment.amount || 0), 0) || Math.max(0, Number(total) - Number(due));
-  const isInPayment = paidAmount > 0 && (due > 0 || relatedPayments.some((payment) => !payment.reconciled));
-  const paymentRibbon = record && total > 0 && (isInPayment || due <= 0)
+  const isPaid = Number(due) <= 0.005 && paidAmount > 0;
+  const isInPayment = !isPaid && paidAmount > 0 && Number(due) > 0.005;
+  const paymentRibbon = record && total > 0 && (isInPayment || isPaid)
     ? `<span class="invoice-payment-ribbon ${isInPayment ? "is-in-payment" : "is-paid"}">${isInPayment ? "IN PAYMENT" : "PAID"}</span>`
     : "";
-  const statusSteps = isVendorBill ? ["Draft", "Posted", "Locked"] : ["Draft", "Posted"];
-  const activeStep = displayStatus === "Draft" ? 0 : isVendorBill ? 2 : 1;
-  const statusbar = `<div class="sales-statusbar invoice-statusbar ${isVendorBill ? "purchase-workflow-statusbar" : ""}" aria-label="Document status">${statusSteps.map((step, index) => `<span class="${index === activeStep ? "is-current" : index < activeStep ? "is-done" : ""}">${step}</span>`).join("")}</div>`;
+  const statusSteps = isVendorDocument ? (accountingRegisterForm ? ["Draft", "Posted"] : ["Draft", "Posted", "Locked"]) : ["Draft", "Posted"];
+  const activeStep = displayStatus === "Draft" ? 0 : isVendorDocument && !accountingRegisterForm ? 2 : 1;
+  const statusbar = `<div class="sales-statusbar invoice-statusbar ${isVendorDocument ? "purchase-workflow-statusbar" : ""}" aria-label="Document status">${statusSteps.map((step, index) => `<span class="${index === activeStep ? "is-current" : index < activeStep ? "is-done" : ""}">${step}</span>`).join("")}</div>`;
   const sameKindInvoices = state.invoices.filter((invoice) => invoice.kind === kind).sort((a, b) => Number(b.id) - Number(a.id));
   const recordIndex = record ? sameKindInvoices.findIndex((invoice) => Number(invoice.id) === Number(record.id)) : -1;
   const previousInvoice = recordIndex > 0 ? sameKindInvoices[recordIndex - 1] : null;
@@ -20364,13 +20946,21 @@ function renderInvoiceDocumentForm() {
   const canCredit = record && ["out_invoice", "in_invoice"].includes(kind) && ["Posted", "Partial", "Paid", "Overdue"].includes(record.status);
   const canReset = record && record.status !== "Draft" && !relatedSalesOrder && !relatedPayments.length && !["Cancelled", "Reversed"].includes(record.status);
   const resetTitle = relatedSalesOrder ? "Posted Sales Order invoices are locked; create a credit note for corrections" : canReset ? "Return this unpaid document to Draft" : "Reverse or remove linked payments before resetting";
-  const actions = record
+  const standardActions = record
     ? record.status === "Draft"
       ? relatedSalesOrder && kind === "out_invoice"
         ? `<button class="action-button" type="button" data-invoice-action="post" data-id="${record.id}">Confirm</button><button class="action-button secondary" type="button" data-invoice-action="cancel" data-id="${record.id}">Cancel</button>`
-        : `${isVendorBill ? `<button class="action-button secondary" type="button" data-action="invoice-upload">Digitize document</button>` : `<button class="action-button secondary" type="button" disabled title="Email delivery is not configured">Send</button>`}<button class="action-button" type="button" data-action="print-invoice" data-invoice-auto-print="true">Print</button>${isVendorBill ? "" : `<button class="action-button secondary" type="button" data-action="print-invoice">Preview</button>`}<button class="action-button secondary" type="button" data-save-invoice="Draft">Save</button><button class="action-button" type="button" data-invoice-action="post" data-id="${record.id}">${isVendorBill ? "Post Bill" : "Confirm"}</button>`
-      : `${isVendorBill ? "" : `<button class="action-button secondary" type="button" disabled title="Email delivery is not configured">Send</button>`}<button class="action-button" type="button" data-action="print-invoice" data-invoice-auto-print="true">Print</button>${isVendorBill ? `<button class="action-button secondary" type="button" data-invoice-action="payment" data-payment-mode="partial" data-id="${record.id}" ${due > 0.01 ? "" : "disabled"}>Partial Payment</button><button class="action-button ${due > 0 ? "" : "secondary"}" type="button" data-invoice-action="payment" data-payment-mode="standard" data-id="${record.id}" ${due > 0 ? "" : "disabled"}>Payment</button>` : `<button class="action-button ${due > 0 ? "" : "secondary"}" type="button" data-invoice-action="payment" data-id="${record.id}" ${due > 0 ? "" : "disabled"}>Pay</button>`}${isVendorBill ? "" : `<button class="action-button secondary" type="button" data-action="print-invoice">Preview</button>`}${canCredit ? `<button class="action-button secondary" type="button" data-invoice-action="credit" data-id="${record.id}">${kind === "out_invoice" ? "Credit Note" : "Vendor Refund"}</button>` : ""}${isVendorBill ? "" : `<button class="action-button secondary" type="button" disabled title="Debit note workflow is not configured">Debit Note</button><button class="action-button secondary" type="button" data-invoice-action="reset-draft" data-id="${record.id}" ${canReset ? "" : "disabled"} title="${escapeHtml(resetTitle)}">Reset to Draft</button>`}`
-    : `${isVendorBill ? `<button class="action-button secondary" type="button" data-invoice-editor-action="discard">Cancel</button><button class="action-button secondary" type="button" data-action="invoice-upload">Digitize document</button>` : `<button class="action-button secondary" type="button" data-invoice-editor-action="discard">Discard</button>`}<button class="action-button secondary" type="button" data-save-invoice="Draft">Save</button><button class="action-button" type="button" data-save-invoice="Posted">${isVendorBill ? "Post Bill" : "Confirm"}</button>`;
+        : `${isVendorDocument ? `<button class="action-button secondary" type="button" data-action="invoice-upload">Digitize document</button>` : `<button class="action-button secondary" type="button" disabled title="Email delivery is not configured">Send</button>`}<button class="action-button" type="button" data-action="print-invoice" data-invoice-auto-print="true">Print</button>${isVendorDocument ? "" : `<button class="action-button secondary" type="button" data-action="print-invoice">Preview</button>`}<button class="action-button secondary" type="button" data-save-invoice="Draft">Save</button><button class="action-button" type="button" data-invoice-action="post" data-id="${record.id}">${isVendorRefund ? "Post Refund" : isVendorBill ? "Post Bill" : "Confirm"}</button>`
+      : `${isVendorDocument ? "" : `<button class="action-button secondary" type="button" disabled title="Email delivery is not configured">Send</button>`}<button class="action-button" type="button" data-action="print-invoice" data-invoice-auto-print="true">Print</button>${isVendorBill ? `<button class="action-button secondary" type="button" data-invoice-action="payment" data-payment-mode="partial" data-id="${record.id}" ${due > 0.01 ? "" : "disabled"}>Partial Payment</button><button class="action-button ${due > 0 ? "" : "secondary"}" type="button" data-invoice-action="payment" data-payment-mode="standard" data-id="${record.id}" ${due > 0 ? "" : "disabled"}>Payment</button>` : isVendorRefund ? "" : `<button class="action-button ${due > 0 ? "" : "secondary"}" type="button" data-invoice-action="payment" data-id="${record.id}" ${due > 0 ? "" : "disabled"}>Pay</button>`}${isVendorDocument ? "" : `<button class="action-button secondary" type="button" data-action="print-invoice">Preview</button>`}${canCredit ? `<button class="action-button secondary" type="button" data-invoice-action="credit" data-id="${record.id}">${kind === "out_invoice" ? "Credit Note" : "Vendor Refund"}</button>` : ""}${isVendorDocument ? "" : `<button class="action-button secondary" type="button" disabled title="Debit note workflow is not configured">Debit Note</button><button class="action-button secondary" type="button" data-invoice-action="reset-draft" data-id="${record.id}" ${canReset ? "" : "disabled"} title="${escapeHtml(resetTitle)}">Reset to Draft</button>`}`
+    : `${isVendorDocument ? `<button class="action-button secondary" type="button" data-invoice-editor-action="discard">Cancel</button><button class="action-button secondary" type="button" data-action="invoice-upload">Digitize document</button>` : `<button class="action-button secondary" type="button" data-invoice-editor-action="discard">Discard</button>`}<button class="action-button secondary" type="button" data-save-invoice="Draft">Save</button><button class="action-button" type="button" data-save-invoice="Posted">${isVendorRefund ? "Post Refund" : isVendorBill ? "Post Bill" : "Confirm"}</button>`;
+  const accountingActions = record && record.status !== "Draft"
+    ? isVendorRefund
+      ? `<button class="action-button" type="button" data-action="print-invoice" data-invoice-auto-print="true">Print</button><button class="action-button secondary" type="button" data-invoice-action="reset-draft" data-id="${record.id}" ${canReset ? "" : "disabled"} title="${escapeHtml(resetTitle)}">Reset to Draft</button>`
+      : isVendorBill
+        ? `${Number(due) > 0.01 ? `<button class="action-button" type="button" data-invoice-action="payment" data-id="${record.id}">Pay</button>` : ""}${canCredit ? `<button class="action-button secondary" type="button" data-invoice-action="credit" data-id="${record.id}">Credit Note</button>` : ""}<button class="action-button secondary" type="button" data-invoice-action="debit" data-id="${record.id}">Debit Note</button><button class="action-button secondary" type="button" data-invoice-action="reset-draft" data-id="${record.id}" ${canReset ? "" : "disabled"} title="${escapeHtml(resetTitle)}">Reset to Draft</button>`
+        : `<button class="action-button" type="button" disabled title="Email delivery is not configured">Send</button><button class="action-button" type="button" data-action="print-invoice" data-invoice-auto-print="true">Print</button>${Number(due) > 0.01 ? `<button class="action-button" type="button" data-invoice-action="payment" data-id="${record.id}">Pay</button>` : ""}<button class="action-button secondary" type="button" data-action="print-invoice">Preview</button>${canCredit ? `<button class="action-button secondary" type="button" data-invoice-action="credit" data-id="${record.id}">Credit Note</button>` : ""}<button class="action-button secondary" type="button" data-invoice-action="debit" data-id="${record.id}">Debit Note</button><button class="action-button secondary" type="button" data-invoice-action="reset-draft" data-id="${record.id}" ${canReset ? "" : "disabled"} title="${escapeHtml(resetTitle)}">Reset to Draft</button>`
+    : standardActions;
+  const actions = accountingRegisterForm ? accountingActions : standardActions;
   const readOnly = editable ? "" : "disabled";
   const journalControl = `<select name="journal" required ${readOnly}><option value="" ${selectedJournalName ? "" : "selected"}>Select a ${journalType === "sales" ? "Sales" : "Purchase"} Journal</option>${documentJournals.map((item) => `<option value="${escapeHtml(item.name)}" ${item.name === selectedJournalName ? "selected" : ""}>${escapeHtml(item.name)}</option>`).join("")}</select>`;
   const sourceInvoice = record?.sourceId ? state.invoices.find((item) => Number(item.id) === Number(record.sourceId)) : null;
@@ -20378,7 +20968,7 @@ function renderInvoiceDocumentForm() {
     ? { ...(record || {}), kind, partner: record?.partner || editor.partner, ref, status: "Draft", purchaseDiscountRate, purchaseDiscountAmount }
     : (record || { kind, partner: editor.partner, ref, purchaseDiscountRate });
   const initialJournalRows = invoicePostingPreview(journalPreviewInvoice, taxExcluded, taxAmount, total, editable ? (state.invoiceEditor?.autosaveJournalItems || []) : []);
-  const billContact = isVendorBill ? linkedPartnerContact : null;
+  const billContact = isVendorDocument ? linkedPartnerContact : null;
   const billBankOptions = (Array.isArray(billContact?.bankAccounts) ? billContact.bankAccounts : []).map((bank) => {
     const bankName = String(bank?.bank || bank?.name || "Bank account").trim();
     const account = String(bank?.accountNumber || "").replace(/\s+/g, "");
@@ -20402,63 +20992,65 @@ function renderInvoiceDocumentForm() {
     ? `<button type="button" class="credit-note-smart-link" data-purchase-bill-matching ${purchaseOrder ? `data-order-id="${purchaseOrder.id}"` : "disabled"}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v13H4zM7 9h10M7 12h5M7 15h7"/></svg>PO Matching <strong>${matchingPercent == null ? "—" : `${matchingPercent}%`}</strong></button>`
     : "";
   const smartButtons = record
-    ? `<div class="invoice-object-smartbar">${isVendorBill ? purchaseMatchingLink : ""}${relatedPayments.length ? `<button type="button" class="credit-note-smart-link" data-invoice-payment-details="${record.id}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/><circle cx="18" cy="17" r="3"/></svg>Payments <strong>${relatedPayments.length}</strong></button>` : ""}<button type="button" class="credit-note-smart-link" data-invoice-tab="journal-items"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h14M2.5 6h.01M2.5 12h.01M2.5 18h.01"/></svg>Journal Items</button>${relatedSalesOrder ? `<button type="button" class="credit-note-smart-link" data-open-sale="${relatedSalesOrder.id}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7 8h10M7 12h4M7 16h7"/></svg>Sale Orders <strong>1</strong></button>` : ""}${recordedHours > 0 && relatedSalesOrder ? `<button type="button" class="credit-note-smart-link" data-open-sale="${relatedSalesOrder.id}" title="Open the linked sales order"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg>Recorded <strong>${escapeHtml(String(recordedHours))} Hours</strong></button>` : ""}${relatedPosOrder ? `<button type="button" class="credit-note-smart-link" data-open-sale="${relatedPosOrder.id}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7 8h10M7 12h4M7 16h7"/></svg>POS Orders <strong>1</strong></button>` : ""}${purchaseOrderLink}</div>`
-    : isVendorBill ? `<div class="invoice-object-smartbar">${purchaseMatchingLink}${purchaseOrderLink}</div>` : purchaseOrderLink;
+    ? `<div class="invoice-object-smartbar">${isVendorBill ? purchaseMatchingLink : ""}${relatedPayments.length ? `<button type="button" class="credit-note-smart-link" data-invoice-payment-details="${record.id}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/><circle cx="18" cy="17" r="3"/></svg>Payments <strong>${relatedPayments.length}</strong></button>` : ""}<button type="button" class="credit-note-smart-link" data-invoice-tab="journal-items"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>Journal Items</button>${relatedSalesOrder ? `<button type="button" class="credit-note-smart-link" data-open-sale="${relatedSalesOrder.id}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7 8h10M7 12h4M7 16h7"/></svg>Sale Orders <strong>1</strong></button>` : ""}${recordedHours > 0 && relatedSalesOrder ? `<button type="button" class="credit-note-smart-link" data-open-sale="${relatedSalesOrder.id}" title="Open the linked sales order"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg>Recorded <strong>${escapeHtml(String(recordedHours))} Hours</strong></button>` : ""}${relatedPosOrder ? `<button type="button" class="credit-note-smart-link" data-open-sale="${relatedPosOrder.id}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM7 8h10M7 12h4M7 16h7"/></svg>POS Orders <strong>1</strong></button>` : ""}${purchaseOrderLink}</div>`
+    : isVendorDocument ? `<div class="invoice-object-smartbar">${purchaseMatchingLink}${purchaseOrderLink}</div>` : purchaseOrderLink;
   const pager = record
     ? `<div class="invoice-record-pager" aria-label="Invoice record navigation"><span>${recordIndex + 1} / ${sameKindInvoices.length}</span><button type="button" aria-label="Previous invoice" ${previousInvoice ? `data-open-invoice="${previousInvoice.id}"` : "disabled"}>‹</button><button type="button" aria-label="Next invoice" ${nextInvoice ? `data-open-invoice="${nextInvoice.id}"` : "disabled"}>›</button></div>`
     : "";
-  const returnPage = editor.returnPage || state.page;
   const recordTitle = record?.status === "Draft" && relatedSalesOrder && kind === "out_invoice"
     ? `Draft Invoice (${relatedSalesOrder.ref})`
     : record?.ref || title;
-  const cardTitle = isVendorBill ? ref : record?.status === "Draft" ? "Draft" : recordTitle;
+  const cardTitle = isDebitNote ? (record?.status === "Draft" ? "Draft Debit Note" : isVendorBill ? ref : recordTitle) : isVendorBill ? ref : isVendorRefund ? (record?.status === "Draft" ? "Draft Vendor Refund" : ref) : record?.status === "Draft" ? "Draft" : recordTitle;
   const paymentDates = relatedPayments.map((payment) => payment.date).filter(Boolean).sort();
   const paymentDate = paymentDates[paymentDates.length - 1] || "";
   const invoiceSummaryRowsMarkup = `${isVendorBill ? `<div class="invoice-shared-summary-row"><span>Subtotal</span><strong data-invoice-gross-subtotal>${salesCurrency(grossTaxExcluded)}</strong></div><div class="invoice-shared-summary-row"><span data-invoice-purchase-discount-label>Discount (${purchaseDiscountRate.toLocaleString("en-US", { maximumFractionDigits: 2 })}%)</span><strong>${editable ? `<input class="invoice-purchase-discount-rate" name="purchaseDiscountRate" data-invoice-purchase-discount-rate type="number" min="0" max="100" step="0.01" inputmode="decimal" aria-label="Purchase discount percentage" value="${purchaseDiscountRate}" ${purchaseOrder ? 'readonly title="Rate comes from the linked Purchase Order."' : ""}>` : ""}<span data-invoice-purchase-discount-amount>${salesCurrency(purchaseDiscountAmount)}</span></strong></div><div class="invoice-shared-summary-row" data-invoice-tax-summary><span>Tax</span><strong data-invoice-tax-amount>${salesCurrency(taxAmount)}</strong></div>` : `<div class="invoice-shared-summary-row"><span>Untaxed Amount</span><strong data-invoice-tax-excluded>${salesCurrency(taxExcluded)}</strong></div><div class="invoice-shared-summary-row" data-invoice-tax-summary><span>Tax</span><strong data-invoice-tax-amount>${salesCurrency(taxAmount)}</strong></div>${salesDiscountSummaryMarkup}`}${paidAmount > 0 ? `<div class="invoice-shared-summary-row"><span>Paid${paymentDate ? ` · ${invoiceDateText(paymentDate)}` : ""}</span><strong>${salesCurrency(paidAmount)}</strong></div>` : ""}<div class="invoice-shared-summary-row"><span>Amount Due</span><strong data-invoice-amount-due>${salesCurrency(due)}</strong></div>`;
   const totalsMarkup = renderSharedOrderSummary({ amount: total, wordsId: "invoice-total-in-words", totalId: "invoice-total", totalText: salesCurrency(total), totalLabel: "Total · BDT", summaryRowsMarkup: invoiceSummaryRowsMarkup });
 
-  const toolbarSubtitle = record?.status === "Draft" && relatedSalesOrder ? "" : `<small>${escapeHtml(invoiceLabel(kind))}${record?.partner ? ` · ${escapeHtml(record.partner)}` : ""}</small>`;
-  const billToolbarSmartButtons = isVendorBill
+  const toolbarSubtitle = record?.status === "Draft" && relatedSalesOrder ? "" : `<small>${escapeHtml(isDebitNote ? `${invoiceLabel(kind)} · Debit Note` : invoiceLabel(kind))}${record?.partner ? ` · ${escapeHtml(record.partner)}` : ""}</small>`;
+  const billToolbarSmartButtons = isVendorDocument
     ? smartButtons.replace('class="invoice-object-smartbar"', 'class="purchase-document-smart-panel invoice-bill-smart-panel"')
     : smartButtons;
-  const toolbarMarkup = isVendorBill
+  const accountingSmartbarRow = accountingRegisterForm && record
+    ? `<div class="accounting-register-smartbar-row">${isVendorDocument ? billToolbarSmartButtons : smartButtons}</div>`
+    : "";
+  const toolbarMarkup = isVendorDocument
     ? `<div class="sales-document-toolbar">
         <div class="sales-document-title">
           <button type="button" class="action-button" data-invoice-new-kind="${kind}">New <span aria-hidden="true">⌄</span></button>
-          <div class="invoice-object-reference"><button type="button" class="sales-breadcrumb" data-invoice-editor-action="discard">${escapeHtml(pageLabels[state.page] || "Bills")}</button><h1>${escapeHtml(isVendorBill ? ref : recordTitle)}</h1>${toolbarSubtitle}</div>
+          <div class="invoice-object-reference"><button type="button" class="sales-breadcrumb" data-invoice-editor-action="discard">${escapeHtml(pageLabels[state.page] || "Bills")}</button><h1>${escapeHtml(isVendorDocument ? ref : recordTitle)}</h1>${toolbarSubtitle}</div>
           <button type="button" class="more-button purchase-form-more" data-action="toolbar-more" aria-label="More options">⋮</button>
         </div>
-        ${billToolbarSmartButtons}
-        <div class="sales-document-toolbar-right">${pager}<button class="soft-icon-button" type="button" data-action="print-invoice" aria-label="Download bill">⇩</button><button class="soft-icon-button" type="button" data-invoice-editor-action="discard" aria-label="Close">×</button></div>
-      </div>`
+        ${accountingRegisterForm && record ? "" : billToolbarSmartButtons}
+        <div class="sales-document-toolbar-right">${pager}<button class="soft-icon-button" type="button" data-action="print-invoice" aria-label="Download ${isVendorRefund ? "refund" : "bill"}">⇩</button><button class="soft-icon-button" type="button" data-invoice-editor-action="discard" aria-label="Close">×</button></div>
+      </div>${accountingSmartbarRow}`
     : `<div class="sales-document-toolbar invoice-object-toolbar">
         <div class="sales-document-title">
           <button type="button" class="action-button" data-invoice-new-kind="${kind}">New <span aria-hidden="true">⌄</span></button>
           <div class="invoice-object-reference"><button type="button" class="sales-breadcrumb" data-invoice-editor-action="discard">${escapeHtml(pageLabels[state.page] || "Invoices")}</button><h1>${escapeHtml(recordTitle)}</h1>${toolbarSubtitle}</div>
         </div>
-        <div class="sales-document-toolbar-right">${smartButtons}${pager}<button class="soft-icon-button" type="button" data-action="print-invoice" aria-label="Download invoice">⇩</button><button class="soft-icon-button" type="button" data-invoice-editor-action="discard" aria-label="Close">×</button></div>
-      </div>`;
-  const headingMarkup = `<div><span class="settings-eyebrow">${isVendorBill ? "PURCHASE INVOICE" : "CUSTOMER INVOICE"}</span><h2>${escapeHtml(cardTitle)}</h2>${isVendorBill ? `<small class="sales-document-ref">${escapeHtml(displayStatus)}</small>` : record?.status === "Draft" ? "" : `<small class="sales-document-ref">${escapeHtml(ref)}</small>`}</div><span class="sales-currency-tag">Bangladesh · BDT ৳</span>`;
-  const customerAddressInfo = isVendorBill ? { address: "", deliveryAddress: "" } : salesCustomerContactInfo(record?.partner || editor.partner || "", record?.contactId || editor.contactId || linkedPartnerContact?.id);
-  const invoiceAddress = isVendorBill ? "" : (
+        <div class="sales-document-toolbar-right">${accountingRegisterForm && record ? "" : smartButtons}${pager}<button class="soft-icon-button" type="button" data-action="print-invoice" aria-label="Download invoice">⇩</button><button class="soft-icon-button" type="button" data-invoice-editor-action="discard" aria-label="Close">×</button></div>
+      </div>${accountingSmartbarRow}`;
+  const headingMarkup = `<div><span class="settings-eyebrow">${isDebitNote ? `${isVendorDocument ? "VENDOR" : "CUSTOMER"} DEBIT NOTE` : isVendorRefund ? "VENDOR REFUND" : isVendorBill ? "PURCHASE INVOICE" : "CUSTOMER INVOICE"}</span><h2>${escapeHtml(cardTitle)}</h2>${isVendorDocument ? `<small class="sales-document-ref">${isDebitNote ? "Debit Note · " : ""}${escapeHtml(displayStatus)}</small>` : record?.status === "Draft" && !isDebitNote ? "" : `<small class="sales-document-ref">${escapeHtml(ref)}</small>`}</div><span class="sales-currency-tag">Bangladesh · BDT ৳</span>`;
+  const customerAddressInfo = isVendorDocument ? { address: "", deliveryAddress: "" } : salesCustomerContactInfo(record?.partner || editor.partner || "", record?.contactId || editor.contactId || linkedPartnerContact?.id);
+  const invoiceAddress = isVendorDocument ? "" : (
     partnerAddressValue(record?.invoiceAddress, record?.partner || editor.partner)
     || partnerAddressValue(relatedSalesOrder?.invoiceAddress, record?.partner || editor.partner)
     || partnerAddressValue(customerAddressInfo.address, record?.partner || editor.partner)
     || ""
   );
-  const deliveryAddress = isVendorBill ? "" : (
+  const deliveryAddress = isVendorDocument ? "" : (
     partnerAddressValue(record?.deliveryAddress, record?.partner || editor.partner)
     || partnerAddressValue(relatedSalesOrder?.deliveryAddress, record?.partner || editor.partner)
     || partnerAddressValue(customerAddressInfo.deliveryAddress, record?.partner || editor.partner)
     || invoiceAddress
   );
-  const fieldsMarkup = isVendorBill
+  const fieldsMarkup = isVendorDocument
     ? `<div class="sales-field-main">
-        <div class="field sales-partner-field"><label for="invoice-vendor">Vendor <sup>?</sup></label><input id="invoice-vendor" name="partner" list="invoice-partner-options" value="${escapeHtml(record?.partner || editor.partner || "")}" required ${readOnly} placeholder="Name, TIN, Email, or Reference" autocomplete="off"><datalist id="invoice-partner-options">${partnerOptionsMarkup}</datalist>${billContact ? `<small class="purchase-vendor-contact-hint">Linked Contact · ${escapeHtml([billContact.email, billContact.phone || billContact.mobile].filter(Boolean).join(" · ") || "Vendor details from Contacts")}</small>` : ""}</div>
+        <div class="field sales-partner-field"><label for="invoice-vendor">Vendor <sup>?</sup></label><input id="invoice-vendor" name="partner" list="invoice-partner-options" value="${escapeHtml(record?.partner || editor.partner || "")}" required ${readOnly} placeholder="Name, TIN, Email, or Reference" autocomplete="off"><datalist id="invoice-partner-options">${partnerOptionsMarkup}</datalist>${billContact ? `<small class="purchase-vendor-contact-hint">Linked Contact · ${escapeHtml([billContact.email, billContact.phone || billContact.mobile].filter(Boolean).join(" · ") || "Vendor details from Contacts")}</small>` : ""}<button type="button" class="text-link invoice-vendor-profile-action" data-invoice-vendor-profile ${readOnly ? "disabled" : ""}>Create / edit vendor profile</button></div>
         <div class="field invoice-reference-field"><label for="invoice-vendor-reference">Vendor Reference <sup>?</sup></label><input id="invoice-vendor-reference" name="origin" value="${escapeHtml(record?.origin || editor.origin || "")}" ${readOnly} placeholder="Supplier reference"></div>
         <div class="field"><label for="invoice-payment-terms">Payment Terms</label><select id="invoice-payment-terms" name="paymentTerms" ${readOnly}>${terms.map((term) => `<option ${term === defaultTerms ? "selected" : ""}>${escapeHtml(term)}</option>`).join("")}</select></div>
       </div><div class="sales-field-side">
-        <div class="field"><label for="invoice-bill-date">Bill Date <sup>*</sup></label><input id="invoice-bill-date" name="invoiceDate" type="date" value="${escapeHtml(date)}" required ${readOnly}></div>
+        <div class="field"><label for="invoice-bill-date">${isVendorRefund ? "Refund Date" : "Bill Date"} <sup>*</sup></label><input id="invoice-bill-date" name="invoiceDate" type="date" value="${escapeHtml(date)}" required ${readOnly}></div>
         <div class="field"><label for="invoice-journal">Journal <sup>*</sup></label>${journalControl.replace('name="journal"', 'id="invoice-journal" name="journal"')}</div>
         <div class="field"><label for="invoice-accounting-date">Accounting Date</label><input id="invoice-accounting-date" name="accountingDate" type="date" value="${escapeHtml(record?.accountingDate || record?.postedDate || date)}" ${readOnly}></div>
         <div class="field"><label for="invoice-due-date">Due Date</label><input id="invoice-due-date" name="dueDate" type="date" value="${escapeHtml(record?.dueDate || invoiceDueDate(date, defaultTerms))}" ${readOnly}></div>
@@ -20476,14 +21068,14 @@ function renderInvoiceDocumentForm() {
         <div class="field"><label>Currency</label><input value="${escapeHtml(record?.currency || "BDT")}" disabled></div>
       </div>`;
   const invoiceLineTable = renderSharedOrderLineTable({
-    tableClass: `invoice-entry-lines${isVendorBill ? " purchase-native-lines" : ""}${editable ? "" : " is-readonly"}`,
+    tableClass: `invoice-entry-lines${isVendorDocument ? " purchase-native-lines" : ""}${editable ? "" : " is-readonly"}`,
     tableAttributes: 'data-shared-line-layout-v2="true"',
     headerMarkup: renderSharedOrderLineHeader("invoice", { lineNumbers: true }),
     tbodyId: "invoice-line-items",
     rows: lines,
   });
-  const tabsMarkup = renderSharedOrderTabsToolbar({ ariaLabel: isVendorBill ? "Purchase invoice details" : "Accounting document details", tabs: [{ key: "invoice-lines", label: isVendorBill ? "Products" : "Invoice Lines" }, { key: "journal-items", label: "Journal Items" }, { key: "other-info", label: "Other Info" }], activeTab: state.invoiceTab, tabAttribute: "invoice-tab", taxMode: "excluded", taxModeAttribute: "invoice-tax-mode", disabled: "disabled" });
-  const otherInfoPanelMarkup = isVendorBill
+  const tabsMarkup = renderSharedOrderTabsToolbar({ ariaLabel: isVendorDocument ? "Purchase invoice details" : "Accounting document details", tabs: [{ key: "invoice-lines", label: isVendorBill && !accountingRegisterForm ? "Products" : "Invoice Lines" }, { key: "journal-items", label: "Journal Items" }, { key: "other-info", label: "Other Info" }], activeTab: state.invoiceTab, tabAttribute: "invoice-tab", taxMode: "excluded", taxModeAttribute: "invoice-tax-mode", disabled: "disabled" });
+  const otherInfoPanelMarkup = isVendorDocument
     ? `<section class="sales-tab-panel purchase-other-info-panel ${state.invoiceTab === "other-info" ? "is-active" : ""}" data-invoice-panel="other-info"><div class="purchase-other-info-grid sales-other-info-grid">${purchaseDocumentField}<div class="field"><label>Journal</label><input value="${escapeHtml(record?.journal || journal?.name || "No journal configured")}" disabled></div><div class="field"><label>Currency</label><input value="${escapeHtml(record?.currency || "BDT")}" disabled></div><div class="field"><label>Payment Reference</label><input name="paymentReference" value="${escapeHtml(record?.paymentReference || record?.ref || ref)}" ${readOnly} placeholder="Bill reference"></div><div class="field"><label>Print Language</label><select name="printLanguage" ${readOnly}><option value="en" ${printLanguage === "en" ? "selected" : ""}>English</option><option value="bn" ${printLanguage === "bn" ? "selected" : ""}>বাংলা</option></select><small>Defaults to the saved supplier language.</small></div><div class="field"><label>Source Document</label><input value="${escapeHtml(purchaseOrder ? purchaseOrderDisplayRef(purchaseOrder) : record?.origin || editor.origin || "—")}" readonly></div><div class="field"><label>Payment Status</label><input value="${escapeHtml(displayStatus)} · ${salesCurrency(due)} due" readonly></div></div></section>`
     : `<section class="sales-tab-panel purchase-other-info-panel ${state.invoiceTab === "other-info" ? "is-active" : ""}" data-invoice-panel="other-info"><div class="purchase-other-info-grid sales-other-info-grid"><div class="field"><label>Journal</label><input value="${escapeHtml(record?.journal || journal?.name || "No journal configured")}" disabled></div><div class="field"><label>Currency</label><input value="${escapeHtml(record?.currency || "BDT")}" disabled></div><div class="field"><label>Print Language</label><select name="printLanguage" ${readOnly}><option value="en" ${printLanguage === "en" ? "selected" : ""}>English</option><option value="bn" ${printLanguage === "bn" ? "selected" : ""}>বাংলা</option></select><small>Defaults to the saved customer language.</small></div><div class="field"><label>Source Document</label><input value="${escapeHtml(purchaseOrder ? purchaseOrderDisplayRef(purchaseOrder) : record?.origin || editor.origin || "—")}" readonly></div><div class="field"><label>Linked Source</label><input value="${escapeHtml(purchaseOrder ? purchaseOrderDisplayRef(purchaseOrder) : sourceInvoice?.ref || (record?.salesOrderId ? state.salesOrders.find((order) => Number(order.id) === Number(record.salesOrderId))?.ref : "—") || "—")}" readonly></div><div class="field"><label>Payment Status</label><input value="${escapeHtml(displayStatus)} · ${salesCurrency(due)} due" readonly></div><div class="field"><label>Accounting Date</label><input value="${escapeHtml(record?.accountingDate || record?.postedDate || date)}" readonly></div></div></section>`;
   const panelsMarkup = `<section class="sales-tab-panel invoice-line-panel ${state.invoiceTab === "invoice-lines" ? "is-active" : ""}" data-invoice-panel="invoice-lines">
@@ -20497,8 +21089,8 @@ function renderInvoiceDocumentForm() {
   const formMarkup = `<main><form id="invoice-form" data-id="${record?.id || ""}" data-kind="${kind}" data-source="${record?.sourceId || editor.sourceId || ""}" data-purchase-order="${purchaseOrder?.id || ""}" data-return-page="${escapeHtml(returnPage)}">${renderSharedOrderDocumentCard({ headingMarkup, fieldsMarkup, tabsMarkup, panelsMarkup, footerMarkup, cardClass: `invoice-record-card${paymentRibbon ? " has-payment-ribbon" : ""}`, prefixMarkup: paymentRibbon })}</form></main>`;
   const chatterMarkup = `<aside class="erp-finance-chatter">${renderChatterActions()}<div class="erp-chatter-entry"><span>${escapeHtml(initials(state.userProfile.name))}</span><div><strong>${escapeHtml(state.userProfile.name)}</strong><p>${record ? `${escapeHtml(displayStatus)} · ${escapeHtml(record.ref)}` : "Creating a new record..."}</p></div></div><p class="erp-chatter-note">Document history and partner communications appear here.</p></aside>`;
   return renderSharedBusinessRecordTemplate({
-    shellClass: `erp-finance-record-page erp-odoo-invoice-page shared-order-document-page${isVendorBill ? " purchase-order-document-page" : ""}`,
-    pageClass: isVendorBill ? "erp-vendor-bill-page" : "",
+    shellClass: `erp-finance-record-page erp-odoo-invoice-page shared-order-document-page${isVendorDocument ? " purchase-order-document-page" : ""}`,
+    pageClass: `${isVendorDocument ? "erp-vendor-bill-page" : ""}${accountingRegisterForm ? " accounting-register-document-page" : ""}`,
     toolbarMarkup,
     actionMarkup: actions,
     statusMarkup: statusbar,
@@ -20831,7 +21423,7 @@ function openInvoiceModal(invoiceId = null, options = {}) {
   const record = invoiceId ? state.invoices.find((invoice) => invoice.id === Number(invoiceId)) : null;
   state.invoicePaymentEditor = null;
   state.invoiceEditor = record ? { id: record.id, contactId: record.contactId || null, returnPage: options.returnPage || state.page } : {
-    kind: options.kind || invoiceKindForPage(), lines: options.lines || [], partner: options.partner || "", contactId: options.contactId || null, origin: options.origin || "", sourceId: options.sourceId || "", purchaseOrderId: options.purchaseOrderId || "", purchaseDiscountRate: options.purchaseDiscountRate ?? 0, title: options.title || "", returnPage: options.returnPage || state.page,
+    kind: options.kind || invoiceKindForPage(), lines: options.lines || [], partner: options.partner || "", contactId: options.contactId || null, origin: options.origin || "", sourceId: options.sourceId || "", purchaseOrderId: options.purchaseOrderId || "", purchaseDiscountRate: options.purchaseDiscountRate ?? 0, title: options.title || "", adjustmentType: options.adjustmentType || "", returnPage: options.returnPage || state.page,
   };
   state.invoiceTab = "invoice-lines";
   render();
@@ -22077,9 +22669,66 @@ function downloadInvoiceRegister() {
 }
 
 function handleClick(event) {
+  const invoiceCompanyTab = event.target.closest?.("[data-invoice-company-tab]");
+  if (invoiceCompanyTab) {
+    const tab = invoiceCompanyTab.dataset.invoiceCompanyTab;
+    modalRoot.querySelectorAll("[data-invoice-company-tab]").forEach((button) => button.classList.toggle("is-active", button === invoiceCompanyTab));
+    modalRoot.querySelectorAll("[data-invoice-company-panel]").forEach((panel) => { panel.hidden = panel.dataset.invoiceCompanyPanel !== tab; });
+    if (state.companyProfileEditor) state.companyProfileEditor.tab = tab;
+    return;
+  }
+  if (event.target.closest?.('[data-action="open-invoice-company-data"]')) {
+    openInvoiceCompanyDataModal();
+    return;
+  }
+  if (event.target.closest?.('[data-action="add-invoice-company-branch"]')) {
+    const editor = state.companyProfileEditor;
+    if (!editor?.companyId) { showToast("Save the company before adding a branch."); return; }
+    openCompanyBranchCreateModal(editor.companyId);
+    return;
+  }
   if (event.target.closest?.('[data-action="dismiss-invoice-onboarding"]')) {
     try { localStorage.setItem("odooInvoiceCustomerOnboardingDismissedV1", "1"); } catch { /* The strip can still be dismissed for the current render. */ }
     document.querySelector(".customer-invoice-onboarding")?.remove();
+    return;
+  }
+  if (event.target.closest?.('[data-action="preview-invoice-layout-draft"]')) {
+    const form = document.querySelector("#invoice-layout-form");
+    const layout = form ? invoiceLayoutValuesFromForm(form) : state.invoiceLayout;
+    openSharedBusinessDocumentPreview(invoiceLayoutDraftPreviewData(), { backLabel: "Back to Invoice Layout", layoutOverride: layout });
+    return;
+  }
+  if (event.target.closest?.('[data-action="clear-invoice-layout-logo"]')) {
+    const form = document.querySelector("#invoice-layout-form, #invoice-company-data-form");
+    const hidden = form?.querySelector('[name="companyLogo"]');
+    if (hidden) hidden.value = "";
+    const preview = form?.querySelector("[data-invoice-company-logo-preview]");
+    if (preview) preview.innerHTML = '<span class="invoice-document-logo-placeholder" aria-hidden="true">▧</span>';
+    const button = form?.querySelector('[data-action="clear-invoice-layout-logo"]');
+    if (button) button.disabled = true;
+    const uploadLabel = form?.querySelector("[data-invoice-layout-logo-upload]")?.closest("label");
+    if (uploadLabel) uploadLabel.childNodes[0].textContent = "Upload Logo";
+    if (form?.id === "invoice-layout-form") updateInvoiceLayoutLivePreview(form);
+    return;
+  }
+  if (event.target.closest?.('[data-action="clear-invoice-layout-background"]')) {
+    const form = document.querySelector("#invoice-layout-form");
+    const hidden = form?.querySelector('[name="backgroundImage"]');
+    if (hidden) hidden.value = "";
+    const row = form?.querySelector(".invoice-background-upload-row");
+    const note = row?.querySelector("small");
+    if (note) note.textContent = "Upload an image to use Custom background.";
+    const button = row?.querySelector('[data-action="clear-invoice-layout-background"]');
+    if (button) button.disabled = true;
+    const uploadLabel = row?.querySelector("[data-invoice-layout-background-upload]")?.closest("label");
+    if (uploadLabel) uploadLabel.childNodes[0].textContent = "Upload Background";
+    updateInvoiceLayoutLivePreview(form);
+    return;
+  }
+  if (event.target.closest?.('[data-action="open-invoice-company-branches"]')) {
+    setPage("settings");
+    state.settingsSection = "company-list";
+    render();
     return;
   }
   const identityAction = event.target.closest?.("[data-user-profile-identity-action]");
@@ -23447,6 +24096,8 @@ function handleClick(event) {
     renderLauncher();
     return;
   }
+  const invoiceVendorProfileAction = event.target.closest("[data-invoice-vendor-profile]");
+  if (invoiceVendorProfileAction) { openInvoiceVendorProfile(); return; }
   const vendorChoice = event.target.closest("[data-purchase-vendor-choice]");
   if (vendorChoice) {
     const choice = vendorChoice.dataset.purchaseVendorChoice;
@@ -24004,7 +24655,7 @@ function handleClick(event) {
       button?.setAttribute("title", maximized ? "Restore" : "Maximize");
       return;
     }
-    if (action === "close-modal") { state.pendingProductDeleteIds = []; state.pendingProductArchiveIds = []; state.pendingInventoryCategoryDeleteIds = []; state.pendingInventoryUomDeleteIds = []; if (state.purchaseCatalog?.pickerOnly) restoreSharedProductCatalogParent(); else closeModal(); return; }
+    if (action === "close-modal") { state.pendingProductDeleteIds = []; state.pendingProductArchiveIds = []; state.pendingInventoryCategoryDeleteIds = []; state.pendingInventoryUomDeleteIds = []; if (state.purchaseCatalog?.pickerOnly) restoreSharedProductCatalogParent(); else if (modalRoot.querySelector("#company-branch-form") && state.companyProfileEditor?.returnSection === "invoice-company-data") { closeModal(); state.companyBranchEditor = null; openInvoiceCompanyDataModal({ tab: "branches" }); } else { if (modalRoot.querySelector("#invoice-company-data-form")) state.companyProfileEditor = null; closeModal(); } return; }
     if (action === "confirm-inventory-category-delete") {
       const ids = [...state.pendingInventoryCategoryDeleteIds];
       state.pendingInventoryCategoryDeleteIds = [];
@@ -24943,7 +25594,18 @@ function handleClick(event) {
     if (invoiceAction.dataset.invoiceAction === "credit") {
       if (!["Posted", "Partial", "Paid", "Overdue"].includes(invoice.status)) { showToast("Post the original document before creating a credit note or refund."); return; }
       const creditKind = invoice.kind === "in_invoice" ? "in_refund" : "out_refund";
-      openInvoiceModal(null, { kind: creditKind, partner: invoice.partner, lines: invoice.lines, origin: invoice.ref, sourceId: invoice.id, title: `Credit against ${invoice.ref}` });
+      const currentReturnPage = state.invoiceEditor?.returnPage || state.page;
+      const creditReturnPage = invoice.kind === "in_invoice"
+        ? (currentReturnPage === "accounting-bills" ? "accounting-refunds" : "invoice-vendor-refunds")
+        : (currentReturnPage === "accounting-invoices" ? "accounting-credit-notes" : "invoice-credit-notes");
+      openInvoiceModal(null, { kind: creditKind, partner: invoice.partner, lines: invoice.lines, origin: invoice.ref, sourceId: invoice.id, title: `Credit against ${invoice.ref}`, returnPage: creditReturnPage });
+      return;
+    }
+    if (invoiceAction.dataset.invoiceAction === "debit") {
+      if (!["Posted", "Partial", "Paid", "Overdue"].includes(invoice.status)) { showToast("Post the original document before creating a debit note."); return; }
+      const returnPage = state.invoiceEditor?.returnPage || state.page;
+      openInvoiceModal(null, { kind: invoice.kind, partner: invoice.partner, contactId: invoice.contactId || null, lines: [], origin: invoice.ref, title: `Debit note against ${invoice.ref}`, adjustmentType: "debit_note", returnPage });
+      showToast(`Draft debit adjustment opened against ${invoice.ref}. Add the adjustment lines before posting.`);
       return;
     }
     if (invoiceAction.dataset.invoiceAction === "reset-draft") {
@@ -25047,7 +25709,7 @@ function handleClick(event) {
         const quantityIssue = purchaseOrderBillQuantityIssue(linkedPurchaseOrder, billLines);
         if (quantityIssue) { showToast(quantityIssue); return; }
       }
-      const postingDate = postingRecord.kind === "in_invoice" ? postingRecord.accountingDate || postingRecord.invoiceDate : postingRecord.invoiceDate;
+      const postingDate = postingRecord.kind.startsWith("in_") ? postingRecord.accountingDate || postingRecord.invoiceDate : postingRecord.invoiceDate;
       if (state.accountingSettings.lockDate && String(postingDate || "") <= state.accountingSettings.lockDate) { showToast(`This date is locked through ${invoiceDateText(state.accountingSettings.lockDate)}.`); return; }
       if (invoice.kind === "out_invoice" && invoice.salesOrderId) {
         openSalesInvoicePaymentModal(invoice);
@@ -25068,13 +25730,13 @@ function handleClick(event) {
       invoice.journalItems = postedJournalItems;
       invoice.status = "Posted";
       invoice.postedDate = inputLocalDate();
-      if (invoice.kind === "in_invoice") invoice.locked = true;
+      if (invoice.kind.startsWith("in_")) invoice.locked = true;
       if (original) original.amountDue = Math.max(0, originalDue - Number(invoice.total || 0));
       if (!persistInvoiceData()) {
         Object.assign(invoice, previousInvoiceRecord);
         invoice.status = "Draft"; delete invoice.postedDate;
         if (previousJournalItems) invoice.journalItems = previousJournalItems; else delete invoice.journalItems;
-        if (invoice.kind === "in_invoice") delete invoice.locked;
+        if (invoice.kind.startsWith("in_")) delete invoice.locked;
         if (original) original.amountDue = originalDue;
         showToast("This browser could not save the posted document locally."); return;
       }
@@ -25196,8 +25858,8 @@ function handleClick(event) {
     const documentJournalName = String(data.get("journal") || "").trim();
     const selectedDocumentJournal = accountingUsableJournals().find((journal) => journal.type === documentJournalType && journal.name === documentJournalName);
     if (!selectedDocumentJournal) { showToast("Select an active Journal before saving or confirming this document."); form.querySelector("[name='journal']")?.focus(); return; }
-    const accountingDate = kind === "in_invoice" ? String(data.get("accountingDate") || invoiceDate) : invoiceDate;
-    const postingDate = kind === "in_invoice" ? accountingDate : invoiceDate;
+    const accountingDate = kind.startsWith("in_") ? String(data.get("accountingDate") || invoiceDate) : invoiceDate;
+    const postingDate = kind.startsWith("in_") ? accountingDate : invoiceDate;
     if (invoiceSave.dataset.saveInvoice === "Posted" && state.accountingSettings.lockDate && postingDate <= state.accountingSettings.lockDate) { showToast(`This date is locked through ${invoiceDateText(state.accountingSettings.lockDate)}.`); return; }
     const lines = readInvoiceEditorLines(form);
     const productLines = lines.filter((line) => line.type !== "section" && line.type !== "note");
@@ -25256,7 +25918,8 @@ function handleClick(event) {
     const partnerAddressInfo = kind.startsWith("out_")
       ? salesCustomerContactInfo(partner, state.invoiceEditor?.contactId || linkedContact?.id || linkedCustomer?.contactId || existing?.contactId)
       : { address: "", deliveryAddress: "" };
-    const record = { ...(existing || {}), id: existing?.id || Date.now(), ref: existing?.ref || ref, kind, partner, contactId: state.invoiceEditor?.contactId || linkedContact?.id || linkedVendor?.contactId || linkedCustomer?.contactId || existing?.contactId || null, printLanguage: String(data.get("printLanguage") || existing?.printLanguage || invoicePrintLanguageForPartner(partner, state.invoiceEditor?.contactId || linkedContact?.id || linkedVendor?.contactId || linkedCustomer?.contactId || "", kind.startsWith("in_"))), origin: String(data.get("origin") || "").trim(), journal: selectedDocumentJournal.name, invoiceAddress: kind.startsWith("out_") ? (partnerAddressValue(data.get("invoiceAddress") ?? existing?.invoiceAddress ?? linkedSalesOrder?.invoiceAddress ?? partnerAddressInfo.address, partner) || partnerAddressInfo.address || "").trim() : String(existing?.invoiceAddress || "").trim(), deliveryAddress: kind.startsWith("out_") ? (partnerAddressValue(data.get("deliveryAddress") ?? existing?.deliveryAddress ?? linkedSalesOrder?.deliveryAddress ?? partnerAddressInfo.deliveryAddress ?? partnerAddressInfo.address, partner) || partnerAddressInfo.deliveryAddress || partnerAddressInfo.address || "").trim() : String(data.get("deliveryAddress") ?? existing?.deliveryAddress ?? "").trim(), customerReference: String(data.get("customerReference") ?? existing?.customerReference ?? linkedSalesOrder?.customerRef ?? "").trim(), salesperson: String(data.get("salesperson") ?? existing?.salesperson ?? linkedSalesOrder?.salesperson ?? state.userProfile?.name ?? "").trim(), salesTeam: String(data.get("salesTeam") ?? existing?.salesTeam ?? linkedSalesOrder?.salesTeam ?? "").trim(), recipientBank: String(data.get("recipientBank") ?? existing?.recipientBank ?? "").trim(), paymentReference: String(data.get("paymentReference") || existing?.paymentReference || ref).trim(), deliveryDate: String(data.get("deliveryDate") ?? existing?.deliveryDate ?? linkedSalesOrder?.deliveryDate ?? "").trim(), referrer: String(data.get("referrer") ?? existing?.referrer ?? linkedSalesOrder?.referrer ?? "").trim(), company: String(data.get("company") || existing?.company || state.settings.companyName || "Arafat Chemica").trim(), incoterm: String(data.get("incoterm") ?? existing?.incoterm ?? "").trim(), incotermLocation: String(data.get("incotermLocation") ?? existing?.incotermLocation ?? "").trim(), fiscalPosition: String(data.get("fiscalPosition") ?? existing?.fiscalPosition ?? "").trim(), paymentMethod: String(data.get("paymentMethod") ?? existing?.paymentMethod ?? "Manual").trim(), autoPost: "No", sourceId, purchaseOrderId, invoiceDate, accountingDate, dueDate: String(data.get("dueDate") || ""), paymentTerms: String(data.get("paymentTerms") || "Due on receipt"), reminderDate: existing?.reminderDate || "", lines, taxExcluded, taxAmount, purchaseDiscountRate, purchaseDiscountAmount, total, amountDue: total, status, locked: kind === "in_invoice" && status !== "Draft" ? true : Boolean(existing?.locked), currency: existing?.currency || "BDT", accountingAccountCode: existing?.accountingAccountCode || (existing && existing.status !== "Draft" ? (kind.startsWith("in_") ? "500000" : "400000") : status === "Posted" ? (accountingUsableJournals().find((item) => item.type === (kind.startsWith("in_") ? "purchase" : "sales"))?.accountCode || (kind.startsWith("in_") ? "500000" : "400000")) : ""), ...(status === "Posted" ? { postedDate: existing?.postedDate || accountingDate || inputLocalDate() } : {}) };
+    const record = { ...(existing || {}), id: existing?.id || Date.now(), ref: existing?.ref || ref, kind, partner, contactId: state.invoiceEditor?.contactId || linkedContact?.id || linkedVendor?.contactId || linkedCustomer?.contactId || existing?.contactId || null, printLanguage: String(data.get("printLanguage") || existing?.printLanguage || invoicePrintLanguageForPartner(partner, state.invoiceEditor?.contactId || linkedContact?.id || linkedVendor?.contactId || linkedCustomer?.contactId || "", kind.startsWith("in_"))), origin: String(data.get("origin") || "").trim(), journal: selectedDocumentJournal.name, invoiceAddress: kind.startsWith("out_") ? (partnerAddressValue(data.get("invoiceAddress") ?? existing?.invoiceAddress ?? linkedSalesOrder?.invoiceAddress ?? partnerAddressInfo.address, partner) || partnerAddressInfo.address || "").trim() : String(existing?.invoiceAddress || "").trim(), deliveryAddress: kind.startsWith("out_") ? (partnerAddressValue(data.get("deliveryAddress") ?? existing?.deliveryAddress ?? linkedSalesOrder?.deliveryAddress ?? partnerAddressInfo.deliveryAddress ?? partnerAddressInfo.address, partner) || partnerAddressInfo.deliveryAddress || partnerAddressInfo.address || "").trim() : String(data.get("deliveryAddress") ?? existing?.deliveryAddress ?? "").trim(), customerReference: String(data.get("customerReference") ?? existing?.customerReference ?? linkedSalesOrder?.customerRef ?? "").trim(), salesperson: String(data.get("salesperson") ?? existing?.salesperson ?? linkedSalesOrder?.salesperson ?? state.userProfile?.name ?? "").trim(), salesTeam: String(data.get("salesTeam") ?? existing?.salesTeam ?? linkedSalesOrder?.salesTeam ?? "").trim(), recipientBank: String(data.get("recipientBank") ?? existing?.recipientBank ?? "").trim(), paymentReference: String(data.get("paymentReference") || existing?.paymentReference || ref).trim(), deliveryDate: String(data.get("deliveryDate") ?? existing?.deliveryDate ?? linkedSalesOrder?.deliveryDate ?? "").trim(), referrer: String(data.get("referrer") ?? existing?.referrer ?? linkedSalesOrder?.referrer ?? "").trim(), company: String(data.get("company") || existing?.company || state.settings.companyName || "Arafat Chemica").trim(), incoterm: String(data.get("incoterm") ?? existing?.incoterm ?? "").trim(), incotermLocation: String(data.get("incotermLocation") ?? existing?.incotermLocation ?? "").trim(), fiscalPosition: String(data.get("fiscalPosition") ?? existing?.fiscalPosition ?? "").trim(), paymentMethod: String(data.get("paymentMethod") ?? existing?.paymentMethod ?? "Manual").trim(), autoPost: "No", sourceId, purchaseOrderId, invoiceDate, accountingDate, dueDate: String(data.get("dueDate") || ""), paymentTerms: String(data.get("paymentTerms") || "Due on receipt"), reminderDate: existing?.reminderDate || "", lines, taxExcluded, taxAmount, purchaseDiscountRate, purchaseDiscountAmount, total, amountDue: total, status, locked: kind.startsWith("in_") && status !== "Draft" ? true : Boolean(existing?.locked), currency: existing?.currency || "BDT", accountingAccountCode: existing?.accountingAccountCode || (existing && existing.status !== "Draft" ? (kind.startsWith("in_") ? "500000" : "400000") : status === "Posted" ? (accountingUsableJournals().find((item) => item.type === (kind.startsWith("in_") ? "purchase" : "sales"))?.accountCode || (kind.startsWith("in_") ? "500000" : "400000")) : ""), ...(status === "Posted" ? { postedDate: existing?.postedDate || accountingDate || inputLocalDate() } : {}) };
+    record.adjustmentType = state.invoiceEditor?.adjustmentType || existing?.adjustmentType || "";
     if (kind === "out_refund") {
       record.deliveryAddress = String(data.get("deliveryAddress") || "").trim();
       record.journal = selectedDocumentJournal.name;
@@ -27394,6 +28057,40 @@ function applyInvoiceCustomerLookup(form, value, clearWhenMissing = false) {
   return true;
 }
 
+function applyInvoiceVendorLookup(form, value) {
+  if (!form || !String(form.dataset.kind || "").startsWith("in_")) return false;
+  const name = String(value || "").trim();
+  const contact = findSupplierContact(name);
+  const partnerInput = form.querySelector("#invoice-vendor");
+  if (contact && partnerInput) partnerInput.value = contact.name;
+  if (state.invoiceEditor) {
+    state.invoiceEditor.partner = contact?.name || name;
+    state.invoiceEditor.contactId = contact?.id || null;
+  }
+  if (contact && form.dataset.kind === "in_invoice") {
+    const terms = form.querySelector("[name='paymentTerms']");
+    const paymentTerms = contact.purchasePaymentTerms || contact.paymentTerms;
+    if (terms && paymentTerms) {
+      if (![...terms.options].some((option) => option.value === paymentTerms)) terms.add(new Option(paymentTerms, paymentTerms));
+      terms.value = paymentTerms;
+    }
+  }
+  queueInvoiceEditorAutosave();
+  return Boolean(contact);
+}
+
+document.addEventListener("input", (event) => {
+  const form = event.target.closest("#invoice-form");
+  if (!form || !event.target.matches("#invoice-vendor")) return;
+  applyInvoiceVendorLookup(form, event.target.value);
+});
+
+document.addEventListener("change", (event) => {
+  const form = event.target.closest("#invoice-form");
+  if (!form || !event.target.matches("#invoice-vendor")) return;
+  applyInvoiceVendorLookup(form, event.target.value);
+});
+
 document.addEventListener("input", (event) => {
   const form = event.target.closest("#invoice-form");
   if (!form || !event.target.matches("[name='partner']") || !["out_invoice", "out_refund"].includes(form.dataset.kind)) return;
@@ -29473,6 +30170,12 @@ document.addEventListener("submit", async (event) => {
     if (!persistGeneralSettings()) return;
     closeModal();
     state.companyBranchEditor = null;
+    if (state.companyProfileEditor?.returnSection === "invoice-company-data") {
+      state.companyProfileEditor.tab = "branches";
+      openInvoiceCompanyDataModal({ tab: "branches" });
+      showToast(`${name} branch was saved in this browser.`);
+      return;
+    }
     if (state.companyProfileEditor) { state.companyProfileEditor.tab = "branches"; render(); }
     showToast(`${name} branch was saved in this browser.`);
     return;
@@ -29774,7 +30477,7 @@ document.addEventListener("submit", async (event) => {
       email: String(data.get("email") || "").trim(), phone: String(data.get("phone") || "").trim(),
       street, street2, city, state: region, zip, country: String(data.get("country") || "").trim(),
       address: [street, street2, city, region, zip, String(data.get("country") || "").trim()].filter(Boolean).join(", "),
-      website: get("website"), tags: get("tags"), recordType: get("recordType", "person"),
+      website: get("website"), tags: get("tags"), recordType: get("recordType", "person"), isCompany: get("recordType", "person") === "company",
       company: get("company"), companyEmployer: get("company"), jobTitle: get("jobTitle"), partnerLevel: get("partnerLevel"), language: get("language", "en_US"),
       reference: isSupplier ? supplierReference : partnerReference, supplierReference, partnerReference, paymentTerms: String(data.get("paymentTerms") || "Immediate").trim(),
       purchaseAgreement: isSupplier ? get("purchaseAgreement", previous?.purchaseAgreement || "") : (previous?.purchaseAgreement || ""),
@@ -29783,7 +30486,7 @@ document.addEventListener("submit", async (event) => {
       bankAccounts: getRows("bank"), receivableAccount: get("receivableAccount", "121000 Accounts Receivable"), payableAccount: get("payableAccount", "211000 Accounts Payable"), autoPostBills: get("autoPostBills", "Ask after 3 validations without edits"), invoiceFollowUpsEnabled: data.get("invoiceFollowUpsEnabled") === "1", peppolStatus: get("peppolStatus", "Unchecked"),
       commissionPlanId: get("commissionPlanId"), commissionPlan: selectedPlan?.name || "", activation: get("activation"), levelWeight: Number(get("levelWeight", "0") || 0), latestReview: get("latestReview"), nextReview: get("nextReview"), partnershipDate: get("partnershipDate"), latitude: get("latitude", "0.0000000"), longitude: get("longitude", "0.0000000"),
       comment: get("comment"), legalForm: get("legalForm"), formationDate: get("formationDate"), beneficialOwners: getRows("ubo"), relatedContacts: getRows("related"),
-      notes: get("notes"), image: String(data.get("image") || previous?.image || ""), mobile: String(previous?.mobile || ""),
+      notes: get("notes"), image: String(data.get("image") || previous?.image || ""), mobile: String(data.get("mobile") || "").trim(),
       isSupplier, isCustomer, isDealer, isNonRegisteredDealer,
       defaultPurchaseVendor: data.get("defaultPurchaseVendor") === "1" && isSupplier,
       approved: isSupplier ? (contactHasSupplierRole(previous) && isSupplierApproved(previous)) : undefined,
@@ -29822,7 +30525,42 @@ document.addEventListener("submit", async (event) => {
       try { localStorage.setItem("odooUserProfile", JSON.stringify(state.userProfile)); } catch { /* The shared profile remains current for this page session. */ }
     }
     const returnPage = state.contactEditor?.returnPage || "contacts";
+    const returnContext = state.contactEditor?.returnContext || null;
     state.contactEditor = null;
+    if (returnContext?.source === "invoice" && returnContext.editor) {
+      const invoiceEditor = returnContext.editor;
+      if (!invoiceEditor.id) {
+        invoiceEditor.partner = name;
+        invoiceEditor.contactId = id;
+        invoiceEditor.autosaveFields = invoiceEditor.autosaveFields || {};
+        invoiceEditor.autosaveFields.partner = [{ value: name }];
+        if (!returnContext.existingContactId && (record.purchasePaymentTerms || record.paymentTerms)) {
+          invoiceEditor.autosaveFields.paymentTerms = [{ value: record.purchasePaymentTerms || record.paymentTerms }];
+        }
+      }
+      state.invoiceEditor = invoiceEditor;
+      state.page = returnPage;
+      state.module = moduleForPage(returnPage, state.module);
+      render();
+      if (!invoiceEditor.id) persistInvoiceEditorAutosave();
+      showToast(record.approved ? `${name} profile saved and linked to the vendor bill.` : `${name} saved and linked to this bill. Purchase use still requires supplier approval.`);
+      return;
+    }
+    if (returnContext?.source === "purchase") {
+      const purchaseEditor = state.purchaseEditor;
+      const requestedName = String(returnContext.searchName || "").trim();
+      const currentVendor = String(purchaseEditor?.autosaveFields?.vendor?.[0]?.value || purchaseEditor?.vendor || "").trim();
+      if (purchaseEditor && requestedName && currentVendor.toLowerCase() === requestedName.toLowerCase() && !isSupplierApproved(record)) {
+        purchaseEditor.vendor = "";
+        purchaseEditor.vendorContactId = null;
+        purchaseEditor.autosaveFields = purchaseEditor.autosaveFields || {};
+        purchaseEditor.autosaveFields.vendor = [{ value: "" }];
+      }
+      render();
+      if (purchaseEditor) persistPurchaseOrderEditorAutosave();
+      showToast(`${name} added to the shared vendor profile as pending. Approve it in Contacts before selecting it in Purchase.`);
+      return;
+    }
     setPage(returnPage);
     showToast(record.isSupplier && record.isCustomer ? `${name} saved as a shared customer and supplier.` : record.isSupplier ? `${name} saved as a ${record.approved ? "supplier" : "pending supplier"}.` : record.isCustomer ? `${name} saved and shared with Sales customers.` : `${name} saved in Contacts.`);
     return;
@@ -30149,8 +30887,8 @@ document.addEventListener("submit", async (event) => {
     for (const field of accountFields) {
       const code = String(data.get(field) || "").trim();
       if (!code) continue;
-      const account = state.accountingAccounts.find((item) => String(item.code) === code);
-      if (!account || !inventoryCategoryAccountTypes(field)?.includes(String(account.type || "").toLowerCase())) { showToast(`Choose a compatible account from the local Chart of Accounts for ${field.replace(/([A-Z])/g, " $1").toLowerCase()}.`); return; }
+      const account = state.accountingAccounts.find((item) => String(item.code) === code && item.active !== false);
+      if (!account || !inventoryCategoryAccountTypes(field)?.includes(String(account.type || "").toLowerCase())) { showToast(`Choose an active, compatible account from the local Chart of Accounts for ${field.replace(/([A-Z])/g, " $1").toLowerCase()}.`); return; }
     }
     const previousName = existing?.name || "";
     const categorySnapshot = categories.map((item) => inventoryClone(item));
@@ -30922,16 +31660,14 @@ document.addEventListener("submit", async (event) => {
     localStorage.setItem("odooFmcgSalesCustomers", JSON.stringify(state.salesCustomers));
     state.contactEditor = null; render(); showToast("Dealer / depot customer saved in this browser."); return;
   }
-  if (event.target.id === "purchase-vendor-create-form") {
-    event.preventDefault();
-    const values = Object.fromEntries(new FormData(event.target).entries());
-    createPurchaseVendor(values);
-    return;
-  }
   if (event.target.id === "sales-product-form") {
     event.preventDefault();
     const form = event.target;
     if (!syncSalesProductSaveState(form)) return;
+    // Recalculate package-to-stock-unit pricing immediately before validation/save.
+    // This keeps the visible package price and submitted base selling price in sync,
+    // even if a browser did not dispatch the expected input event before submit.
+    syncSalesProductConfigurationFields(form);
     const productSaveError = (message, code, issue = null) => {
       showProductSaveNotice({ type: "error", title: "Product was not saved", message, code });
       if (issue) focusSalesProductValidationIssue(form, issue);
@@ -31000,9 +31736,9 @@ document.addEventListener("submit", async (event) => {
     for (const [field, required] of productAccountRules) {
       if (!required) continue;
       const code = String(data.get(field) || "").trim();
-      const account = state.accountingAccounts.find((item) => String(item.code) === code);
-      if (code && (!account || !inventoryCategoryAccountTypes(field)?.includes(String(account.type || "").toLowerCase()))) {
-        productSaveError(`Choose a valid ${field.replace(/([A-Z])/g, " $1").toLowerCase()} from the Chart of Accounts.`, "PRD-ACCOUNT-001", { tab: "accounting", focus: `[data-product-account-field="${field}"]` });
+      const account = state.accountingAccounts.find((item) => String(item.code) === code && item.active !== false);
+      if (!code || !account) {
+        productSaveError(`Choose an active ${field.replace(/([A-Z])/g, " $1").toLowerCase()} from the Chart of Accounts.`, "PRD-ACCOUNT-001", { tab: "accounting", focus: `[data-product-account-field="${field}"]` });
         return;
       }
     }
@@ -31253,13 +31989,51 @@ document.addEventListener("submit", async (event) => {
     localStorage.setItem("odooFmcgSalesSettings", JSON.stringify(next));
     render(); showToast("Sales defaults saved in this browser."); return;
   }
+  if (event.target.id === "invoice-company-data-form") {
+    event.preventDefault();
+    const nextLayout = invoiceLayoutValuesFromForm(event.target);
+    if (!String(nextLayout.companyName || "").trim()) { showToast("Enter the company name before saving."); event.target.querySelector('[name="companyName"]')?.focus(); return; }
+    const previousLayout = state.invoiceLayout;
+    const previousSalesHeader = state.salesConfig.headerFooter;
+    state.invoiceLayout = nextLayout;
+    state.salesConfig.headerFooter = nextLayout;
+    if (!syncInvoiceCompanyProfile(nextLayout)) {
+      state.invoiceLayout = previousLayout;
+      state.salesConfig.headerFooter = previousSalesHeader;
+      return;
+    }
+    try {
+      localStorage.setItem("odooInvoiceLayout", JSON.stringify(state.invoiceLayout));
+      localStorage.setItem("odooFmcgSalesConfig", JSON.stringify(state.salesConfig));
+    } catch {
+      showToast("Company data was saved, but the invoice document profile could not be synchronized in this browser.");
+      return;
+    }
+    state.companyProfileEditor = null;
+    setInvoicePrintPageFormat(invoiceDocumentPrintSettings(state.invoiceLayout).paperFormat);
+    closeModal();
+    render();
+    showToast("Company data saved and synchronized with invoice documents.");
+    return;
+  }
   if (event.target.id === "invoice-layout-form") {
     event.preventDefault();
-    state.invoiceLayout = Object.fromEntries(new FormData(event.target).entries());
+    const nextLayout = invoiceLayoutValuesFromForm(event.target);
+    if (!String(nextLayout.companyName || "").trim()) { showToast("Enter the company name before saving the document layout."); event.target.querySelector('[name="companyName"]')?.focus(); return; }
+    if (nextLayout.backgroundStyle === "custom" && !nextLayout.backgroundImage) { showToast("Upload a background image before selecting Custom."); return; }
+    const previousLayout = state.invoiceLayout;
+    const previousSalesHeader = state.salesConfig.headerFooter;
+    state.invoiceLayout = nextLayout;
     state.salesConfig.headerFooter = state.invoiceLayout;
+    if (!syncInvoiceCompanyProfile(nextLayout)) {
+      state.invoiceLayout = previousLayout;
+      state.salesConfig.headerFooter = previousSalesHeader;
+      return;
+    }
     localStorage.setItem("odooFmcgSalesConfig", JSON.stringify(state.salesConfig));
     localStorage.setItem("odooInvoiceLayout", JSON.stringify(state.invoiceLayout));
-    render(); showToast("Shared invoice and quotation header saved in this browser."); return;
+    setInvoicePrintPageFormat(invoiceDocumentPrintSettings(state.invoiceLayout).paperFormat);
+    render(); showToast("Company data and shared invoice/quotation layout saved in this browser."); return;
   }
   if (event.target.id === "sales-bulk-invoice-form") {
     event.preventDefault();

@@ -25,7 +25,12 @@ final class CompanyRepository
         'x_account_url', 'facebook_account_url', 'github_account_url', 'linkedin_account_url', 'youtube_account_url',
     ];
 
-    private const COMPANY_FIELDS = self::COMPANY_PROFILE_FIELDS;
+    private const COMPANY_FIELDS = [
+        'name', 'legal_name', 'tax_id', 'street', 'street2', 'city', 'state', 'postal_code', 'country_code',
+        'phone', 'email', 'website', 'email_domain', 'currency_code', 'timezone', 'color', 'external_code',
+        'x_account_url', 'facebook_account_url', 'github_account_url', 'linkedin_account_url', 'youtube_account_url',
+        'mobile', 'lei', 'company_registry',
+    ];
     private const BRANCH_ONLY_FIELDS = ['parent_branch_id', 'partner_contact_id', 'code'];
 
     private static function branchFields(): array
@@ -125,6 +130,7 @@ final class CompanyRepository
         );
         $contact->execute(['id' => $company['contact_id']]);
         $company['contact'] = $contact->fetch() ?: null;
+        $company['mobile'] = $company['contact']['mobile'] ?? null;
         $company['logo_url'] = !empty($company['logo_path']) ? '/api/v1/companies/' . $id . '/logo' : null;
         $branches = $this->pdo->prepare(
             'SELECT b.*, p.name AS partner_name FROM company_branches b ' .
@@ -195,12 +201,14 @@ final class CompanyRepository
         try {
             if ($id === null) {
                 $insertValues = $values + ['currency_code' => 'BDT', 'timezone' => 'Asia/Dhaka'];
-                $columns = array_keys($insertValues);
+                $companyInsertValues = $insertValues;
+                unset($companyInsertValues['mobile']);
+                $columns = array_keys($companyInsertValues);
                 $statement = $this->pdo->prepare(
                     'INSERT INTO companies (' . implode(', ', $columns) . ') VALUES (' .
                     implode(', ', array_map(static fn (string $column): string => ':' . $column, $columns)) . ')'
                 );
-                $statement->execute($insertValues);
+                $statement->execute($companyInsertValues);
                 $id = (int)$this->pdo->lastInsertId();
                 $contactId = $this->createCompanyContact($id, $insertValues);
                 $this->pdo->prepare('UPDATE companies SET contact_id = :contact_id WHERE id = :id')
@@ -217,9 +225,13 @@ final class CompanyRepository
                 $old = null;
             } else {
                 if ($values) {
-                    $assignments = array_map(static fn (string $field): string => $field . ' = :' . $field, array_keys($values));
-                    $values['id'] = $id;
-                    $this->pdo->prepare('UPDATE companies SET ' . implode(', ', $assignments) . ' WHERE id = :id')->execute($values);
+                    $companyValues = $values;
+                    unset($companyValues['mobile']);
+                    if ($companyValues) {
+                        $assignments = array_map(static fn (string $field): string => $field . ' = :' . $field, array_keys($companyValues));
+                        $companyValues['id'] = $id;
+                        $this->pdo->prepare('UPDATE companies SET ' . implode(', ', $assignments) . ' WHERE id = :id')->execute($companyValues);
+                    }
                     $contactId = $current['contact_id'] === null ? null : (int)$current['contact_id'];
                     if ($contactId === null) {
                         $contactValues = array_replace($current, $values);
@@ -379,6 +391,9 @@ final class CompanyRepository
                 'email_domain' => 190,
                 'website', 'x_account_url', 'facebook_account_url', 'github_account_url', 'linkedin_account_url', 'youtube_account_url' => 255,
                 'phone' => 80,
+                'mobile' => 80,
+                'lei' => 20,
+                'company_registry' => 100,
                 'city', 'state' => 120,
                 'postal_code' => 40,
                 'currency_code' => 3,
@@ -573,6 +588,7 @@ final class CompanyRepository
     {
         $mapping = [
             'name' => 'name', 'tax_id' => 'tax_id', 'email' => 'email', 'phone' => 'phone', 'website' => 'website',
+            'mobile' => 'mobile',
             'street' => 'street', 'street2' => 'street2', 'city' => 'city', 'state' => 'state',
             'postal_code' => 'postal_code', 'country_code' => 'country_code',
         ];

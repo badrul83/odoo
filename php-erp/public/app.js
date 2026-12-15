@@ -9,7 +9,7 @@
         salesRecords: [], totalSalesRecords: 0, salesOffset: 0, salesLimit: 50, salesRequestSequence: 0, salesSortBy: 'date', salesSortDirection: 'desc', salesOptions: {}, currentSalesOrder: null,
         contracts: { records: [], total: 0, options: {}, current: null },
         commissionPlans: [], commissionPlanOptions: {},
-        invoices: [], totalInvoices: 0, invoicingOptions: {}, currentInvoice: null, currentPayment: null,
+        invoices: [], totalInvoices: 0, invoicingOptions: {}, currentInvoice: null, currentPayment: null, invoiceOnboardingDismissed: false,
         purchaseRecords: [], totalPurchaseRecords: 0, purchaseStatusCounts: { draft: 0, sent: 0, purchase: 0, cancelled: 0 }, purchaseOptions: {}, currentPurchaseOrder: null, currentVendorBill: null, purchaseView: 'orders',
         page: 'launcher', settingsSection: 'settings-general', settingsHistorySkipClose: new Set(), dashboard: null, currentContact: null, currentCompany: null, currentBranch: null, companySettingsOptions: { currencies: [], timezones: [] }, branchReturnParentId: null,
         appSettings: { primary_color: '#714B67', accent_color: '#087F83', font_family: 'inter', font_size: 15, logo_size: 'medium', timezone: 'Asia/Dhaka', number_format: 'en-BD', fiscal_year_start: '07-01', working_days_mask: 31, multi_warehouse_enabled: true, bin_tracking_enabled: false, lot_tracking_enabled: false, low_stock_alerts_enabled: true, taxes_enabled: true, invoice_auto_numbering_enabled: true, sales_approval_enabled: false, purchase_approval_enabled: false, email_notifications_enabled: true, inventory_settings: {} },
@@ -284,6 +284,12 @@
     function formatCurrencyAmount(value, currencyCode) {
         const places = currencyDecimals(currencyCode);
         return `${currencyCode} ${Number(value || 0).toLocaleString(state.appSettings.number_format || undefined, { minimumFractionDigits: places, maximumFractionDigits: places })}`;
+    }
+    function formatInvoiceCurrencyAmount(value, currencyCode, explicitSymbol = '') {
+        const currency = (state.lookup.currencies || []).find((row) => row.value === currencyCode);
+        const symbol = explicitSymbol || (state.invoicingOptions.currency_code === currencyCode ? state.invoicingOptions.currency_symbol : '') || currency?.symbol || currencyCode;
+        const places = currencyDecimals(currencyCode);
+        return `${symbol} ${Number(value || 0).toLocaleString(state.appSettings.number_format || undefined, { minimumFractionDigits: places, maximumFractionDigits: places })}`;
     }
     function showMessage(element, message = '', isError = false) {
         element.textContent = message;
@@ -1863,6 +1869,36 @@
         await loadInvoices();
     }
 
+    function renderInvoiceOnboarding() {
+        const panel = $('#invoice-onboarding');
+        const visible = can('invoicing.read') && !state.invoiceOnboardingDismissed;
+        panel.hidden = !visible;
+        if (!visible) return;
+
+        const options = state.invoicingOptions || {};
+        const company = options.company_profile || {};
+        const hasAddress = Boolean(company.street || company.street2 || company.city || company.state || company.postal_code || company.country_code);
+        const hasContact = Boolean(company.phone || company.mobile || company.email || company.website);
+        const companyReady = Boolean(company.name && company.currency_code && (hasAddress || hasContact));
+        const companyCard = $('[data-onboarding-step="company"]', panel);
+        companyCard.classList.toggle('is-complete', companyReady);
+        $('#invoice-onboarding-company-state').textContent = companyReady ? 'Company details saved' : 'Add company details to document headers and footers.';
+        const companyAction = $('#invoice-onboarding-company-action');
+        companyAction.disabled = !can('settings.write');
+        companyAction.title = companyAction.disabled ? 'Company settings access is required to edit these details.' : '';
+
+        const postedInvoices = Number(options.posted_invoice_count || 0);
+        const createAction = $('#invoice-onboarding-create-action');
+        const invoiceStatus = $('#invoice-onboarding-invoice-state');
+        const invoiceCard = $('[data-onboarding-step="invoice"]', panel);
+        invoiceCard.classList.toggle('is-complete', postedInvoices > 0);
+        createAction.hidden = postedInvoices > 0;
+        createAction.disabled = !can('invoicing.write') || !can('contacts.read');
+        createAction.title = createAction.disabled ? 'Invoice creation and customer access are required.' : '';
+        invoiceStatus.textContent = postedInvoices > 0 ? 'First invoice sent!' : (createAction.disabled ? 'Invoice creation access is required.' : '');
+        invoiceStatus.hidden = !invoiceStatus.textContent;
+    }
+
     async function initializeAccountingSetup(companyId = '') {
         if (!can('invoicing.read')) return;
         $('#invoice-new').hidden = !(can('invoicing.write') && can('contacts.read'));
@@ -1927,12 +1963,13 @@
             const customer=row.insertCell();
             if(can('contacts.read')){const contact=document.createElement('button');contact.type='button';contact.className='text-link';contact.textContent=invoice.customer_name;contact.addEventListener('click',()=>{selectPage('contacts');openContact(Number(invoice.partner_contact_id));});customer.append(contact);}else customer.textContent=invoice.customer_name;
             row.insertCell().textContent=invoice.sales_order_name||'Direct';row.insertCell().textContent=invoice.invoice_date||'—';row.insertCell().textContent=invoice.document_type==='credit_note'?'—':invoice.due_date||'—';
-            row.insertCell().textContent=formatCurrencyAmount(invoice.total_amount,invoice.currency_code);
+            row.insertCell().textContent=formatInvoiceCurrencyAmount(invoice.total_amount,invoice.currency_code,invoice.currency_symbol||'');
             const status=document.createElement('span');status.className=`status-pill ${invoice.state==='posted'?'done':invoice.state==='cancelled'?'cancelled':''}`;status.textContent=invoice.state==='posted'?'Posted':invoice.state==='cancelled'?'Cancelled':'Draft';row.insertCell().append(status);
             const paymentStatus=document.createElement('span');paymentStatus.className=`status-pill ${invoice.payment_state==='paid'?'done':invoice.payment_state==='credit_open'?'credit-open':''}`;paymentStatus.textContent=invoice.payment_state==='not_applicable'?'—':invoice.payment_state==='credit_open'?'Credit open':String(invoice.payment_state||'not_paid').replaceAll('_',' ');row.insertCell().append(paymentStatus);
             const action=row.insertCell();const open=document.createElement('button');open.type='button';open.className='button button-small';open.textContent='Open';open.addEventListener('click',()=>openInvoice(Number(invoice.id)));action.append(open);
         }
         $('#invoice-total').textContent=`${state.totalInvoices} billing document${state.totalInvoices===1?'':'s'}`;
+        renderInvoiceOnboarding();
     }
 
     function fillDirectInvoiceContacts(customerId, selectedId = '') {
@@ -1998,6 +2035,7 @@
                 tax_id: record.print_company_tax_id,
                 email: record.print_company_email,
                 phone: record.print_company_phone,
+                mobile: record.print_company_mobile,
                 website: record.print_company_website,
                 logo_url: record.print_company_logo_url || null,
                 contact: {
@@ -2008,14 +2046,16 @@
                     postal_code: record.print_company_postal_code,
                     country_code: record.print_company_country_code,
                     phone: record.print_company_phone,
+                    mobile: record.print_company_mobile,
                     email: record.print_company_email,
                     tax_id: record.print_company_tax_id,
                 },
             };
+            const invoiceDocument = kind === 'invoice' || kind === 'invoice-sales';
             if (record.company_id && can('settings.read')) {
                 try { company = (await api(`/api/v1/companies/${record.company_id}`)).company || company; }
                 catch (error) { /* The record's stored company fields remain a printable fallback. */ }
-            } else company.logo_url = null;
+            } else if (!invoiceDocument) company.logo_url = null;
             if (company.logo_url) company.logo_url = new URL(appUrl(company.logo_url), window.location.href).href;
             const party = record.print_invoice_address || record.print_party_address || {};
             if (!renderer.printInto(popup, { kind, record, company, party })) {
@@ -6454,7 +6494,7 @@
     }
     const companyFields = [
         'name','legal_name','tax_id','street','street2','city','state','postal_code','country_code','phone','email','website',
-        'email_domain','currency_code','timezone','color','external_code','x_account_url','facebook_account_url','github_account_url',
+        'mobile','lei','company_registry','email_domain','currency_code','timezone','color','external_code','x_account_url','facebook_account_url','github_account_url',
         'linkedin_account_url','youtube_account_url',
     ];
     const branchFields = ['parent_branch_id','partner_contact_id','name','legal_name','code','external_code','email','email_domain','phone','tax_id','website','street','street2','city','state','postal_code','country_code','currency_code','timezone','color','x_account_url','facebook_account_url','github_account_url','linkedin_account_url','youtube_account_url'];
@@ -6473,25 +6513,140 @@
         const result = await api('/api/v1/companies/options');
         state.companySettingsOptions = result.options;
     }
+    const companyColorPalette = [
+        { value: 0, label: 'No color', hex: 'transparent' },
+        { value: 1, label: 'Red', hex: '#ee2d2d' },
+        { value: 2, label: 'Orange', hex: '#dc8534' },
+        { value: 3, label: 'Yellow', hex: '#e8bb1d' },
+        { value: 4, label: 'Cyan', hex: '#5794dd' },
+        { value: 5, label: 'Purple', hex: '#9f628f' },
+        { value: 6, label: 'Almond', hex: '#db8865' },
+        { value: 7, label: 'Teal', hex: '#41a9a2' },
+        { value: 8, label: 'Blue', hex: '#304be0' },
+        { value: 9, label: 'Raspberry', hex: '#ee2f8a' },
+        { value: 10, label: 'Green', hex: '#61c36e' },
+        { value: 11, label: 'Violet', hex: '#9872e6' },
+    ];
+    function syncCompanyColorPicker(picker) {
+        const valueInput = picker.querySelector('input[name="color"]');
+        const trigger = picker.querySelector('[data-company-color-trigger]');
+        const value = Number(valueInput?.value || 0);
+        const selected = companyColorPalette.find((color) => color.value === value);
+        const colorName = selected?.label || `Saved color (${value})`;
+        trigger?.style.setProperty('--company-color', selected?.hex || 'transparent');
+        if (trigger) {
+            trigger.title = `Color: ${colorName}`;
+            trigger.setAttribute('aria-label', `Color: ${colorName}`);
+            trigger.dataset.selectedColor = String(value);
+        }
+        picker.querySelectorAll('[data-company-color-option]').forEach((option) => {
+            const active = Number(option.dataset.companyColorOption) === value && Boolean(selected);
+            option.classList.toggle('active', active);
+            option.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+    }
+    function renderCompanyColorPickers(form) {
+        form.querySelectorAll('[data-company-color-picker]').forEach((picker) => {
+            const options = picker.querySelector('[data-company-color-options]');
+            if (!options.dataset.ready) {
+                for (const color of companyColorPalette) {
+                    const option = document.createElement('button');
+                    option.type = 'button';
+                    option.className = `company-color-option${color.value === 0 ? ' is-transparent' : ''}`;
+                    option.dataset.companyColorOption = String(color.value);
+                    option.setAttribute('role', 'option');
+                    option.setAttribute('aria-label', color.label);
+                    option.setAttribute('title', color.label);
+                    option.style.setProperty('--company-color', color.hex);
+                    options.append(option);
+                }
+                options.dataset.ready = 'true';
+            }
+            syncCompanyColorPicker(picker);
+        });
+    }
+    function closeCompanyColorPickers(dialog) {
+        dialog.querySelectorAll('[data-company-color-picker]').forEach((picker) => {
+            picker.querySelector('[data-company-color-options]').hidden = true;
+            picker.querySelector('[data-company-color-trigger]').setAttribute('aria-expanded', 'false');
+        });
+    }
+    function bindCompanyColorPicker(dialog, { closeOnBackdrop = false } = {}) {
+        dialog.addEventListener('click', (event) => {
+            const trigger = event.target.closest('[data-company-color-trigger]');
+            if (trigger) {
+                event.preventDefault();
+                const picker = trigger.closest('[data-company-color-picker]');
+                const options = picker.querySelector('[data-company-color-options]');
+                const shouldOpen = options.hidden;
+                closeCompanyColorPickers(dialog);
+                options.hidden = !shouldOpen;
+                trigger.setAttribute('aria-expanded', shouldOpen ? 'true' : 'false');
+                if (shouldOpen) options.querySelector('[aria-selected="true"]')?.focus();
+                return;
+            }
+            const option = event.target.closest('[data-company-color-option]');
+            if (option) {
+                const picker = option.closest('[data-company-color-picker]');
+                picker.querySelector('input[name="color"]').value = option.dataset.companyColorOption;
+                syncCompanyColorPicker(picker);
+                closeCompanyColorPickers(dialog);
+                picker.querySelector('[data-company-color-trigger]').focus();
+                return;
+            }
+            if (!event.target.closest('[data-company-color-picker]')) closeCompanyColorPickers(dialog);
+            if (closeOnBackdrop && event.target === dialog && $('#company-form').dataset.context === 'invoice-onboarding') dialog.close();
+        });
+        dialog.addEventListener('keydown', (event) => {
+            const open = dialog.querySelector('[data-company-color-options]:not([hidden])');
+            if (event.key === 'Escape' && open) {
+                event.preventDefault(); event.stopPropagation();
+                closeCompanyColorPickers(dialog);
+                dialog.querySelector('[data-company-color-trigger][aria-expanded="true"]')?.focus();
+                return;
+            }
+            const current = event.target.closest('[data-company-color-option]');
+            if (!current || !['ArrowRight','ArrowDown','ArrowLeft','ArrowUp','Home','End'].includes(event.key)) return;
+            const options = [...current.closest('[data-company-color-options]').querySelectorAll('[data-company-color-option]')];
+            const index = options.indexOf(current);
+            const next = event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1 : event.key === 'ArrowRight' ? Math.min(index + 1, options.length - 1) : event.key === 'ArrowLeft' ? Math.max(index - 1, 0) : event.key === 'ArrowDown' ? Math.min(index + 6, options.length - 1) : Math.max(index - 6, 0);
+            event.preventDefault(); options[next]?.focus();
+        });
+    }
     function fillCompanyFields(form, record, { branch = false } = {}) {
         const country = form.elements.country_code; const currency = form.elements.currency_code; const timezone = form.elements.timezone;
         fillCountrySelect(country, branch ? 'Use company country' : 'Select country', record?.country_code || '');
-        fillSelect(currency, state.companySettingsOptions.currencies || [], { valueKey: 'value', placeholder: branch ? 'Use company currency' : 'Select currency', label: (row) => `${row.value} · ${row.name}`, keepValue: record ? (record.currency_code || '') : (branch ? '' : 'BDT') });
+        const onboarding = form.dataset.context === 'invoice-onboarding';
+        fillSelect(currency, state.companySettingsOptions.currencies || [], { valueKey: 'value', placeholder: branch ? 'Use company currency' : 'Select currency', label: (row) => onboarding ? row.value : `${row.value} · ${row.name}`, keepValue: record ? (record.currency_code || '') : (branch ? '' : 'BDT') });
         fillSelect(timezone, state.companySettingsOptions.timezones || [], { valueKey: 'value', placeholder: branch ? 'Use company timezone' : 'Select timezone', keepValue: record ? (record.timezone || '') : (branch ? '' : 'Asia/Dhaka') });
         for (const field of (branch ? branchFields : companyFields)) {
             if (!form.elements[field] || ['country_code', 'currency_code', 'timezone'].includes(field)) continue;
             if (record) setControl(form, field, record[field] ?? null);
         }
+        renderCompanyColorPickers(form);
     }
     function setLogoPreview(kind, url = null) {
         const image = $(`#${kind}-logo-preview`); const placeholder = $(`#${kind}-logo-placeholder`); const remove = $(`#${kind}-logo-remove`);
+        const input = $(`#${kind}-logo-file`);
+        if (input?.dataset.previewUrl && input.dataset.previewUrl !== url) {
+            URL.revokeObjectURL(input.dataset.previewUrl);
+            delete input.dataset.previewUrl;
+        }
         image.hidden = !url; placeholder.hidden = Boolean(url); image.src = url ? appUrl(url) : '';
         remove.hidden = !url;
     }
     function previewSelectedLogo(kind, input) {
         const file = input.files?.[0];
         if (!file) return;
-        const url = URL.createObjectURL(file); setLogoPreview(kind, url);
+        if (kind === 'company' && $('#company-form').dataset.context === 'invoice-onboarding' && (!['image/png','image/jpeg','image/webp'].includes(file.type) || file.size > 3 * 1024 * 1024)) {
+            setFormError('company-form-error', 'Choose a PNG, JPEG, or WebP image no larger than 3 MB.');
+            input.value = '';
+            setLogoPreview('company', state.currentCompany?.logo_url || null);
+            return;
+        }
+        setFormError(kind === 'company' ? 'company-form-error' : 'branch-form-error');
+        if (kind === 'company' && $('#company-form').dataset.context === 'invoice-onboarding') $('#company-form').dataset.removeLogo = '';
+        const url = URL.createObjectURL(file); setLogoPreview(kind, url); input.dataset.previewUrl = url;
     }
     async function uploadLogo(path, input) {
         const file = input.files?.[0];
@@ -6510,10 +6665,12 @@
         if (payload.currency_code) payload.currency_code = payload.currency_code.toUpperCase();
         return payload;
     }
-    async function openCompany(id = null) {
-        if (id && !can('settings.read')) return;
+    async function openCompany(id = null, { context = 'settings' } = {}) {
+        if (id && !can('settings.read') && !can('settings.write')) return;
         if (!id && !can('settings.write')) return;
         const dialog = $('#company-dialog'); const form = $('#company-form');
+        form.dataset.context = context; form.dataset.removeLogo = '';
+        dialog.classList.toggle('invoice-company-data-onboarding', context === 'invoice-onboarding');
         form.reset(); form.dataset.id = ''; state.currentCompany = null;
         $('#company-logo-file').value = ''; setLogoPreview('company');
         $('#company-contact-button').hidden = true;
@@ -6525,7 +6682,7 @@
             let company = null;
             if (id) company = (await api(`/api/v1/companies/${id}`)).company;
             state.currentCompany = company; form.dataset.id = company ? String(company.id) : '';
-            $('#company-dialog-title').textContent = company ? company.name : 'New Company';
+            $('#company-dialog-title').textContent = context === 'invoice-onboarding' ? 'Set your company data' : (company ? company.name : 'New Company');
             $('#company-contact-button').hidden = !company?.contact_id || !can('contacts.read');
             fillCompanyFields(form, company);
             setLogoPreview('company', company?.logo_url || null);
@@ -6542,6 +6699,7 @@
     function setCompanyFormEditable(editable) {
         const form = $('#company-form');
         $$('input,select,textarea', form).forEach((control) => { control.disabled = !editable; });
+        $$('[data-company-color-trigger],[data-company-color-option]', form).forEach((control) => { control.disabled = !editable; });
         $('#company-logo-remove').disabled = !editable; $('#company-logo-file').disabled = !editable;
         $('#add-branch').disabled = !editable || !state.currentCompany?.id;
         form.querySelector('button[type="submit"]').disabled = !editable;
@@ -6643,6 +6801,8 @@
     }
     async function saveCompany(event) {
         event.preventDefault(); const form = $('#company-form'); if (!form.reportValidity()) return;
+        if (!can('settings.write')) return;
+        const invoiceOnboarding = form.dataset.context === 'invoice-onboarding';
         setFormError('company-form-error'); $('#company-save-state').textContent = 'Saving…';
         try {
             const id = form.dataset.id;
@@ -6653,15 +6813,28 @@
             if ($('#company-logo-file').files?.[0]) {
                 try { saved = (await uploadLogo(`/api/v1/companies/${saved.id}/logo`, $('#company-logo-file'))).company; $('#company-logo-file').value = ''; }
                 catch (error) { logoError = error.message; }
+            } else if (invoiceOnboarding && form.dataset.removeLogo === '1' && saved.logo_path) {
+                try { saved = (await api(`/api/v1/companies/${saved.id}/logo`, { method: 'DELETE' })).company; }
+                catch (error) { logoError = error.message; }
             }
+            form.dataset.removeLogo = '';
             state.currentCompany = saved; form.dataset.id = String(saved.id);
-            $('#company-dialog-title').textContent = saved.name;
+            $('#company-dialog-title').textContent = invoiceOnboarding ? 'Set your company data' : saved.name;
             $('#company-contact-button').hidden = !saved.contact_id || !can('contacts.read');
             setLogoPreview('company', saved.logo_url || null);
             $('#company-branches').hidden = false; $('#add-branch').disabled = false;
             renderBranches(saved.branches || []); await loadCompanies();
             if (logoError) setFormError('company-form-error', `Company details were saved, but the logo was not uploaded: ${logoError}`);
-            else showMessage($('#settings-message'), id ? 'Company settings updated.' : 'Company created.');
+            else if (invoiceOnboarding) {
+                $('#company-dialog').close();
+                try {
+                    await initializeAccountingSetup(saved.id);
+                    await loadInvoices();
+                    showMessage($('#invoicing-message'), 'Company data saved. Invoice headers and footers now use the updated company profile.');
+                } catch (error) {
+                    showMessage($('#invoicing-message'), `Company data was saved, but the invoice list could not refresh: ${error.message}`, true);
+                }
+            } else showMessage($('#settings-message'), id ? 'Company settings updated.' : 'Company created.');
         } catch (error) { setFormError('company-form-error', error.message); }
         finally { $('#company-save-state').textContent = ''; }
     }
@@ -6701,6 +6874,12 @@
         const input = $(`#${kind}-logo-file`); const current = kind === 'company' ? state.currentCompany : state.currentBranch;
         if (input.files?.length) {
             input.value = ''; setLogoPreview(kind, current?.logo_url || null); return;
+        }
+        if (kind === 'company' && $('#company-form').dataset.context === 'invoice-onboarding') {
+            $('#company-form').dataset.removeLogo = current?.logo_path ? '1' : '';
+            setLogoPreview(kind);
+            setFormError('company-form-error');
+            return;
         }
         if (!current?.logo_path) { setLogoPreview(kind); return; }
         try {
@@ -7960,8 +8139,16 @@
         $('#vendor-bank-match-form').addEventListener('submit', reconcileVendorPayment);
         $('#invoice-company').addEventListener('change', () => {
             const companyId=$('#invoice-company').value;
+            state.invoiceOnboardingDismissed = false;
             initializeInvoicing(companyId).catch((error)=>showMessage($('#invoicing-message'),error.message,true));
         });
+        $('#invoice-onboarding-dismiss').addEventListener('click', () => { state.invoiceOnboardingDismissed = true; renderInvoiceOnboarding(); });
+        $('#invoice-onboarding-company-action').addEventListener('click', () => {
+            const companyId = Number($('#invoice-company').value);
+            if (!companyId) { showMessage($('#invoicing-message'), 'Select a company before editing its document details.', true); return; }
+            openCompany(companyId, { context: 'invoice-onboarding' }).catch((error) => showMessage($('#invoicing-message'), error.message, true));
+        });
+        $('#invoice-onboarding-create-action').addEventListener('click', () => openDirectInvoice().catch((error) => showMessage($('#invoicing-message'), error.message, true)));
         $('#invoice-new').addEventListener('click', () => openDirectInvoice().catch((error) => setFormError('direct-invoice-error', error.message)));
         $('#invoice-product-catalog').addEventListener('click', async () => {
             try { await openSharedProductCatalog({ channel: 'invoice', companyId: $('#invoice-company').value || state.defaultCompanyId, title: 'Invoice Product Catalog', description: 'Choose a service from the shared product master to start a direct customer invoice.', onSelect: can('invoicing.write') && can('contacts.read') ? (product) => openDirectInvoice({ companyId: $('#invoice-company').value || state.defaultCompanyId, product_id: product.id, catalog_product: product }) : null }); }
@@ -8289,6 +8476,16 @@
         $$('[data-chatter-cancel]').forEach((button) => button.addEventListener('click', () => { if (button.dataset.chatterCancel === 'message') $('#contact-message-composer').hidden = true; else $('#contact-activity-composer').hidden = true; }));
         $('#contact-form').elements.contact_type.addEventListener('change', updateUboControls);
         $('#company-form').addEventListener('submit', saveCompany);
+        $('#company-dialog').addEventListener('close', () => {
+            const form = $('#company-form');
+            $('#company-logo-file').value = '';
+            setLogoPreview('company', state.currentCompany?.logo_url || null);
+            form.dataset.removeLogo = '';
+            form.dataset.context = 'settings';
+            $('#company-dialog').classList.remove('invoice-company-data-onboarding');
+        });
+        bindCompanyColorPicker($('#company-dialog'), { closeOnBackdrop: true });
+        bindCompanyColorPicker($('#branch-dialog'));
         $('#document-prefix-company').addEventListener('change', () => loadDocumentPrefixes($('#document-prefix-company').value).catch((error) => showMessage($('#document-prefix-message'), error.message, true)));
         $('#document-prefix-form').addEventListener('submit', saveDocumentPrefixes);
         $('#branch-form').addEventListener('submit', saveBranch);

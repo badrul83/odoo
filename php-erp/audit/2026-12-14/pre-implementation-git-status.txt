@@ -1,0 +1,14 @@
+ M PROGRESS.md
+ M app.js
+ M index.html
+ M php-erp/app/Modules/Invoicing/InvoicingRepository.php
+ M php-erp/app/Modules/Settings/CompanyController.php
+ M php-erp/app/Modules/Settings/CompanyRepository.php
+ M php-erp/public/app.css
+ M php-erp/public/app.html
+ M php-erp/public/app.js
+ M php-erp/public/shared-document-print.css
+ M php-erp/public/shared-document-print.js
+ M theme.css
+?? php-erp/audit/
+?? php-erp/database/migrations/071_company_invoice_profile_identifiers.sql

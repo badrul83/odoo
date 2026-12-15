@@ -1,0 +1,27 @@
+# Local secrets. Keep example configuration files tracked.
+.env
+.env.*
+!.env.example
+
+# Local backups and captured reference/audit artifacts.
+/.backups/
+/.codex-backups/
+/.tmp/
+/tmp/
+
+# Common temporary, editor, OS and runtime log files.
+*.tmp
+*.temp
+*.log
+*.bak
+*.backup
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+error_log
+
+# Installed frontend dependencies and local test caches.
+node_modules/
+.phpunit.cache/
+.phpunit.result.cache

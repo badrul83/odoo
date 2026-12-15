@@ -40,6 +40,9 @@ body.erp-document-print {
 }
 
 .doc-company { min-width: 0; }
+.doc-company.has-logo { display: grid; grid-template-columns: 22mm minmax(0,1fr); gap: 3mm; align-items: start; }
+.doc-company-logo { display: block; width: 22mm; max-height: 22mm; object-fit: contain; object-position: left top; }
+.doc-company-details { min-width: 0; }
 .doc-company h1 { margin: 0 0 1mm; color: #164f41; font-size: 13pt; line-height: 1.2; font-weight: 700; }
 .doc-company p { margin: .35mm 0; color: var(--doc-muted); font-size: 9.5pt; line-height: 1.25; }
 

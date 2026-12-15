@@ -65,8 +65,12 @@ final class CompanyController
     {
         try {
             [$user, $authorization, $repository] = $this->context();
-            $this->requirePermission($authorization, 'settings.read');
             $companyId = $this->routeId($params, 'companyId');
+            if (isset($params['branchId'])) {
+                $this->requirePermission($authorization, 'settings.read');
+            } elseif (!$authorization->allows('settings.read') && !$authorization->allowsForCompany('invoicing.read', $companyId)) {
+                throw new AccessDeniedException('You do not have permission to view this company logo.');
+            }
             $company = $repository->find($companyId, $user);
             if (!$company) return Response::json(['ok' => false, 'error' => 'Company not found.'], 404);
             $path = $company['logo_path'] ?? null;

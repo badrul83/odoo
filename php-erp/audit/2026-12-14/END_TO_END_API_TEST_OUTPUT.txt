@@ -1,0 +1,37 @@
+PASS isolated database identity verified (depo_erp_audit); pristine SQL backup restored and verified (317535 bytes).
+PASS authenticated isolated administrator and assigned company 1.
+PASS isolated test chart, journals, bank clearing accounts and perpetual FIFO inventory accounting configuration created through authenticated APIs.
+PASS supplier/customer, FIFO stock product and receiving warehouse created via API (product id 1, UOM Unit).
+PASS Purchase RFQ confirmed → one linked receipt → stock move confirmed and fully validated (100 units).
+PASS Supplier bill posted for BDT 50,000; BDT 20,000 + 30,000 payments reconciled; supplier residual BDT 0.00.
+PASS duplicate vendor bill generation is rejected after ordered quantities are fully billed; bill count unchanged.
+PASS Sales Order confirmed → linked delivery validated for 60 units.
+PASS Customer invoice posted for BDT 48,000; BDT 20,000 + 28,000 receipts reconciled; customer residual BDT 0.00.
+PASS duplicate customer invoice generation is rejected after delivered quantity is fully invoiced; invoice count unchanged.
+PASS stock and FIFO valuation agree: 40 units / BDT 20,000; receivable, payable and both clearing accounts are zero.
+PASS posted Trial Balance is balanced at BDT 50,000 debit / credit; P&L income BDT 48,000, expenses BDT 30,000, net profit BDT 18,000; bank net credit BDT 2,000.
+STOCK_QUANTITY=40
+VALUATION_API={"id":1,"company_id":1,"internal_reference":"AUD-FLOW-001","product_name":"Audit Test Product","category_name":"Audit Test Stock","costing_method":"fifo","uom":"Unit","physical_quantity":"40.000000","valuation_quantity":"40.000000","valuation_value":"20000.000000","unit_value":"500.000000","quantity_discrepancy":"0.000000","currency_code":"BDT","decimal_places":2}
+ACCOUNTING_REPORT_API={"trial_balance":{"ok":true,"report":"trial_balance","company":{"id":1,"name":"Audit Sandbox Co","currency_code":"BDT","decimal_places":2},"date_from":null,"date_to":"2026-12-14","comparison_date":null,"records":[{"id":2,"code":"AP-AUDIT","name":"Audit Accounts Payable","account_type":"liability_payable","debit_total":"50000.000000","credit_total":"50000.000000","net_balance":"0.000000","debit_balance":"0.00","credit_balance":"0.00"},{"id":1,"code":"AR-AUDIT","name":"Audit Accounts Receivable","account_type":"asset_receivable","debit_total":"48000.000000","credit_total":"48000.000000","net_balance":"0.000000","debit_balance":"0.00","credit_balance":"0.00"},{"id":3,"code":"BANK-AUDIT","name":"Audit Bank","account_type":"asset_cash","debit_total":"48000.000000","credit_total":"50000.000000","net_balance":"-2000.000000","debit_balance":"0.00","credit_balance":"2000.00"},{"id":8,"code":"COGS-AUDIT","name":"Audit Cost of Goods Sold","account_type":"expense_direct_cost","debit_total":"30000.000000","credit_total":"0.000000","net_balance":"30000.000000","debit_balance":"30000.00","credit_balance":"0.00"},{"id":5,"code":"OP-AUDIT","name":"Audit Outstanding Payments","account_type":"asset_current","debit_total":"50000.000000","credit_total":"50000.000000","net_balance":"0.000000","debit_balance":"0.00","credit_balance":"0.00"},{"id":4,"code":"OR-AUDIT","name":"Audit Outstanding Receipts","account_type":"asset_current","debit_total":"48000.000000","credit_total":"48000.000000","net_balance":"0.000000","debit_balance":"0.00","credit_balance":"0.00"},{"id":7,"code":"REV-AUDIT","name":"Audit Sales Revenue","account_type":"income","debit_total":"0.000000","credit_total":"48000.000000","net_balance":"-48000.000000","debit_balance":"0.00","credit_balance":"48000.00"},{"id":6,"code":"STOCK-AUDIT","name":"Audit Inventory Valuation","account_type":"asset_current","debit_total":"50000.000000","credit_total":"30000.000000","net_balance":"20000.000000","debit_balance":"20000.00","credit_balance":"0.00"}],"total":8,"limit":100,"offset":0,"totals":{"debit_balance":"50000.00","credit_balance":"50000.00"}},"profit_loss":{"ok":true,"report":"profit_loss","company":{"id":1,"name":"Audit Sandbox Co","currency_code":"BDT","decimal_places":2},"date_from":"2026-12-14","date_to":"2026-12-14","comparison_date":null,"records":[{"id":8,"code":"COGS-AUDIT","name":"Audit Cost of Goods Sold","account_type":"expense_direct_cost","debit_total":"30000.000000","credit_total":"0.000000","amount":"30000.00"},{"id":7,"code":"REV-AUDIT","name":"Audit Sales Revenue","account_type":"income","debit_total":"0.000000","credit_total":"48000.000000","amount":"48000.00"}],"total":2,"limit":100,"offset":0,"totals":{"income":"48000.00","expenses":"30000.00","net_profit":"18000.00"}}}
+IDS company=1 product=1 PO=1 bill=1 sale=1 invoice=1 receipt=1 delivery=2
+evidence	DATABASE()
+DB	depo_erp_audit
+POSTED_MOVES	COUNT(*)	SUM(total_debit)	SUM(total_credit)
+POSTED_MOVES	10	324000.000000	324000.000000
+SAMPLE_BALANCES	code	account_type	debit_positive_balance
+SAMPLE_BALANCES	AP-AUDIT	liability_payable	0.00
+SAMPLE_BALANCES	AR-AUDIT	asset_receivable	0.00
+SAMPLE_BALANCES	BANK-AUDIT	asset_cash	-2000.00
+SAMPLE_BALANCES	COGS-AUDIT	expense_direct_cost	30000.00
+SAMPLE_BALANCES	OP-AUDIT	asset_current	0.00
+SAMPLE_BALANCES	OR-AUDIT	asset_current	0.00
+SAMPLE_BALANCES	REV-AUDIT	income	-48000.00
+SAMPLE_BALANCES	STOCK-AUDIT	asset_current	20000.00
+VOUCHER_BALANCE_CHECKS	COUNT(*)	SUM(CASE WHEN ROUND(total_debit-total_credit,2)=0 THEN 0 ELSE 1 END)
+VOUCHER_BALANCE_CHECKS	10	0
+INVENTORY_BALANCE	quantity	value
+INVENTORY_BALANCE	40.000000	20000.000000
+OPEN_SUPPLIER_BILLS	COUNT(*)	CAST(COALESCE(SUM(amount_residual),0) AS DECIMAL(18,2))
+OPEN_SUPPLIER_BILLS	1	0.00
+OPEN_CUSTOMER_INVOICES	COUNT(*)	CAST(COALESCE(SUM(amount_residual),0) AS DECIMAL(18,2))
+OPEN_CUSTOMER_INVOICES	1	0.00

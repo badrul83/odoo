@@ -176,17 +176,17 @@
         return conversion ? `${unit} · ${conversion}` : unit;
     }
 
-    function lineMarkup(line, index, currencyCode) {
+    function lineMarkup(line, index, currencyCode, displayMoney = money) {
         const description = text(line.description || line.product_name || '—');
         const productClass = ({ cp: 'CP', non_cp: 'Non-CP', unclassified: 'Unclassified' })[String(line.product_class || '').toLowerCase()] || '—';
         const discount = amount(line.discount_percent);
         const details = discount > 0 ? `Discount ${numberText(discount, 2)}%` : '';
         const lineTotal = line.total !== undefined ? line.total : amount(line.subtotal) + amount(line.tax_amount);
         const descriptionMarkup = escapeHtml(description).replaceAll('\n', '<br>');
-        return `<tr><td class="doc-sl">${index + 1}</td><td class="doc-description"><strong>${descriptionMarkup}</strong>${details ? `<small>${escapeHtml(details)}</small>` : ''}</td><td class="doc-cp"><span>${escapeHtml(productClass)}</span></td><td class="doc-number">${money(line.unit_price)}</td><td class="doc-supply">${escapeHtml(lineSupply(line))}</td><td class="doc-number">${escapeHtml(numberText(line.quantity))}</td><td class="doc-number">${money(lineTotal)}</td></tr>`;
+        return `<tr><td class="doc-sl">${index + 1}</td><td class="doc-description"><strong>${descriptionMarkup}</strong>${details ? `<small>${escapeHtml(details)}</small>` : ''}</td><td class="doc-cp"><span>${escapeHtml(productClass)}</span></td><td class="doc-number">${escapeHtml(displayMoney(line.unit_price))}</td><td class="doc-supply">${escapeHtml(lineSupply(line))}</td><td class="doc-number">${escapeHtml(numberText(line.quantity))}</td><td class="doc-number">${escapeHtml(displayMoney(lineTotal))}</td></tr>`;
     }
 
-    function summaryMarkup(record, lines, total, currencyCode) {
+    function summaryMarkup(record, lines, total, currencyCode, displayMoney = money) {
         const payments = record.amount_paid !== undefined
             ? amount(record.amount_paid)
             : (record.payments || []).reduce((sum, payment) => sum + amount(payment.amount), 0);
@@ -200,21 +200,24 @@
             : Math.max(0, amount(total) - payments - adjustments);
         const signedCurrentOpen = isCredit ? -currentOpen : currentOpen;
         const rows = [
-            ['Previous Outstanding (+)', money(previousAmount)],
-            ['Payments (-)', money(payments)],
-            ['Adjustments (-)', money(adjustments)],
-            ['Current Charges (+)', money(isCredit ? -amount(total) : total)]
+            ['Previous Outstanding (+)', displayMoney(previousAmount)],
+            ['Payments (-)', displayMoney(payments)],
+            ['Adjustments (-)', displayMoney(adjustments)],
+            ['Current Charges (+)', displayMoney(isCredit ? -amount(total) : total)]
         ];
-        rows.push(['Total Outstanding', money(previousAmount + signedCurrentOpen)]);
+        rows.push(['Total Outstanding', displayMoney(previousAmount + signedCurrentOpen)]);
         return `<section class="doc-account-summary"><div class="doc-section-bar">Account Summary:</div><div class="doc-summary-rows">${rows.map(([label, value], index) => `<div class="${index === rows.length - 1 ? 'is-total' : ''}"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`).join('')}</div></section>`;
     }
 
     function buildDocument({ kind, record = {}, company = {}, party = {} }) {
         const presentation = getPresentation(kind, record);
         const currencyCode = presentation.currency || record.currency_code || 'BDT';
+        const isCustomerInvoice = kind === 'invoice' || kind === 'invoice-sales';
+        const currencySymbol = isCustomerInvoice ? text(record.currency_symbol) : '';
+        const displayMoney = (value) => currencySymbol ? `${currencySymbol} ${money(value)}` : money(value);
         const lines = Array.isArray(record.lines) ? record.lines : [];
         const total = presentation.total !== undefined ? amount(presentation.total) : lines.reduce((sum, line) => sum + amount(line.total), 0);
-        const currencyLabel = String(currencyCode).toUpperCase() === 'BDT' ? 'Tk' : String(currencyCode).toUpperCase();
+        const currencyLabel = currencySymbol || (String(currencyCode).toUpperCase() === 'BDT' ? 'Tk' : String(currencyCode).toUpperCase());
         const companyContact = company.contact || {};
         const companyName = text(record.print_company_legal_name || company.legal_name || record.print_company_name || company.name || 'Company');
         const companyAddress = addressLines(companyContact);
@@ -224,8 +227,10 @@
             record.print_company_state, record.print_company_country_code
         ].map(text).filter(Boolean));
         const companyPhone = text(companyContact.phone || company.phone || record.print_company_phone);
+        const companyMobile = text(companyContact.mobile || company.mobile || record.print_company_mobile);
         const companyEmail = text(companyContact.email || company.email || record.print_company_email);
         const companyTax = text(companyContact.tax_id || company.tax_id || record.print_company_tax_id);
+        const companyLogoMarkup = isCustomerInvoice && company.logo_url ? `<img class="doc-company-logo" src="${escapeHtml(company.logo_url)}" alt="${escapeHtml(companyName)} logo">` : '';
         const partyAddress = record.print_invoice_address || party || {};
         const partyAddressMarkup = formattedAddress(addressLines(partyAddress));
         const partyPhone = text(partyAddress.phone || partyAddress.mobile || record.supplier_phone || record.invoice_contact_phone || record.customer_phone);
@@ -238,7 +243,7 @@
         const note = text(record.note || record.terms || record.terms_and_conditions);
         const status = text(record.payment_state || (amount(record.amount_paid) >= total && total > 0 ? 'paid' : total > 0 ? 'unpaid' : presentation.state || 'draft')).replaceAll('_', ' ').toUpperCase();
         const words = amountInWords(total, currencyCode);
-        const lineRows = lines.map((line, index) => lineMarkup(line, index, currencyCode)).join('') || '<tr><td class="doc-empty" colspan="7">No line items.</td></tr>';
+        const lineRows = lines.map((line, index) => lineMarkup(line, index, currencyCode, displayMoney)).join('') || '<tr><td class="doc-empty" colspan="7">No line items.</td></tr>';
         const meta = [
             [presentation.referenceLabel, presentation.reference],
             [presentation.partnerReferenceLabel, presentation.partnerReference],
@@ -258,14 +263,16 @@
             ? amount(record.amount_residual)
             : Math.max(0, total - amount(record.amount_paid) - amount(record.amount_credited));
         const outstanding = previousOutstanding + (isCredit ? -currentOpen : currentOpen);
-        const outstandingBlock = `<section class="doc-outstanding"><strong>Current outstanding: ${escapeHtml(currencyLabel)} ${money(outstanding)}</strong><span>Payment status: ${escapeHtml(status)}</span></section>`;
         const receivedLabel = kind === 'purchase' || kind === 'vendor-bill' ? 'Supplier Received' : 'Customer Received';
+        const outstandingText = currencySymbol ? `${currencySymbol} ${money(outstanding)}` : `${currencyLabel} ${money(outstanding)}`;
+        const formattedOutstandingBlock = `<section class="doc-outstanding"><strong>Current outstanding: ${escapeHtml(outstandingText)}</strong><span>Payment status: ${escapeHtml(status)}</span></section>`;
+        const companyLogoClass = companyLogoMarkup ? ' has-logo' : '';
         return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(presentation.title)} · ${escapeHtml(presentation.reference || '')}</title><link rel="stylesheet" href="${escapeHtml(stylesheetUrl)}"></head>
 <body class="erp-document-print"><main class="erp-print-sheet">
-<header class="doc-header"><section class="doc-company"><h1>${escapeHtml(companyName)}</h1>${companyAddress.map((line) => `<p>${escapeHtml(line)}</p>`).join('')}${companyTax ? `<p>TIN: ${escapeHtml(companyTax)}</p>` : ''}${companyPhone ? `<p>${escapeHtml(companyPhone)}</p>` : ''}${companyEmail ? `<p>${escapeHtml(companyEmail)}</p>` : ''}</section><section class="doc-meta">${meta.map(([label, value]) => `<div><strong>${escapeHtml(label)}</strong><span>:</span><span>${escapeHtml(value || '—')}</span></div>`).join('')}</section></header>
-<section class="doc-parties"><section class="doc-party"><div class="doc-section-bar">${escapeHtml(presentation.partyLabel)}:</div><div class="doc-party-body"><strong>${escapeHtml(presentation.partyLabel.replace(':', ''))}: ${escapeHtml(presentation.partyName || '—')}</strong>${partyAddressMarkup || '<p>Address not provided</p>'}${destinationLine}${terms}${contactLines}</div></section>${summaryMarkup(record, lines, total, currencyCode)}</section>
-<table class="doc-lines"><colgroup><col class="col-sl"><col class="col-description"><col class="col-cp"><col class="col-price"><col class="col-supply"><col class="col-qty"><col class="col-amount"></colgroup><thead><tr><th>SL</th><th>Product Description</th><th>CP</th><th>Unit Price (${escapeHtml(currencyLabel)})</th><th>Supply</th><th>Qty</th><th>Amount (${escapeHtml(currencyLabel)})</th></tr></thead><tbody>${lineRows}</tbody><tfoot><tr><td colspan="7"><strong>Amount in words:</strong> ${escapeHtml(words)}</td></tr></tfoot></table>${noteMarkup}${outstandingBlock}
+<header class="doc-header"><section class="doc-company${companyLogoClass}">${companyLogoMarkup}<div class="doc-company-details"><h1>${escapeHtml(companyName)}</h1>${companyAddress.map((line) => `<p>${escapeHtml(line)}</p>`).join('')}${companyTax ? `<p>TIN: ${escapeHtml(companyTax)}</p>` : ''}${companyPhone ? `<p>${escapeHtml(companyPhone)}</p>` : ''}${companyMobile ? `<p>Mobile: ${escapeHtml(companyMobile)}</p>` : ''}${companyEmail ? `<p>${escapeHtml(companyEmail)}</p>` : ''}</div></section><section class="doc-meta">${meta.map(([label, value]) => `<div><strong>${escapeHtml(label)}</strong><span>:</span><span>${escapeHtml(value || '—')}</span></div>`).join('')}</section></header>
+<section class="doc-parties"><section class="doc-party"><div class="doc-section-bar">${escapeHtml(presentation.partyLabel)}:</div><div class="doc-party-body"><strong>${escapeHtml(presentation.partyLabel.replace(':', ''))}: ${escapeHtml(presentation.partyName || '—')}</strong>${partyAddressMarkup || '<p>Address not provided</p>'}${destinationLine}${terms}${contactLines}</div></section>${summaryMarkup(record, lines, total, currencyCode, displayMoney)}</section>
+<table class="doc-lines"><colgroup><col class="col-sl"><col class="col-description"><col class="col-cp"><col class="col-price"><col class="col-supply"><col class="col-qty"><col class="col-amount"></colgroup><thead><tr><th>SL</th><th>Product Description</th><th>CP</th><th>Unit Price (${escapeHtml(currencyLabel)})</th><th>Supply</th><th>Qty</th><th>Amount (${escapeHtml(currencyLabel)})</th></tr></thead><tbody>${lineRows}</tbody><tfoot><tr><td colspan="7"><strong>Amount in words:</strong> ${escapeHtml(words)}</td></tr></tfoot></table>${noteMarkup}${formattedOutstandingBlock}
 <footer class="doc-signatures"><div><span></span><strong>Issued By</strong><small>${escapeHtml(presentation.issuedBy || '')}</small></div><div><span></span><strong>${receivedLabel}</strong><small>${escapeHtml(receiverName)}</small></div></footer>
 </main><script>window.addEventListener('load',function(){window.setTimeout(function(){window.print();},250);},{once:true});<\/script></body></html>`;
     }

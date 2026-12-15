@@ -292,6 +292,18 @@ textarea { resize: vertical; }
 .form-error { min-height: 0; padding: 0 22px; color: var(--danger); }
 .form-error:not(:empty) { padding-top: 10px; }
 .company-dialog { max-width: 1120px; }
+.company-color-picker { position: relative; display: flex; min-width: 0; align-items: center; }
+.company-color-trigger { display: grid; width: 24px; height: 20px; flex: 0 0 24px; place-items: center; padding: 1px; border: 1px solid #adb5bd; border-radius: 2px; background: #fff; cursor: pointer; }
+.company-color-trigger:disabled { cursor: not-allowed; opacity: .55; }
+.company-color-swatch { display: block; width: 18px; height: 14px; border: 1px solid rgb(0 0 0 / 15%); border-radius: 1px; background: var(--company-color,transparent); }
+.company-color-options { position: absolute; z-index: 8; top: calc(100% + 4px); left: 0; display: grid; grid-template-columns: repeat(6,20px); gap: 5px; width: max-content; padding: 8px; border: 1px solid #dee2e6; border-radius: 4px; background: #fff; box-shadow: 0 4px 12px rgb(0 0 0 / 18%); }
+.company-color-options[hidden] { display: none !important; }
+.company-color-option { position: relative; display: block; width: 20px; min-width: 20px; height: 20px; min-height: 20px; padding: 0; overflow: hidden; border: 0; border-radius: 50%; background: var(--company-color,transparent); cursor: pointer; }
+.company-color-option.is-transparent { box-shadow: inset 0 0 0 1px #adb5bd; }
+.company-color-option:hover:not(.active) { opacity: .76; }
+.company-color-option.active::after { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; content: "✓"; font-size: 13px; font-weight: 700; line-height: 1; text-shadow: 0 1px 2px rgb(0 0 0 / 65%); }
+.company-color-option.is-transparent.active::after { color: #212529; text-shadow: none; }
+.company-color-trigger:focus-visible,.company-color-option:focus-visible { outline: 2px solid #017e84; outline-offset: 2px; }
 .company-hero { grid-template-columns: 112px 1fr; align-items: center; }
 .branch-dialog { max-width: 850px; }
 .product-dialog { max-width: 1000px; }
@@ -1380,6 +1392,100 @@ body:has(#accounting-page:not([hidden])) main { max-width: none; padding: 14px 1
 }
 .user-access-dialog.is-own-preferences .dialog-head { padding: 12px 16px; }
 .user-access-dialog.is-own-preferences .dialog-head h2 { margin: 0; font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 18.2px; line-height: 27.3px; font-weight: 500; }
+
+/* Invoice setup strip and the shared company editor when opened from Invoicing. */
+.invoice-onboarding {
+    position: relative;
+    min-height: 220px;
+    margin: 0 0 0;
+    padding: 21px 22px 18px;
+    overflow: hidden;
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+    background: linear-gradient(180deg,#f4f5f7 0%,#e9ebef 100%);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Ubuntu, "Noto Sans", Arial, "Odoo Unicode Support Noto", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+    font-size: 14px;
+    line-height: 1.45;
+}
+.invoice-onboarding-dismiss { position: absolute; top: 7px; right: 10px; z-index: 2; width: 30px; height: 30px; padding: 0; border: 0; background: transparent; color: var(--ink); font-size: 25px; line-height: 1; }
+.invoice-onboarding-dismiss:hover { color: var(--purple); }
+.invoice-onboarding-steps { position: relative; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
+.invoice-onboarding-steps::before { position: absolute; top: 37px; right: 11%; left: 11%; height: 2px; content: ""; background: linear-gradient(90deg,#bd5a67 0%,#735d80 48%,#46527f 100%); }
+.invoice-onboarding-step { position: relative; z-index: 1; display: flex; min-width: 0; flex-direction: column; align-items: center; gap: 5px; padding: 0 10px; text-align: center; }
+.invoice-onboarding-icon { display: grid; width: 50px; height: 65px; place-items: center; margin-bottom: 1px; background: linear-gradient(180deg,#f8f9fb 0%,#e9ebef 100%); }
+.invoice-onboarding-icon svg { width: 40px; height: 48px; overflow: visible; fill: #fff; stroke: #455b83; stroke-width: 1.1; stroke-linecap: round; stroke-linejoin: round; }
+.invoice-onboarding-step[data-onboarding-step="payments"] .invoice-onboarding-icon svg { width: 48px; height: 37px; }
+.invoice-onboarding-step strong { color: #111827; font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Ubuntu, "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"; font-size: 15.4px; line-height: 18.48px; font-weight: 500; }
+.invoice-onboarding-step p { display: flex; min-height: 39px; align-items: flex-start; justify-content: center; max-width: 240px; margin: 0; color: #374151; font-size: 13px; line-height: 19.5px; }
+.invoice-onboarding-step .button { min-width: 120px; min-height: 33px; padding: 5px 24px; border-color: #374874; border-radius: 4px; background: transparent; color: #374874; font-size: 14px; line-height: 21px; font-weight: 500; }
+.invoice-onboarding-step .button:hover:not(:disabled) { background: #e4e8ef; }
+.invoice-onboarding-step .button:disabled { cursor: not-allowed; opacity: .62; }
+.invoice-onboarding-state { color: #475467; font-size: 12px; line-height: 17px; }
+.invoice-onboarding-step.is-complete .invoice-onboarding-state { font-weight: 600; }
+.invoice-onboarding-step.is-complete[data-onboarding-step="invoice"] .invoice-onboarding-state::before { display: inline-grid; width: 19px; height: 19px; place-items: center; margin-right: 6px; border-radius: 50%; background: #ee8b92; color: #fff; content: "★"; font-size: 12px; vertical-align: -3px; }
+.invoice-onboarding-unavailable { max-width: 260px; color: #7c8798; font-size: 11px; line-height: 15px; }
+.company-dialog.invoice-company-data-onboarding { position: fixed; inset: 16px 12px auto; width: min(980px,calc(100vw - 24px)); max-width: 980px; max-height: calc(100dvh - 32px); margin: 0 auto; border: 1px solid rgb(0 0 0 / 20%); border-radius: 4px; color: #374151; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Ubuntu, "Noto Sans", Arial, "Odoo Unicode Support Noto", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"; font-size: 14px; line-height: 21px; }
+.company-dialog.invoice-company-data-onboarding::backdrop { background: rgb(0 0 0 / 50%); }
+.company-dialog.invoice-company-data-onboarding form { max-height: calc(100dvh - 34px); }
+.company-dialog.invoice-company-data-onboarding .dialog-head { padding: 16px; }
+.company-dialog.invoice-company-data-onboarding .dialog-head .eyebrow,
+.company-dialog.invoice-company-data-onboarding .company-settings-only,
+.company-dialog.invoice-company-data-onboarding [data-company-field="legal_name"],
+.company-dialog.invoice-company-data-onboarding .two-col > .field-group:nth-child(2) > h3 { display: none !important; }
+.company-dialog.invoice-company-data-onboarding .dialog-head h2 { margin: 0; color: #111827; font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Ubuntu, "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"; font-size: 16.8px; line-height: 25.2px; font-weight: 500; }
+.company-dialog.invoice-company-data-onboarding .dialog-head .icon-button { width: 26px; height: 26px; font-size: 22px; }
+.company-dialog.invoice-company-data-onboarding .company-hero { grid-template-columns: minmax(0,1fr) 94px; gap: 14px; align-items: center; padding: 13px 18px 10px; }
+.company-dialog.invoice-company-data-onboarding .company-hero > .hero-name { grid-column: 1; grid-row: 1; align-self: center; color: #111827; font-size: 14px; line-height: 21px; font-weight: 500; }
+.company-dialog.invoice-company-data-onboarding .company-hero > .company-logo-control { grid-column: 2; grid-row: 1; width: 90px; gap: 4px; }
+.company-dialog.invoice-company-data-onboarding .company-hero .hero-name input { height: 40px; border: 0; border-bottom: 1px solid transparent; border-radius: 0; background: transparent; color: #111827; font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Ubuntu, "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"; font-size: 30.6px; line-height: 36.7px; font-weight: 400; padding: 1px 0; }
+.company-dialog.invoice-company-data-onboarding .company-hero .hero-name input:focus { border-bottom-color: #d8dee6; box-shadow: none; }
+.company-dialog.invoice-company-data-onboarding .company-logo-control .avatar-building,
+.company-dialog.invoice-company-data-onboarding .company-logo-preview { width: 90px; height: 90px; border-radius: 2px; }
+.company-dialog.invoice-company-data-onboarding .company-logo-control .avatar-building { width: 90px; height: 90px; border-radius: 2px; }
+.company-dialog.invoice-company-data-onboarding .company-logo-control .button { min-height: 29px; padding: 4px 6px; font-size: 12px; }
+.company-dialog.invoice-company-data-onboarding .tab-bar { position: relative; bottom: auto; padding: 0 18px; background: #fff; }
+.company-dialog.invoice-company-data-onboarding .tab-button { min-height: 39px; padding: 8px 16px; border-top-width: 1px; border-right: 1px solid #d8dee6; border-left: 1px solid #d8dee6; color: #111827; font-size: 14px; line-height: 21px; font-weight: 400; }
+.company-dialog.invoice-company-data-onboarding .tab-button.active { border-top: 1px solid #a64f82; color: #111827; }
+.company-dialog.invoice-company-data-onboarding .tab-panel { padding: 18px; }
+.company-dialog.invoice-company-data-onboarding .two-col { grid-template-columns: 1fr 1fr; gap: 30px; }
+.company-dialog.invoice-company-data-onboarding .field-group { gap: 7px; }
+.company-dialog.invoice-company-data-onboarding .field-group h3 { padding: 0; border: 0; color: #111827; font-size: 14px; line-height: 21px; font-weight: 500; text-transform: none; }
+.company-dialog.invoice-company-data-onboarding label { color: #111827; font-size: 14px; line-height: 21px; font-weight: 500; }
+.company-dialog.invoice-company-data-onboarding .field-group > label:not(.check-row) { display: grid; grid-template-columns: 90px minmax(0,1fr); align-items: center; gap: 8px; }
+.company-dialog.invoice-company-data-onboarding input,
+.company-dialog.invoice-company-data-onboarding select { min-height: 29px; padding: 3px 0; border: 0; border-bottom: 1px solid #d8dee6; border-radius: 0; background: transparent; color: #374151; font-family: inherit; font-size: 14px; line-height: 21px; font-weight: 400; }
+.company-dialog.invoice-company-data-onboarding input:not([type="file"]) { min-height: 29px; padding: 3px 0; border: 0; border-bottom: 1px solid #d8dee6; border-radius: 0; background: transparent; color: #374151; font-family: inherit; font-size: 14px; line-height: 21px; font-weight: 400; }
+.company-dialog.invoice-company-data-onboarding .field-row { gap: 10px; }
+.company-dialog.invoice-company-data-onboarding .field-row label { display: grid; grid-template-columns: minmax(0,1fr); align-items: start; gap: 2px; font-size: 12px; line-height: 17px; }
+.company-dialog.invoice-company-data-onboarding .company-country-tax-row { grid-template-columns: 1fr; }
+.company-dialog.invoice-company-data-onboarding .company-country-tax-row label { grid-template-columns: 90px minmax(0,1fr); align-items: center; gap: 8px; font-size: 14px; line-height: 21px; }
+.company-dialog.invoice-company-data-onboarding .company-color-options { top: auto; bottom: calc(100% + 4px); }
+.company-dialog.invoice-company-data-onboarding .field-row label input,
+.company-dialog.invoice-company-data-onboarding .field-row label select { font-size: 14px; line-height: 21px; }
+.company-dialog.invoice-company-data-onboarding input:focus,
+.company-dialog.invoice-company-data-onboarding select:focus { border-bottom-color: #714b67; box-shadow: none; }
+.company-dialog.invoice-company-data-onboarding .dialog-foot { padding: 15.5px; }
+.company-dialog.invoice-company-data-onboarding .dialog-foot .button { min-height: 33px; padding: 5px 10px; border-radius: 4px; font-size: 14px; line-height: 21px; font-weight: 500; }
+@media (max-width: 720px) {
+    .invoice-onboarding { padding: 18px 10px 14px; }
+    .invoice-onboarding-steps { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 18px 8px; }
+    .invoice-onboarding-steps::before { display: none; }
+    .invoice-onboarding-step { padding: 0 4px; }
+    .invoice-onboarding-step p { min-height: 37px; }
+    .company-dialog.invoice-company-data-onboarding { inset: 8px 8px auto; width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
+    .company-dialog.invoice-company-data-onboarding form { max-height: calc(100dvh - 18px); }
+    .company-dialog.invoice-company-data-onboarding .two-col { grid-template-columns: 1fr; gap: 16px; }
+}
+@media (max-width: 420px) {
+    .invoice-onboarding-steps { grid-template-columns: 1fr; gap: 16px; }
+    .invoice-onboarding-step p { min-height: 0; }
+    .company-dialog.invoice-company-data-onboarding .company-hero { grid-template-columns: minmax(0,1fr) 76px; padding-inline: 12px; }
+    .company-dialog.invoice-company-data-onboarding .company-hero > .company-logo-control { width: 74px; }
+    .company-dialog.invoice-company-data-onboarding .company-logo-control .avatar-building,
+    .company-dialog.invoice-company-data-onboarding .company-logo-preview { width: 64px; height: 64px; }
+    .company-dialog.invoice-company-data-onboarding .company-hero .hero-name input { font-size: 25px; line-height: 30px; }
+}
 .user-access-dialog.is-own-preferences .record-hero { grid-template-columns: 144px minmax(0, 1fr); gap: 16px; padding: 10px 16px 14px; }
 #user-access-form.is-own-profile .hero-name { font-size: 0; }
 #user-access-form.is-own-profile .hero-name input { height: auto; min-height: 36px; padding: 0; border: 0; border-radius: 0; box-shadow: none; color: #212529; font-size: 30px; line-height: 36px; }

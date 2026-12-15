@@ -1,0 +1,1703 @@
+diff --git a/PROGRESS.md b/PROGRESS.md
+index 02b55fe..0444b92 100644
+--- a/PROGRESS.md
++++ b/PROGRESS.md
+@@ -207,3 +207,25 @@ The configured local PHP application currently requires sign-in, and the project
+ - Verification by browser: local Customer Invoices showed all four onboarding steps and the reference columns; Company Data, Customize, Create Invoice and Activate Stripe routes were exercised; the unsaved draft invoice was discarded. Local PO0010 was reloaded after the fix and displayed 44,978.00, 44,978 Taka in words, and the missing-lines warning. Create Bill remained disabled and Receipt count remained 0. No receipt, invoice, bill or payment was posted.
+ - Verification by command: `node --check app.js` passed; `git diff --check -- app.js theme.css index.html` passed (only line-ending notices). Browser-local invoice register has 0 rows; populated invoice aggregate behavior is code-reviewed, not verified against local transaction rows.
+ - Remaining blocker: PO0010 has a header total but no saved product lines, so receiving stock and creating a vendor bill/AP entry safely cannot proceed from that source order. Do not create lines or alter its value without the authorized original order details. The complete Purchase → Receipt → Vendor Bill/AP → Sales → Delivery → Customer Invoice/AR → payment cycle is still not end-to-end verified against a populated dataset. This root prototype is browser-localStorage, not the separately located PHP/MySQL app.
++
++## Checkpoint — Invoice setup steps and draft print preview audit (2026-12-13)
++
++- Scope: root prototype at `http://localhost/odoo` only. Updated the four-step customer invoice onboarding and the shared Company Data / Documents Layout page, plus the draft print preview. `app.js`, `theme.css`, and `index.html` are the only changed code files for this checkpoint. No PHP/MySQL files or database records were changed.
++- Onboarding follows the supplied order and copy: Company Data / “Let's start!”, Documents Layout / “Customize”, Create Invoice, and Online Payments / “Activate Stripe”. The icons are original inline SVG illustrations (no Odoo logo/source assets copied). A connecting line animates into view; the step cards scale from 0.86 to 1 with staggered timing. Reduced-motion settings disable these animations. The local register has zero invoices, so it correctly shows “Create Invoice”; “First invoice sent!” is driven by a real sent/posted invoice status and is not fabricated.
++- “Let's start!” opens the shared Company Data editor. Its logo, name, address, phone/mobile, email/domain, website, tax/company identifiers, footer and color map into the existing active company profile and shared Sales/Purchase document header. The base currency is read-only here to avoid changing the accounting currency; it is managed from Company Profile. Documents Layout includes Light/Boxed/Bold/Striped, seven selectable font names, primary/text colors, Blank/Geometric/Custom backgrounds, tagline/details, A4/US Letter, and the existing PDF template library. QR Codes Page is explicitly disabled because QR generation is not connected.
++- Company/background image uploads accept PNG/JPG/WebP up to 5 MB and are resized to at most 480 px (logo) or 1600 px (background), then stored as WebP. PDF templates accept PDF files up to 10 MB and use browser IndexedDB. Existing template files are: Customer Invoice EN 155,570 B; Customer Invoice BN 131,508 B; Purchase Invoice EN 155,918 B; Delivery Challan EN 105,551 B. Purchase Invoice BN and Delivery Challan BN have no uploaded file. There are no bundled WOFF/TTF font files; the chosen family falls back to Arial if the operating system does not provide it. The existing `company-header.png` contains fixed company name/address text as well as a logo, so it is not used as a dynamic logo (doing so would leave stale embedded company details); the Company Logo field accepts a standalone image.
++- Draft Preview uses an existing draft invoice when present; otherwise it creates an in-memory sample preview (`INV/DRAFT-PREVIEW`, zero totals, “PROFORMA · DRAFT INVOICE”) and does not save an invoice. Print preview shows company header, invoice metadata, customer block, account summary, line table, amount-in-words, due/outstanding status and signature block. Print/Save PDF was not activated.
++- Fixed the discovered duplicate-country display when a legacy address ends with the same country selected in Country; the preview now shows “Dhaka” and “Bangladesh” once each. Company profile fallback now updates only the matching active company (or the only company if there is exactly one), preventing an unrelated first registry row from being modified.
++- Browser verification: local Invoice register displayed all four steps and the empty state; “Let's start!” opened the editor; Draft Print Preview opened the DRAFT modal and closed cleanly. Browser console reported zero errors. At 390 px, onboarding stacks to one column, the layout editor is one column, and document/body width stayed at 375 CSS px with no page-level horizontal overflow. Step and track animations were present in computed styles. No invoice, company settings, logo or background was saved/changed during verification.
++- Command verification: `node --check app.js` passed; `git diff --check -- app.js theme.css index.html` passed with only the repository's LF/CRLF notices. No project test suite was run. Successful Save/Reload persistence was not exercised because the page is connected to the active local business profile and no isolated test company/database is available; this remains UNVERIFIED by running.
++- Runbot note: the signed-in Runbot customer-invoice register currently has 21 invoices and does not display the setup strip; the provided screenshots were used for the onboarding visual reference. Its Review menu contains Journal Items/Audit items; bank reconciliation is under Accounting → Reconcile, and no item named “Bank Review” is present. This invoice setup checkpoint does not modify or claim completion of a separate Bank Review audit.
++
++## Checkpoint — Inventory-linked Invoice Company Data modal (2026-12-13)
++
++- Scope: root prototype `C:\xampp\htdocs\odoo`, Customer Invoices → Company Data onboarding step, the target area exposed through Inventory’s Invoice Settings link. Other modules and document-layout controls were not changed in this checkpoint.
++- Fixed the “Let's start!” action: it now opens the screenshot-shaped “Set your company data” modal instead of sending the user to the full Invoice Layout page. The dialog has Company Name + logo, General Information / Branches tabs, the shown address/tax/LEI/company ID/currency fields, and contact/website/domain/color fields, with Save and Discard.
++- Save uses the existing company-profile synchronization path and persists the shared company data plus invoice/Sales document header values. Logo upload uses the existing image validation/resizing. Branches tab lists stored branches and its Add a line action reuses the existing branch form. Currency remains the local base code `BDT`; the Runbot example displays `USD` (code, not a `$` amount), so no symbol was added to this code field.
++- Visual comparison against the user screenshot: 978 px dialog width, compact company identity row, 90 px logo box, tab sizing, two-column field order, Roboto/Segoe UI typography, teal input rules and existing purple action styling. Adjusted the identity/address spacing and modal bottom spacing after the browser screenshot review. A responsive single-column field layout remains active below 680 px.
++- Browser verification on localhost: invoice-register “Let's start!” opened the modal; visible field names/order, BDT code, General Information and Branches tabs, and Add a line were present. Save closed the modal and showed “Company data saved and synchronized with invoice documents.” After page reload the company name/address/currency and other fields reappeared. Discard closed without applying additional edits. Save was performed with the existing unchanged local company values; no test values or logos were introduced.
++- Runbot was inspected read-only. The signed-in register contained 21 invoices and no setup strip, so exact field labels/layout were compared to the supplied Runbot screenshot; its example currency remains USD and its business values were not copied.
++- Verification commands: `node --check app.js` passed; `git diff --check` passed (Git emitted only line-ending notices). Browser visual state and persistence after reload were checked. No accounting amounts, invoice records, database schema, or other modules were altered.
+diff --git a/app.js b/app.js
+index 85b276f..219d0ca 100644
+--- a/app.js
++++ b/app.js
+@@ -10429,12 +10429,87 @@ function sharedDocumentMoney(value) {
+   return new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(value || 0));
+ }
+ 
++function invoiceDocumentPrintSettings(layout = state.invoiceLayout || {}) {
++  const color = (value, fallback) => /^#[0-9a-f]{6}$/i.test(String(value || "")) ? String(value) : fallback;
++  const fonts = {
++    lato: 'Lato, Arial, sans-serif',
++    roboto: 'Roboto, Arial, sans-serif',
++    "open-sans": '"Open Sans", Arial, sans-serif',
++    montserrat: 'Montserrat, Arial, sans-serif',
++    oswald: 'Oswald, Arial, sans-serif',
++    raleway: 'Raleway, Arial, sans-serif',
++    tajawal: 'Tajawal, Arial, sans-serif',
++    arial: 'Arial, Helvetica, sans-serif',
++  };
++  const allowedLayouts = ["light", "boxed", "bold", "striped"];
++  const allowedBackgrounds = ["blank", "geometric", "custom"];
++  const allowedPaperFormats = ["A4", "Letter"];
++  const fontKey = String(layout.fontFamily || "lato").toLowerCase();
++  const backgroundKey = String(layout.backgroundStyle || "blank").toLowerCase();
++  const backgroundImage = /^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(String(layout.backgroundImage || "")) ? String(layout.backgroundImage) : "";
++  const companyLogo = /^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/=]+$/i.test(String(layout.companyLogo || "")) ? String(layout.companyLogo) : "";
++  return {
++    layout: allowedLayouts.includes(String(layout.documentStyle || "").toLowerCase()) ? String(layout.documentStyle).toLowerCase() : "light",
++    fontFamily: fonts[fontKey] ? fontKey : "lato",
++    fontStack: fonts[fontKey] || fonts.lato,
++    primaryColor: color(layout.primaryColor, "#555555"),
++    secondaryColor: color(layout.secondaryColor, "#000000"),
++    background: allowedBackgrounds.includes(backgroundKey) ? backgroundKey : "blank",
++    backgroundImage,
++    paperFormat: allowedPaperFormats.includes(String(layout.paperFormat || "")) ? String(layout.paperFormat) : "Letter",
++    companyLogo,
++  };
++}
++
++function invoiceDocumentPrintStyle(settings = invoiceDocumentPrintSettings()) {
++  return `--invoice-document-primary:${settings.primaryColor};--invoice-document-ink:${settings.secondaryColor};--invoice-document-font:${settings.fontStack};`;
++}
++
++function setInvoicePrintPageFormat(format = invoiceDocumentPrintSettings().paperFormat) {
++  const pageFormat = format === "A4" ? "A4" : "Letter";
++  let style = document.getElementById("invoice-document-print-page-format");
++  if (!style) {
++    style = document.createElement("style");
++    style.id = "invoice-document-print-page-format";
++    document.head.append(style);
++  }
++  style.textContent = `@media print { @page { size: ${pageFormat}; margin: 0; } }`;
++}
++
++function invoiceCompanyDocumentAddress(layout = state.invoiceLayout || {}) {
++  const countryValue = String(layout.country || state.settings?.country || "");
++  const country = companyProfileCountryNames[countryValue] || countryValue;
++  const normalizePart = (value) => String(value || "").trim().toLocaleLowerCase().replace(/[.,]/g, "").replace(/\s+/g, " ");
++  const legacyAddress = String(layout.street || layout.address || "").trim();
++  const legacyParts = legacyAddress.split(/[\n,]+/).map((part) => part.trim()).filter(Boolean);
++  if (legacyParts.length && normalizePart(legacyParts[legacyParts.length - 1]) === normalizePart(country)) legacyParts.pop();
++  const addressParts = [legacyParts.join("\n"), layout.street2, layout.city, [layout.region, layout.zip].filter(Boolean).join(" "), country]
++    .filter((part) => String(part || "").trim());
++  const addressWithoutCountry = [legacyParts.join("\n"), layout.street2, layout.city, layout.region, layout.zip]
++    .some((part) => String(part || "").trim());
++  if (!addressWithoutCountry && !layout.address) return "House: Khalishpur BIDC Road\n43, Road 4\nPost Office: Khulna\nPS: Khalishpur";
++  if (!addressWithoutCountry && !legacyParts.length) return country || "Address not provided";
++  return addressParts.length ? addressParts.join("\n") : "House: Khalishpur BIDC Road\n43, Road 4\nPost Office: Khulna\nPS: Khalishpur";
++}
++
++function invoiceLayoutDraftPreviewData() {
++  const draft = (state.invoices || []).find((invoice) => invoice.kind === "out_invoice" && invoice.status === "Draft");
++  if (draft) return { ...draft, invoiceRecord: draft, title: "Draft Invoice · Print Preview" };
++  const date = inputLocalDate();
++  return {
++    kind: "out_invoice", status: "Draft", ref: `${state.invoiceLayout.invoicePrefix || "INV"}/DRAFT-PREVIEW`,
++    partner: "Sample customer", invoiceDate: date, dueDate: "", lines: [], taxExcluded: 0, taxAmount: 0, total: 0,
++    currency: "BDT", invoiceRecord: { status: "Draft", kind: "out_invoice", amountDue: 0, total: 0 }, title: "Draft Invoice · Print Preview",
++  };
++}
++
+ function isSharedDocumentSpecialLine(line) {
+   return line?.type === "section" || line?.type === "note";
+ }
+ 
+-function renderSharedBusinessDocument(documentData, compact = false) {
+-  const layout = state.invoiceLayout || {};
++function renderSharedBusinessDocument(documentData, compact = false, layoutOverride = null) {
++  const layout = layoutOverride || state.invoiceLayout || {};
++  const printSettings = invoiceDocumentPrintSettings(layout);
+   const partner = String(documentData.partner || "").trim();
+   const supplier = documentData.supplier === true;
+   const contact = sharedDocumentContact(partner, documentData.contactId, supplier);
+@@ -10472,8 +10547,14 @@ function renderSharedBusinessDocument(documentData, compact = false) {
+   }).join("");
+   const summary = (label, amount, strong = false) => `<div class="shared-print-summary-row ${strong ? "is-strong" : ""}"><span>${label}</span><strong>${sharedDocumentMoney(amount)}</strong></div>`;
+   const companyName = layout.companyName || state.settings.companyName || "SF Enterprise";
+-  const companyAddress = layout.address || "House: Khalishpur BIDC Road\n43, Road 4\nPost Office: Khulna\nPS: Khalishpur";
++  const companyAddress = invoiceCompanyDocumentAddress(layout);
+   const companyPhone = layout.phone || "01711328469";
++  const companyMobile = layout.mobile || "";
++  const companyWebsite = layout.website || "";
++  const companyEmailDomain = layout.emailDomain || "";
++  const companyDetails = String(layout.companyDetails || "").trim();
++  const companyTagline = String(layout.tagline || "").trim();
++  const footerText = String(layout.footerNote || layout.documentFooter || "").trim();
+   const refLabel = supplier ? (documentData.kind === "in_invoice" ? "Vendor Bill No." : "Purchase Order No.") : (documentData.kind === "out_invoice" ? "Invoice No." : documentData.kind === "out_order" ? "Sales Order No." : "Quotation No.");
+   const partyLabel = supplier ? "Supplier:" : "Customer:";
+   const destination = documentData.destination || documentData.deliveryAddress || documentData.address || "Same as billing address";
+@@ -10481,21 +10562,28 @@ function renderSharedBusinessDocument(documentData, compact = false) {
+   const rawWords = String(salesAmountInWords(currentTotal) || "zero taka only");
+   const wordsWithoutCurrency = rawWords.replace(/^minus /i, "").replace(/ taka(?= and | only)/i, "");
+   const words = `${rawWords.startsWith("minus ") ? "Minus " : ""}Taka ${wordsWithoutCurrency}`;
+-  const paymentStatus = documentData.invoiceRecord ? invoiceDisplayStatus(documentData.invoiceRecord).toUpperCase() : "UNPAID";
++  const isDraftInvoice = documentData.kind === "out_invoice" && (documentData.status === "Draft" || documentData.invoiceRecord?.status === "Draft");
++  const paymentStatus = isDraftInvoice ? "DRAFT" : documentData.invoiceRecord ? invoiceDisplayStatus(documentData.invoiceRecord).toUpperCase() : "UNPAID";
++  const backgroundMarkup = printSettings.background === "custom" && printSettings.backgroundImage
++    ? `<div class="shared-print-background" aria-hidden="true"><img src="${printSettings.backgroundImage}" alt=""></div>`
++    : `<div class="shared-print-background" aria-hidden="true"></div>`;
+   const dueDateValue = String(due || "").trim();
+   const displayDueDate = !dueDateValue || dueDateValue === "—" ? "—" : invoiceDateText(dueDateValue.slice(0, 10));
+-  return `<article class="shared-print-document ${compact ? "is-compact" : ""}">
+-    <header class="shared-print-header"><section class="shared-print-company"><h1>${escapeHtml(companyName)}</h1><div>${escapeHtml(companyAddress).split(/\r?\n/).map((part) => `<span>${escapeHtml(part)}</span>`).join("")}</div><span>${escapeHtml(layout.phone || companyPhone)}</span>${layout.email ? `<span>${escapeHtml(layout.email)}</span>` : ""}${layout.bin ? `<span>BIN: ${escapeHtml(layout.bin)}</span>` : ""}</section><dl class="shared-print-meta"><div><dt>${refLabel}</dt><dd>${escapeHtml(documentData.ref || "Draft")}</dd></div><div><dt>${supplier ? "Supplier Ref. No." : "Customer Ref. No."}</dt><dd>${escapeHtml(documentData.partnerRef || "—")}</dd></div><div><dt>Date of Issue</dt><dd>${escapeHtml(invoiceDateText(issueDate))}</dd></div><div><dt>Issue Time</dt><dd>${escapeHtml(documentData.issueTime || issueTime)}</dd></div><div><dt>Issued By</dt><dd>${escapeHtml(documentData.issuedBy || state.userProfile?.name || "—")}</dd></div><div><dt>Due Date</dt><dd>${escapeHtml(displayDueDate)}</dd></div></dl></header>
++  return `<article class="shared-print-document ${compact ? "is-compact" : ""} is-${printSettings.layout}" data-paper-format="${printSettings.paperFormat}" data-layout-background="${printSettings.background}" style="${invoiceDocumentPrintStyle(printSettings)}">
++    ${backgroundMarkup}
++    <header class="shared-print-header"><section class="shared-print-company"><div class="shared-print-company-brand">${printSettings.companyLogo ? `<img class="shared-print-company-logo" src="${printSettings.companyLogo}" alt="${escapeHtml(companyName)} logo">` : ""}<div class="shared-print-company-heading"><h1>${escapeHtml(companyName)}</h1>${companyTagline ? `<span class="shared-print-tagline">${escapeHtml(companyTagline)}</span>` : ""}</div></div><div>${escapeHtml(companyAddress).split(/\r?\n/).map((part) => `<span>${escapeHtml(part)}</span>`).join("")}</div>${companyDetails ? `<div class="shared-print-company-details">${escapeHtml(companyDetails).split(/\r?\n/).map((part) => `<span>${escapeHtml(part)}</span>`).join("")}</div>` : ""}<span>${escapeHtml(layout.phone || companyPhone)}</span>${companyMobile ? `<span>Mobile: ${escapeHtml(companyMobile)}</span>` : ""}${layout.email ? `<span>${escapeHtml(layout.email)}</span>` : ""}${companyEmailDomain ? `<span>Email Domain: ${escapeHtml(companyEmailDomain)}</span>` : ""}${companyWebsite ? `<span>${escapeHtml(companyWebsite)}</span>` : ""}${layout.bin ? `<span>BIN: ${escapeHtml(layout.bin)}</span>` : ""}${layout.lei ? `<span>LEI: ${escapeHtml(layout.lei)}</span>` : ""}${layout.companyIdNumber || layout.companyId ? `<span>Company ID: ${escapeHtml(layout.companyIdNumber || layout.companyId)}</span>` : ""}</section><dl class="shared-print-meta"><div><dt>${refLabel}</dt><dd>${escapeHtml(documentData.ref || "Draft")}</dd></div><div><dt>${supplier ? "Supplier Ref. No." : "Customer Ref. No."}</dt><dd>${escapeHtml(documentData.partnerRef || "—")}</dd></div><div><dt>Date of Issue</dt><dd>${escapeHtml(invoiceDateText(issueDate))}</dd></div><div><dt>Issue Time</dt><dd>${escapeHtml(documentData.issueTime || issueTime)}</dd></div><div><dt>Issued By</dt><dd>${escapeHtml(documentData.issuedBy || state.userProfile?.name || "—")}</dd></div><div><dt>Due Date</dt><dd>${escapeHtml(displayDueDate)}</dd></div></dl></header>
++    ${isDraftInvoice ? `<div class="shared-print-proforma">PROFORMA · DRAFT INVOICE</div>` : ""}
+     <section class="shared-print-parties"><div class="shared-print-party"><h2>${partyLabel}</h2><strong>${supplier ? "Supplier" : "Customer"}: ${escapeHtml(partner || (supplier ? "Supplier not selected" : "Customer not selected"))}</strong><span>Address: ${escapeHtml(address)}</span><span>${supplier ? "Destination of Supply" : "Delivery Address"}: ${escapeHtml(destination)}</span><span>Mobile Number: ${escapeHtml(phone)}</span><span>Receiver Name: ${escapeHtml(receiver)}</span><small>${supplier ? "Supplier" : "Customer"} ID: ${escapeHtml(contact.supplierId || contact.customerId || contact.id || "—")}</small></div><div class="shared-print-account"><h2>Account Summary:</h2>${summary("Previous Outstanding (+)", outstanding.previousOutstanding)}${summary("Payments (-)", outstanding.currentPayments)}${summary("Adjustments (-)", outstanding.currentAdjustment)}${summary("Current Charges (+)", currentCharges)}${summary("Total Outstanding", outstanding.totalOutstanding, true)}</div></section>
+     <table class="shared-print-table"><colgroup><col class="col-sl"><col class="col-description"><col class="col-cp"><col class="col-price"><col class="col-supply"><col class="col-qty"><col class="col-amount"></colgroup><thead><tr><th>SL</th><th>Product Description</th><th>CP</th><th>Unit Price (Tk)</th><th>Supply</th><th>Qty</th><th>Amount (Tk)</th></tr></thead><tbody>${rows || `<tr><td colspan="7" class="shared-print-empty">No products added</td></tr>`}<tr class="shared-print-words"><td colspan="7">Amount in words: ${escapeHtml(words)}</td></tr></tbody></table>
+     <section class="shared-print-balance"><strong>Amount Due: BDT ${sharedDocumentMoney(outstanding.currentDue)}</strong><strong>Current outstanding: BDT ${sharedDocumentMoney(outstanding.totalOutstanding)}</strong><span>Payment status: ${escapeHtml(paymentStatus)}</span></section>
+-    ${documentData.terms ? `<p class="shared-print-terms">${escapeHtml(documentData.terms)}</p>` : ""}
++    ${documentData.terms ? `<p class="shared-print-terms">${escapeHtml(documentData.terms)}</p>` : ""}${footerText ? `<p class="shared-print-footer">${escapeHtml(footerText)}</p>` : ""}
+     <footer class="shared-print-signatures"><div><span></span><strong>Issued By</strong><small>${escapeHtml(documentData.issuedBy || state.userProfile?.name || "")}</small></div><div><span></span><strong>Customer Received</strong><small>${escapeHtml(receiver === "—" ? "" : receiver)}</small></div><em>Page 1 of 1</em></footer>
+   </article>`;
+ }
+ 
+-function openSharedBusinessDocumentPreview(documentData, { autoPrint = false, backLabel = "Back" } = {}) {
+-  const preview = renderSharedBusinessDocument(documentData);
++function openSharedBusinessDocumentPreview(documentData, { autoPrint = false, backLabel = "Back", layoutOverride = null } = {}) {
++  setInvoicePrintPageFormat(invoiceDocumentPrintSettings(layoutOverride || state.invoiceLayout).paperFormat);
++  const preview = renderSharedBusinessDocument(documentData, false, layoutOverride);
+   openModal(`<header class="modal-header"><div><h2>${escapeHtml(documentData.title || "Document Preview")}</h2><p>Shared Sales · Purchase · Invoice document layout</p></div><button class="modal-close" type="button" data-action="close-modal">×</button></header><div class="modal-body sales-preview-body shared-document-preview-body">${preview}</div><footer class="modal-footer"><button type="button" class="action-button secondary" data-action="close-modal">${escapeHtml(backLabel)}</button><button type="button" class="action-button" data-action="print-shared-document">Print / Save PDF</button></footer>`);
+   if (autoPrint) window.setTimeout(() => window.print(), 150);
+ }
+@@ -11574,7 +11662,7 @@ function openCreditNoteAccountCreate(context = "line", index = 0) {
+   modalRoot.querySelector(".modal-card")?.classList.add("credit-account-create-modal");
+ }
+ 
+-function renderInvoiceHeaderPreview(invoice, compact = false) {
++function renderInvoiceHeaderPreview(invoice, compact = false, layoutOverride = null) {
+   const supplier = String(invoice.kind || "").startsWith("in_");
+   const lines = (invoice.lines || []).map((line) => ({
+     ...line,
+@@ -11587,7 +11675,7 @@ function renderInvoiceHeaderPreview(invoice, compact = false) {
+     issueDate: invoice.invoiceDate, dueDate: invoice.dueDate, issuedBy: invoice.issuedBy || state.userProfile?.name,
+     createdAt: invoice.createdAt, lines, taxExcluded: invoice.taxExcluded || 0, taxAmount: invoice.taxAmount || 0,
+     total: invoice.total || 0, invoiceRecord: invoice,
+-  }, compact);
++  }, compact, layoutOverride);
+ }
+ 
+ function createInvoiceFromSaleOrder(order, options = {}) {
+@@ -14364,11 +14452,11 @@ function companyProfileFieldsMarkup(profile, options = {}) {
+   </div>`;
+ }
+ 
+-function companyLogoUploadMarkup(logo, inputId, previewAttribute = "data-company-logo-preview") {
++function companyLogoUploadMarkup(logo, inputId, previewAttribute = "data-company-logo-preview", uploadAttribute = "") {
+   const preview = logo
+     ? `<img src="${escapeHtml(logo)}" alt="Company logo">`
+     : '<span class="settings-company-logo-placeholder"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6.1 5.2 7.2 3.7h5.6l1.1 1.5h2.6c.8 0 1.4.6 1.4 1.4v8.2c0 .8-.6 1.4-1.4 1.4H3.5c-.8 0-1.4-.6-1.4-1.4V6.6c0-.8.6-1.4 1.4-1.4h2.6Z" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/><circle cx="10" cy="10.5" r="3" fill="none" stroke="currentColor" stroke-width="1.45"/></svg><span>Your logo</span></span>';
+-  return `<label class="settings-company-logo-control" for="${escapeHtml(inputId)}" title="Upload company logo"><span class="settings-company-logo-preview" ${previewAttribute}>${preview}</span></label><input id="${escapeHtml(inputId)}" type="file" accept="image/png,image/jpeg,image/webp" hidden>`;
++  return `<label class="settings-company-logo-control" for="${escapeHtml(inputId)}" title="Upload company logo"><span class="settings-company-logo-preview" ${previewAttribute}>${preview}</span></label><input id="${escapeHtml(inputId)}" type="file" accept="image/png,image/jpeg,image/webp" ${inputId === "invoice-company-data-logo-upload" ? "data-invoice-layout-logo-upload" : ""} ${uploadAttribute} hidden>`;
+ }
+ 
+ function openCompanyBranchCreateModal(parentCompanyId) {
+@@ -16973,16 +17061,16 @@ function customerInvoiceOnboarding() {
+   const sent = state.invoices.some((invoice) => invoice.kind === "out_invoice" && ["Sent", "Posted", "Partial", "Paid", "Overdue"].includes(invoiceDisplayStatus(invoice)));
+   const completedIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>';
+   const icons = [
+-    '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 40V10h18l10 10v20H10Z"/><path d="M28 10v11h10M16 27h16M16 33h16"/><circle cx="17" cy="17" r="2"/></svg>',
+-    '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M11 8h20l8 8v24H11z"/><path d="M31 8v9h8M17 23h16M17 29h16M17 35h10"/><path d="m31 31 3 3 6-7"/></svg>',
+-    '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M14 7h16l8 8v26H14z"/><path d="M30 7v10h8M20 25h12M20 31h7"/><path d="m25 37 4 4 9-10"/></svg>',
+-    '<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="12" width="36" height="24" rx="3"/><path d="M7 20h34M13 29h10M31 29h5"/><circle cx="33" cy="29" r="1"/></svg>',
++    '<svg viewBox="0 0 64 72" aria-hidden="true"><path d="M17 9.5h25l10 10v40H17z" fill="#fff" stroke="#435987" stroke-width="1.45"/><path d="M42 9.5v11h10" fill="#edf3fb" stroke="#435987" stroke-width="1.35"/><path d="M23 28h20M23 34h15" fill="none" stroke="#8fa4c2" stroke-width="1.35" stroke-linecap="round"/><circle cx="31.5" cy="47" r="8.3" fill="#eaf2ff" stroke="#435987" stroke-width="1.3"/><path d="M33.4 43.8c-.6-.5-1.3-.8-2.2-.8-1.4 0-2.5.8-2.5 1.9 0 2.8 5.1 1.4 5.1 4.2 0 1.2-1.2 2-2.7 2-.9 0-1.8-.3-2.6-1" fill="none" stroke="#465c91" stroke-width="1.25" stroke-linecap="round"/><path d="M31.5 41.7v11" stroke="#465c91" stroke-width="1.05"/><path d="m43 54 7-7 3 3-7 7-4 1z" fill="#edb85c" stroke="#435987" stroke-width="1.1" stroke-linejoin="round"/><path d="m43 54 3 3" stroke="#435987" stroke-width="1"/></svg>',
++    '<svg viewBox="0 0 64 72" aria-hidden="true"><path d="M14 10h27l9 9v43H14z" fill="#fff" stroke="#435987" stroke-width="1.45"/><path d="M41 10v10h9" fill="#edf3fb" stroke="#435987" stroke-width="1.3"/><path d="M21 28.5h21M21 35h21M21 41.5h12" fill="none" stroke="#8fa4c2" stroke-width="1.3" stroke-linecap="round"/><path d="m19 28 1.7 1.8 3.4-4" fill="none" stroke="#465c91" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="m19 34.5 1.7 1.8 3.4-4" fill="none" stroke="#465c91" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="m42 42 8-8 3.4 3.4-8 8-4.4 1z" fill="#f2c66d" stroke="#435987" stroke-width="1.2" stroke-linejoin="round"/><path d="m49.6 34.4 3.4 3.4" stroke="#435987" stroke-width="1.1"/></svg>',
++    '<svg viewBox="0 0 64 72" aria-hidden="true"><path d="M16 8.5h27l9 9v45H16z" fill="#fff" stroke="#435987" stroke-width="1.45"/><path d="M43 8.5v10h9" fill="#edf3fb" stroke="#435987" stroke-width="1.3"/><path d="m22 28 2.3 2.3 4.2-5" fill="none" stroke="#465c91" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M32 28h13M22 39l2.3 2.3 4.2-5M32 39h13M22 50l2.3 2.3 4.2-5M32 50h13" fill="none" stroke="#8fa4c2" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 59h23" stroke="#435987" stroke-width="1.2" stroke-linecap="round"/></svg>',
++    '<svg viewBox="0 0 64 72" aria-hidden="true"><path d="m8 20 39-14 9 6-39 14z" fill="#fff" stroke="#435987" stroke-width="1.45" stroke-linejoin="round"/><path d="m8 20 39-14v35L8 55z" fill="#f7fbff" stroke="#435987" stroke-width="1.45" stroke-linejoin="round"/><path d="m47 6 9 6v35l-9-6z" fill="#d8e4f3" stroke="#435987" stroke-width="1.35" stroke-linejoin="round"/><path d="m11 24 33-12v7L11 31z" fill="#465b8c"/><path d="m15 40 12-4" stroke="#13a99a" stroke-width="2" stroke-linecap="round"/><circle cx="17" cy="48" r="2.8" fill="#f2b26a" stroke="#435987" stroke-width="1"/><path d="m31 35 12-4" stroke="#9db5d7" stroke-width="2" stroke-linecap="round"/></svg>',
+   ];
+   const steps = [
+-    { title: "Company Data", description: "Set your company's data for documents header/footer.", action: `<button type="button" class="invoice-onboarding-cta" data-module-page="invoice-document-layout">Let's start!</button>`, complete: Boolean(state.invoiceLayout.companyName && state.invoiceLayout.address) },
++    { title: "Company Data", description: "Set your company's data for documents header/footer.", action: `<button type="button" class="invoice-onboarding-cta" data-action="open-invoice-company-data">Let's start!</button>`, complete: Boolean(state.invoiceLayout.companyName && state.invoiceLayout.address) },
+     { title: "Documents Layout", description: "Customize the look of your documents.", action: `<button type="button" class="invoice-onboarding-cta" data-module-page="invoice-document-layout">Customize</button>`, complete: Boolean(state.invoiceLayout.companyName && state.invoiceLayout.address) },
+     { title: "Create Invoice", description: "Create your first invoice.", action: sent ? `<span class="invoice-onboarding-complete">${completedIcon} First invoice sent!</span>` : `<button type="button" class="invoice-onboarding-cta" data-action="new-record">Create Invoice</button>`, complete: sent },
+-    { title: "Online Payments", description: "Enable credit &amp; debit card payments supported by Stripe.", action: `<button type="button" class="invoice-onboarding-cta" data-module-page="invoice-online-payments">Activate Stripe</button><small class="invoice-onboarding-note">Review setup · Not connected</small>`, complete: Boolean(state.invoiceConfig?.onlinePaymentProvider === "stripe" && state.invoiceConfig?.onlinePaymentEnabled) },
++    { title: "Online Payments", description: "Enable credit &amp; debit card payments supported by Stripe.", action: `<button type="button" class="invoice-onboarding-cta" data-module-page="invoice-online-payments">Activate Stripe</button>`, complete: Boolean(state.invoiceConfig?.onlinePaymentProvider === "stripe" && state.invoiceConfig?.onlinePaymentEnabled) },
+   ];
+   return `<section class="customer-invoice-onboarding" aria-label="Invoice setup steps"><button class="invoice-onboarding-dismiss" type="button" data-action="dismiss-invoice-onboarding" aria-label="Hide invoice setup steps" title="Hide setup steps">×</button><div class="invoice-onboarding-track" aria-hidden="true"></div><div class="invoice-onboarding-grid">${steps.map((step, index) => `<article class="invoice-onboarding-step ${step.complete ? "is-complete" : ""}"><div class="invoice-onboarding-icon">${icons[index]}</div><h2>${escapeHtml(step.title)}</h2><p>${step.description}</p><div class="invoice-onboarding-action">${step.action}</div></article>`).join("")}</div></section>`;
+ }
+@@ -17885,11 +17973,290 @@ async function openDocumentTemplate(slotKey) {
+   }
+ }
+ 
++function invoiceCompanyLayoutProfile() {
++  const companies = Array.isArray(state.settings?.companies) ? state.settings.companies : [];
++  const companyName = String(state.settings?.companyName || "").trim().toLowerCase();
++  const activeCompany = companies.find((company) => String(company.name || "").trim().toLowerCase() === companyName) || (companies.length === 1 ? companies[0] : null);
++  const source = { ...companyProfileFromSettings(state.settings), ...(activeCompany || {}) };
++  const countryValue = String(source.countryCode || source.country || state.settings?.country || "BD");
++  const countryCode = companyProfileCountryCodes[countryValue] || (companyProfileCountryNames[countryValue] ? countryValue : "BD");
++  return {
++    ...source,
++    name: source.name || state.settings?.companyName || "",
++    tagline: source.tagline || state.settings?.companyTagline || "",
++    email: source.email || state.settings?.companyEmail || "",
++    phone: source.phone || state.settings?.companyPhone || "",
++    mobile: source.mobile || state.settings?.companyMobile || "",
++    street: source.street || state.settings?.companyStreet || "",
++    street2: source.street2 || state.settings?.companyStreet2 || "",
++    city: source.city || state.settings?.companyCity || "",
++    region: source.region || state.settings?.companyState || "",
++    zip: source.zip || state.settings?.companyZip || "",
++    countryCode,
++    country: companyProfileCountryNames[countryCode] || countryCode,
++    vat: source.vat || state.settings?.companyVat || "",
++    registry: source.registry || state.settings?.companyRegistry || "",
++    currency: source.currency || state.settings?.currency || "BDT",
++    emailDomain: source.emailDomain || state.settings?.companyEmailDomain || "",
++    website: source.website || state.settings?.companyWebsite || "",
++    color: source.color || state.settings?.companyColor || "#875a7b",
++    logo: source.logo || source.image || state.settings?.companyLogo || "",
++  };
++}
++
++function openInvoiceCompanyDataModal({ tab = "general" } = {}) {
++  const profile = invoiceCompanyLayoutProfile();
++  const rows = Array.isArray(state.settings?.companies) ? state.settings.companies : [];
++  const activeCompany = rows.find((company) => String(company.name || "").trim().toLowerCase() === String(profile.name || "").trim().toLowerCase()) || (rows.length === 1 ? rows[0] : null);
++  const companyId = activeCompany?.id || "main-company";
++  const branches = rows.filter((company) => String(company.parentCompanyId || "") === String(companyId));
++  const branchRows = branches.length
++    ? branches.map((branch) => `<tr><td>${escapeHtml(branch.name || "")}</td><td>${escapeHtml(branch.partnerName || "")}</td><td>${escapeHtml(branch.branchLabel || "")}</td></tr>`).join("")
++    : '<tr><td colspan="3" class="settings-company-empty-branches">No branches yet</td></tr>';
++  const countryOptions = [["", ""], ...companyProfileCountryChoices].map(([code, label]) => `<option value="${escapeHtml(code)}" ${String(profile.countryCode || "BD") === code ? "selected" : ""}>${escapeHtml(label)}</option>`).join("");
++  const textField = (label, name, value, type = "text", placeholder = "") => `<label class="settings-company-profile-row"><span>${label}</span><input name="${name}" type="${type}" value="${escapeHtml(value || "")}"${placeholder ? ` placeholder="${escapeHtml(placeholder)}"` : ""}></label>`;
++  const addressFields = `<div class="settings-company-address-row"><span>Address</span><div class="settings-company-address-inputs"><input name="street" type="text" value="${escapeHtml(profile.street || "")}" placeholder="Street..." aria-label="Street"><input name="street2" type="text" value="${escapeHtml(profile.street2 || "")}" placeholder="Street 2..." aria-label="Street 2"><div class="settings-company-address-locality"><input name="city" type="text" value="${escapeHtml(profile.city || "")}" placeholder="City" aria-label="City"><input name="region" type="text" value="${escapeHtml(profile.region || "")}" placeholder="State" aria-label="State"><input name="zip" type="text" value="${escapeHtml(profile.zip || "")}" placeholder="ZIP" aria-label="ZIP"></div><select name="country" aria-label="Country">${countryOptions}</select></div></div>`;
++  const logo = Object.prototype.hasOwnProperty.call(state.invoiceLayout || {}, "companyLogo") ? state.invoiceLayout.companyLogo : profile.logo;
++  state.companyProfileEditor = { companyId, isActive: true, isNew: false, returnSection: "invoice-company-data", profile: { ...profile, name: profile.name || state.settings.companyName, logo }, tab };
++  const form = `<header class="modal-header"><div><h2>Set your company data</h2></div><button class="modal-close" type="button" data-action="close-modal" aria-label="Close">×</button></header><form id="invoice-company-data-form"><div class="modal-body inventory-invoice-company-data-body"><div class="inventory-invoice-company-identity"><label class="settings-company-name-field"><span>Company Name</span><input name="companyName" type="text" value="${escapeHtml(profile.name || state.settings.companyName || "")}" required></label><div class="settings-company-record-logo">${companyLogoUploadMarkup(logo || "", "invoice-company-data-logo-upload", "data-invoice-company-logo-preview")}</div></div><input type="hidden" name="companyLogo" value="${escapeHtml(logo || "")}"><nav class="settings-company-record-tabs inventory-invoice-company-tabs" aria-label="Company sections"><button type="button" class="${tab === "general" ? "is-active" : ""}" data-invoice-company-tab="general">General Information</button><button type="button" class="${tab === "branches" ? "is-active" : ""}" data-invoice-company-tab="branches">Branches</button></nav><section class="settings-company-profile-panel inventory-invoice-company-panel" data-invoice-company-panel="general" ${tab !== "general" ? "hidden" : ""}><div class="settings-company-profile-fields inventory-invoice-company-fields"><div class="settings-company-address-fields">${addressFields}${textField('Tax ID <small title="Tax identification number">?</small>', "bin", state.invoiceLayout?.bin || profile.vat)}${textField("LEI", "lei", state.invoiceLayout?.lei || profile.lei)}${textField("Company ID", "companyIdNumber", state.invoiceLayout?.companyIdNumber || profile.registry)}<label class="settings-company-profile-row"><span>Currency</span><input name="currency" type="text" value="${escapeHtml(String(profile.currency || state.settings.currency || "BDT").split("·")[0].trim())}" readonly aria-label="Company currency"></label></div><div class="settings-company-contact-fields">${textField("Phone", "phone", profile.phone, "tel")}${textField("Mobile", "mobile", profile.mobile, "tel")}${textField("Email", "email", profile.email, "email")}${textField("Website", "website", profile.website, "url")}${textField("Email Domain", "emailDomain", profile.emailDomain)}<label class="settings-company-profile-row settings-company-color-row"><span>Color</span><input name="companyColor" type="color" value="${escapeHtml(profile.color || "#875a7b")}" aria-label="Company color"></label></div></div></section><section class="settings-company-profile-panel inventory-invoice-company-panel" data-invoice-company-panel="branches" ${tab === "branches" ? "" : "hidden"}><div class="settings-company-branches"><table><thead><tr><th>Company Name</th><th>Partner</th><th>Branches</th></tr></thead><tbody>${branchRows}</tbody><tfoot><tr><td colspan="3"><button type="button" class="text-action" data-action="add-invoice-company-branch">Add a line</button></td></tr></tfoot></table></div></section></div><footer class="modal-footer inventory-invoice-company-footer"><button class="action-button" type="submit">Save</button><button class="action-button secondary" type="button" data-action="close-modal">Discard</button></footer></form>`;
++  openModal(form);
++  modalRoot.querySelector(".modal-card")?.classList.add("inventory-invoice-company-data-modal");
++}
++
+ function renderInvoiceLayoutForm(fromSales = false) {
+-  const layout = state.invoiceLayout;
+-  return `<form id="invoice-layout-form"><section class="settings-section"><header>Shared company header</header><div class="settings-section-body sales-settings-grid"><div class="field"><label>Company / Trading Name</label><input name="companyName" value="${escapeHtml(layout.companyName || "")}" placeholder="Company name"></div><div class="field"><label>Invoice Number Prefix</label><input name="invoicePrefix" value="${escapeHtml(layout.invoicePrefix || "")}" placeholder="INV"></div><div class="field"><label>Contact Phone</label><input name="phone" value="${escapeHtml(layout.phone || "")}" placeholder="+880"></div><div class="field"><label>Business Email</label><input name="email" type="email" value="${escapeHtml(layout.email || "")}" placeholder="accounts@company.com"></div><div class="field wide"><label>Registered / Depot Address</label><textarea name="address" placeholder="Business address">${escapeHtml(layout.address || "")}</textarea></div><div class="field"><label>VAT / BIN (if registered)</label><input name="bin" value="${escapeHtml(layout.bin || "")}" placeholder="Enter verified BIN"></div><div class="field"><label>Print Currency</label><input value="Bangladeshi Taka · BDT · ৳" readonly></div><div class="field wide"><label>Standard Invoice Footer</label><textarea name="footerNote" placeholder="Payment, delivery, return, or bank details">${escapeHtml(layout.footerNote || "")}</textarea></div></div></section>${renderDocumentTemplateLibrary()}<section class="invoice-layout-preview"><span class="settings-eyebrow">LIVE PREVIEW · ENGLISH</span>${renderInvoiceHeaderPreview({ ref: `${layout.invoicePrefix || "INV"}/2026/0001`, partner: "Sample dealer", invoiceDate: inputLocalDate(), dueDate: "", lines: [], taxExcluded: 0, taxAmount: 0, total: 0 }, true)}</section><div class="sales-form-actions"><button class="action-button" type="submit">Save Shared Layout</button>${fromSales ? `<button class="action-button secondary" type="button" data-module-page="invoice-dashboard">Open Invoicing</button>` : ""}</div></form>`;
++  const layout = state.invoiceLayout || {};
++  const profile = invoiceCompanyLayoutProfile();
++  const printSettings = invoiceDocumentPrintSettings(layout);
++  const countryValue = String(layout.country || profile.countryCode || "BD");
++  const countryCode = companyProfileCountryCodes[countryValue] || (companyProfileCountryNames[countryValue] ? countryValue : profile.countryCode);
++  const currencyValue = String(layout.currency || profile.currency || "BDT").split("·")[0].trim();
++  const savedLogo = Object.prototype.hasOwnProperty.call(layout, "companyLogo") ? layout.companyLogo : profile.logo;
++  const logoSource = invoiceDocumentPrintSettings({ ...layout, companyLogo: savedLogo }).companyLogo;
++  const logoPreview = logoSource ? `<img src="${logoSource}" alt="Company logo">` : `<span class="invoice-document-logo-placeholder" aria-hidden="true">▧</span>`;
++  const previewLayout = {
++    ...layout,
++    companyName: layout.companyName || profile.name,
++    companyLogo: savedLogo,
++    street: layout.street || layout.address || profile.street,
++    street2: layout.street2 || profile.street2,
++    city: layout.city || profile.city,
++    region: layout.region || profile.region,
++    zip: layout.zip || profile.zip,
++    country: layout.country || profile.countryCode,
++    currency: layout.currency || profile.currency,
++    phone: layout.phone || profile.phone,
++    mobile: layout.mobile || profile.mobile,
++    email: layout.email || profile.email,
++    emailDomain: layout.emailDomain || profile.emailDomain,
++    website: layout.website || profile.website,
++    bin: layout.bin || profile.vat,
++    companyIdNumber: layout.companyIdNumber || layout.companyId || profile.registry,
++    companyColor: layout.companyColor || profile.color,
++    tagline: layout.tagline || profile.tagline,
++  };
++  const layoutChoices = [["light", "Light"], ["boxed", "Boxed"], ["bold", "Bold"], ["striped", "Striped"]];
++  const layoutRadios = layoutChoices.map(([value, label]) => `<label class="invoice-layout-choice"><input type="radio" name="documentStyle" value="${value}" ${printSettings.layout === value ? "checked" : ""} data-invoice-layout-live><span>${label}</span></label>`).join("");
++  const countryOptions = companyProfileCountryChoices.map(([code, label]) => `<option value="${escapeHtml(code)}" ${countryCode === code ? "selected" : ""}>${escapeHtml(label)}</option>`).join("");
++  const draft = invoiceLayoutDraftPreviewData();
++  return `<form id="invoice-layout-form">
++    <section class="settings-section">
++      <header>Company Data</header>
++      <div class="settings-section-body invoice-company-data-grid">
++        <div class="field invoice-company-logo-field"><label>Company Logo</label><div class="invoice-document-logo-control"><span class="invoice-document-logo-preview" data-invoice-company-logo-preview>${logoPreview}</span><div><strong>Printed company logo</strong><small>Shared by Sales, Purchase, and Invoicing documents.</small><div class="invoice-document-logo-actions"><label class="action-button secondary">${logoSource ? "Change Logo" : "Upload Logo"}<input type="file" accept="image/png,image/jpeg,image/webp" data-invoice-layout-logo-upload></label><button type="button" class="text-link" data-action="clear-invoice-layout-logo" ${logoSource ? "" : "disabled"}>Remove</button></div></div></div><input type="hidden" name="companyLogo" value="${escapeHtml(logoSource)}"></div>
++        <div class="field"><label>Company / Trading Name</label><input name="companyName" value="${escapeHtml(layout.companyName || profile.name)}" placeholder="Company name" required></div>
++        <div class="field"><label>Invoice Number Prefix</label><input name="invoicePrefix" value="${escapeHtml(layout.invoicePrefix || "INV")}" placeholder="INV"></div>
++        <div class="field"><label>Street</label><input name="street" value="${escapeHtml(layout.street || layout.address || profile.street)}" placeholder="Street address"></div>
++        <div class="field"><label>Street 2</label><input name="street2" value="${escapeHtml(layout.street2 || profile.street2)}" placeholder="Additional address"></div>
++        <div class="field"><label>City</label><input name="city" value="${escapeHtml(layout.city || profile.city)}" placeholder="City"></div>
++        <div class="field"><label>State</label><input name="region" value="${escapeHtml(layout.region || profile.region)}" placeholder="State"></div>
++        <div class="field"><label>ZIP</label><input name="zip" value="${escapeHtml(layout.zip || profile.zip)}" placeholder="ZIP / postal code"></div>
++        <div class="field"><label>Country</label><select name="country" data-invoice-layout-live>${countryOptions}</select></div>
++        <div class="field"><label>Tax ID / VAT / BIN</label><input name="bin" value="${escapeHtml(layout.bin || profile.vat)}" placeholder="Tax identification number"></div>
++        <div class="field"><label>LEI</label><input name="lei" value="${escapeHtml(layout.lei || "")}" placeholder="Legal Entity Identifier"></div>
++        <div class="field"><label>Company ID</label><input name="companyIdNumber" value="${escapeHtml(layout.companyIdNumber || layout.companyId || profile.registry)}" placeholder="Company registration ID"></div>
++        <div class="field"><label>Currency</label><input name="currency" value="${escapeHtml(currencyValue)}" readonly aria-label="Company currency"><small>Base currency is managed in the company profile; change it there before posting transactions.</small></div>
++        <div class="field"><label>Color</label><input type="color" name="companyColor" value="${escapeHtml(layout.companyColor || profile.color)}" aria-label="Company color"></div>
++        <div class="field"><label>Phone</label><input name="phone" type="tel" value="${escapeHtml(layout.phone || profile.phone)}" placeholder="+880"></div>
++        <div class="field"><label>Mobile</label><input name="mobile" type="tel" value="${escapeHtml(layout.mobile || profile.mobile)}" placeholder="+880"></div>
++        <div class="field"><label>Email</label><input name="email" type="email" value="${escapeHtml(layout.email || profile.email)}" placeholder="accounts@company.com"></div>
++        <div class="field"><label>Email Domain</label><input name="emailDomain" value="${escapeHtml(layout.emailDomain || profile.emailDomain)}" placeholder="company.com"></div>
++        <div class="field"><label>Website</label><input name="website" type="url" value="${escapeHtml(layout.website || profile.website)}" placeholder="https://example.com"></div>
++        <div class="field wide"><label>Standard Invoice Footer</label><textarea name="footerNote" placeholder="Payment, delivery, return, or bank details">${escapeHtml(layout.footerNote || layout.documentFooter || "")}</textarea></div>
++      </div>
++      <div class="invoice-company-branches-note"><span>Branch records use the existing shared company registry.</span><button type="button" class="text-link" data-action="open-invoice-company-branches">Manage Companies &amp; Branches</button></div>
++    </section>
++    <section class="settings-section invoice-document-style-section" id="invoice-document-layout-controls">
++      <header>Documents Layout</header>
++      <div class="settings-section-body invoice-document-style-grid">
++        <fieldset class="invoice-layout-radio-field"><legend>Layout</legend><div class="invoice-layout-choices">${layoutRadios}</div></fieldset>
++        <div class="field"><label for="invoice-document-font">Font</label><select id="invoice-document-font" name="fontFamily" data-invoice-layout-live><option value="lato" ${printSettings.fontFamily === "lato" ? "selected" : ""}>Lato</option><option value="roboto" ${printSettings.fontFamily === "roboto" ? "selected" : ""}>Roboto</option><option value="open-sans" ${printSettings.fontFamily === "open-sans" ? "selected" : ""}>Open Sans</option><option value="montserrat" ${printSettings.fontFamily === "montserrat" ? "selected" : ""}>Montserrat</option><option value="oswald" ${printSettings.fontFamily === "oswald" ? "selected" : ""}>Oswald</option><option value="raleway" ${printSettings.fontFamily === "raleway" ? "selected" : ""}>Raleway</option><option value="tajawal" ${printSettings.fontFamily === "tajawal" ? "selected" : ""}>Tajawal</option></select><small>Uses the selected font when it is available on this device, with an Arial fallback.</small></div>
++        <div class="field"><label>Colors</label><div class="invoice-document-colors"><label>Primary<input type="color" name="primaryColor" value="${printSettings.primaryColor}" data-invoice-layout-live></label><label>Text<input type="color" name="secondaryColor" value="${printSettings.secondaryColor}" data-invoice-layout-live></label></div></div>
++        <div class="field"><label for="invoice-document-background">Layout Background</label><select id="invoice-document-background" name="backgroundStyle" data-invoice-layout-live><option value="blank" ${printSettings.background === "blank" ? "selected" : ""}>Blank</option><option value="geometric" ${printSettings.background === "geometric" ? "selected" : ""}>Geometric</option><option value="custom" ${printSettings.background === "custom" ? "selected" : ""}>Custom</option></select><div class="invoice-background-upload-row"><label class="action-button secondary">${printSettings.backgroundImage ? "Replace Background" : "Upload Background"}<input type="file" accept="image/png,image/jpeg,image/webp" data-invoice-layout-background-upload></label><button type="button" class="text-link" data-action="clear-invoice-layout-background" ${printSettings.backgroundImage ? "" : "disabled"}>Remove</button><small>${printSettings.backgroundImage ? "Custom background ready" : "Upload an image to use Custom background."}</small></div><input type="hidden" name="backgroundImage" value="${escapeHtml(printSettings.backgroundImage)}"></div>
++        <div class="field"><label for="invoice-paper-format">Paper format</label><select id="invoice-paper-format" name="paperFormat" data-invoice-layout-live><option value="Letter" ${printSettings.paperFormat === "Letter" ? "selected" : ""}>US Letter</option><option value="A4" ${printSettings.paperFormat === "A4" ? "selected" : ""}>A4</option><option value="QR Codes Page" disabled>QR Codes Page · QR generation unavailable</option></select><small>QR Codes Page requires an invoice QR integration that is not connected in this project.</small></div>
++        <div class="field wide"><label>Company Tagline</label><textarea name="tagline">${escapeHtml(layout.tagline || profile.tagline)}</textarea></div>
++        <div class="field wide"><label>Company Details</label><textarea name="companyDetails" placeholder="Additional company details printed below the address">${escapeHtml(layout.companyDetails || "")}</textarea></div>
++      </div>
++    </section>
++    ${renderDocumentTemplateLibrary()}
++    <section class="invoice-layout-preview"><span class="settings-eyebrow">LIVE PREVIEW · DRAFT INVOICE</span>${renderInvoiceHeaderPreview(draft, true, previewLayout)}</section>
++    <div class="sales-form-actions"><button type="button" class="action-button secondary" data-action="preview-invoice-layout-draft">Preview Draft Print</button><button class="action-button" type="submit">Save Shared Layout</button>${fromSales ? `<button class="action-button secondary" type="button" data-module-page="invoice-dashboard">Open Invoicing</button>` : ""}</div>
++  </form>`;
++}
++function invoiceLayoutValuesFromForm(form) {
++  const values = { ...(state.invoiceLayout || {}), ...Object.fromEntries(new FormData(form).entries()) };
++  const rawCountry = String(values.country || "");
++  const countryCode = companyProfileCountryCodes[rawCountry] || (companyProfileCountryNames[rawCountry] ? rawCountry : "BD");
++  values.country = countryCode;
++  const addressCore = [values.street, values.street2, values.city, [values.region, values.zip].filter(Boolean).join(" ")]
++    .filter((part) => String(part || "").trim());
++  values.address = addressCore.length
++    ? [...addressCore, companyProfileCountryNames[countryCode] || countryCode].join("\n")
++    : String(state.invoiceLayout?.address || "");
++  return values;
++}
++
++function syncInvoiceCompanyProfile(layout = state.invoiceLayout || {}) {
++  const previousSettings = state.settings;
++  const previousCompanyName = String(state.settings?.companyName || "").trim().toLowerCase();
++  const companyRows = Array.isArray(state.settings?.companies) ? state.settings.companies : [];
++  const activeCompany = companyRows.find((company) => String(company.name || "").trim().toLowerCase() === previousCompanyName) || (companyRows.length === 1 ? companyRows[0] : null);
++  const rawCountry = String(layout.country || "BD");
++  const countryCode = companyProfileCountryCodes[rawCountry] || (companyProfileCountryNames[rawCountry] ? rawCountry : "BD");
++  const countryName = companyProfileCountryNames[countryCode] || countryCode;
++  const profile = {
++    ...companyProfileFromSettings(state.settings),
++    name: String(layout.companyName || "").trim(),
++    tagline: String(layout.tagline || "").trim(),
++    email: String(layout.email || "").trim(),
++    phone: String(layout.phone || "").trim(),
++    mobile: String(layout.mobile || "").trim(),
++    street: String(layout.street || "").trim(),
++    street2: String(layout.street2 || "").trim(),
++    city: String(layout.city || "").trim(),
++    region: String(layout.region || "").trim(),
++    zip: String(layout.zip || "").trim(),
++    country: countryCode,
++    currency: String(layout.currency || "BDT").trim(),
++    vat: String(layout.bin || "").trim(),
++    registry: String(layout.companyIdNumber || "").trim(),
++    lei: String(layout.lei || "").trim(),
++    emailDomain: String(layout.emailDomain || "").trim(),
++    color: String(layout.companyColor || "#875a7b"),
++    logo: String(layout.companyLogo || ""),
++    website: String(layout.website || "").trim(),
++  };
++  const nextSettings = { ...state.settings, ...companyProfileSettingsPatch(profile) };
++  if (activeCompany) {
++    const updatedCompany = {
++      ...activeCompany,
++      name: profile.name,
++      tagline: profile.tagline,
++      email: profile.email,
++      phone: profile.phone,
++      mobile: profile.mobile,
++      street: profile.street,
++      street2: profile.street2,
++      city: profile.city,
++      region: profile.region,
++      zip: profile.zip,
++      country: countryName,
++      countryCode,
++      currency: profile.currency,
++      vat: profile.vat,
++      registry: profile.registry,
++      lei: profile.lei,
++      emailDomain: profile.emailDomain,
++      color: profile.color,
++      logo: profile.logo,
++      website: profile.website,
++    };
++    nextSettings.companies = companyRows.map((company) => company === activeCompany || (activeCompany.id != null && String(company.id) === String(activeCompany.id)) ? updatedCompany : company);
++  }
++  state.settings = nextSettings;
++  if (persistGeneralSettings()) return true;
++  state.settings = previousSettings;
++  return false;
+ }
+ 
++function updateInvoiceLayoutLivePreview(form) {
++  if (!form || form.id !== "invoice-layout-form") return;
++  const layout = invoiceLayoutValuesFromForm(form);
++  const preview = form.querySelector(".invoice-layout-preview");
++  if (!preview) return;
++  preview.innerHTML = `<span class="settings-eyebrow">LIVE PREVIEW · DRAFT INVOICE</span>${renderInvoiceHeaderPreview(invoiceLayoutDraftPreviewData(), true, layout)}`;
++  setInvoicePrintPageFormat(invoiceDocumentPrintSettings(layout).paperFormat);
++}
++
++function readInvoiceLayoutImage(file, maxSide = 1200) {
++  return new Promise((resolve, reject) => {
++    const reader = new FileReader();
++    reader.onerror = () => reject(new Error("The image file could not be read."));
++    reader.onload = () => {
++      const image = new Image();
++      image.onerror = () => reject(new Error("The selected image could not be loaded."));
++      image.onload = () => {
++        const scale = Math.min(1, maxSide / Math.max(image.naturalWidth, image.naturalHeight));
++        const canvas = document.createElement("canvas");
++        canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
++        canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
++        const context = canvas.getContext("2d");
++        if (!context) { reject(new Error("The image preview could not be prepared.")); return; }
++        context.drawImage(image, 0, 0, canvas.width, canvas.height);
++        resolve(canvas.toDataURL("image/webp", 0.82));
++      };
++      image.src = String(reader.result || "");
++    };
++    reader.readAsDataURL(file);
++  });
++}
++
++document.addEventListener("input", (event) => {
++  const form = event.target.closest?.("#invoice-layout-form");
++  if (form) updateInvoiceLayoutLivePreview(form);
++});
++
++document.addEventListener("change", async (event) => {
++  const input = event.target;
++  if (!input?.matches?.("[data-invoice-layout-logo-upload], [data-invoice-layout-background-upload]")) return;
++  const form = input.closest("#invoice-layout-form, #invoice-company-data-form");
++  const file = input.files?.[0];
++  if (!form || !file) return;
++  if (!/^image\/(?:png|jpeg|webp)$/i.test(file.type) || file.size > 5 * 1024 * 1024) {
++    input.value = "";
++    showToast("Choose a PNG, JPG, or WebP image smaller than 5 MB.");
++    return;
++  }
++  input.disabled = true;
++  try {
++    const isLogo = input.matches("[data-invoice-layout-logo-upload]");
++    const data = await readInvoiceLayoutImage(file, isLogo ? 480 : 1600);
++    const hidden = form.querySelector(`[name="${isLogo ? "companyLogo" : "backgroundImage"}"]`);
++    if (hidden) hidden.value = data;
++    if (isLogo) {
++      const preview = form.querySelector("[data-invoice-company-logo-preview]");
++      if (preview) preview.innerHTML = `<img src="${escapeHtml(data)}" alt="Company logo">`;
++      const clearButton = form.querySelector('[data-action="clear-invoice-layout-logo"]');
++      if (clearButton) { clearButton.disabled = false; clearButton.textContent = "Remove"; }
++      const label = input.closest("label");
++      if (label) label.childNodes[0].textContent = "Change Logo";
++    } else {
++      const row = input.closest(".invoice-background-upload-row");
++      const note = row?.querySelector("small");
++      if (note) note.textContent = `${file.name} ready · save to keep it`;
++      const clearButton = row?.querySelector('[data-action="clear-invoice-layout-background"]');
++      if (clearButton) clearButton.disabled = false;
++      const label = input.closest("label");
++      if (label) label.childNodes[0].textContent = "Replace Background";
++    }
++    if (form.id === "invoice-layout-form") updateInvoiceLayoutLivePreview(form);
++    showToast(`${isLogo ? "Company logo" : "Custom background"} ready. Save the shared layout to keep it.`);
++  } catch (error) {
++    showToast(error?.message || "This image could not be prepared.");
++  } finally {
++    if (input.isConnected) { input.disabled = false; input.value = ""; }
++  }
++});
++
+ function renderInvoiceConfigPage() {
+   if (state.page === "invoice-settings" || state.page === "invoice-document-layout") {
+     return `${invoiceToolbar(state.page === "invoice-document-layout" ? "Invoice Layout" : "Settings", { newAction: false, views: false })}<section class="invoice-settings-page"><div class="settings-page-heading"><div><p class="settings-eyebrow">INVOICING CONFIGURATION</p><h1>${state.page === "invoice-document-layout" ? "Invoice, bill & challan templates" : "Company & accounting defaults"}</h1><p>${state.page === "invoice-document-layout" ? "Manage separate document PDFs and the shared English/Bangla print layout." : "Shared Sales quotation and invoice header, Bangladesh company profile, and reviewable invoice defaults."}</p></div><span class="region-status"><i></i> Bangladesh · BDT</span></div>${state.page === "invoice-settings" ? `<section class="settings-section"><header>Company localization</header><div class="settings-section-body invoice-localization"><div><strong>Fiscal country</strong><span>Bangladesh · BD</span></div><div><strong>Company currency</strong><span>BDT · Bangladeshi Taka</span></div><div><strong>Tax localization</strong><span>${state.invoiceConfig.fiscalPackage || "Not connected"}</span></div><p>Country and currency are shown as the current workspace profile. Activate Bangladesh chart of accounts and product-specific fiscal positions in the connected Odoo Accounting database before posting.</p></div></section>` : ""}${renderInvoiceLayoutForm()}</section>`;
+@@ -22077,11 +22444,68 @@ function downloadInvoiceRegister() {
+ }
+ 
+ function handleClick(event) {
++  const invoiceCompanyTab = event.target.closest?.("[data-invoice-company-tab]");
++  if (invoiceCompanyTab) {
++    const tab = invoiceCompanyTab.dataset.invoiceCompanyTab;
++    modalRoot.querySelectorAll("[data-invoice-company-tab]").forEach((button) => button.classList.toggle("is-active", button === invoiceCompanyTab));
++    modalRoot.querySelectorAll("[data-invoice-company-panel]").forEach((panel) => { panel.hidden = panel.dataset.invoiceCompanyPanel !== tab; });
++    if (state.companyProfileEditor) state.companyProfileEditor.tab = tab;
++    return;
++  }
++  if (event.target.closest?.('[data-action="open-invoice-company-data"]')) {
++    openInvoiceCompanyDataModal();
++    return;
++  }
++  if (event.target.closest?.('[data-action="add-invoice-company-branch"]')) {
++    const editor = state.companyProfileEditor;
++    if (!editor?.companyId) { showToast("Save the company before adding a branch."); return; }
++    openCompanyBranchCreateModal(editor.companyId);
++    return;
++  }
+   if (event.target.closest?.('[data-action="dismiss-invoice-onboarding"]')) {
+     try { localStorage.setItem("odooInvoiceCustomerOnboardingDismissedV1", "1"); } catch { /* The strip can still be dismissed for the current render. */ }
+     document.querySelector(".customer-invoice-onboarding")?.remove();
+     return;
+   }
++  if (event.target.closest?.('[data-action="preview-invoice-layout-draft"]')) {
++    const form = document.querySelector("#invoice-layout-form");
++    const layout = form ? invoiceLayoutValuesFromForm(form) : state.invoiceLayout;
++    openSharedBusinessDocumentPreview(invoiceLayoutDraftPreviewData(), { backLabel: "Back to Invoice Layout", layoutOverride: layout });
++    return;
++  }
++  if (event.target.closest?.('[data-action="clear-invoice-layout-logo"]')) {
++    const form = document.querySelector("#invoice-layout-form, #invoice-company-data-form");
++    const hidden = form?.querySelector('[name="companyLogo"]');
++    if (hidden) hidden.value = "";
++    const preview = form?.querySelector("[data-invoice-company-logo-preview]");
++    if (preview) preview.innerHTML = '<span class="invoice-document-logo-placeholder" aria-hidden="true">▧</span>';
++    const button = form?.querySelector('[data-action="clear-invoice-layout-logo"]');
++    if (button) button.disabled = true;
++    const uploadLabel = form?.querySelector("[data-invoice-layout-logo-upload]")?.closest("label");
++    if (uploadLabel) uploadLabel.childNodes[0].textContent = "Upload Logo";
++    if (form?.id === "invoice-layout-form") updateInvoiceLayoutLivePreview(form);
++    return;
++  }
++  if (event.target.closest?.('[data-action="clear-invoice-layout-background"]')) {
++    const form = document.querySelector("#invoice-layout-form");
++    const hidden = form?.querySelector('[name="backgroundImage"]');
++    if (hidden) hidden.value = "";
++    const row = form?.querySelector(".invoice-background-upload-row");
++    const note = row?.querySelector("small");
++    if (note) note.textContent = "Upload an image to use Custom background.";
++    const button = row?.querySelector('[data-action="clear-invoice-layout-background"]');
++    if (button) button.disabled = true;
++    const uploadLabel = row?.querySelector("[data-invoice-layout-background-upload]")?.closest("label");
++    if (uploadLabel) uploadLabel.childNodes[0].textContent = "Upload Background";
++    updateInvoiceLayoutLivePreview(form);
++    return;
++  }
++  if (event.target.closest?.('[data-action="open-invoice-company-branches"]')) {
++    setPage("settings");
++    state.settingsSection = "company-list";
++    render();
++    return;
++  }
+   const identityAction = event.target.closest?.("[data-user-profile-identity-action]");
+   if (identityAction) {
+     const action = identityAction.dataset.userProfileIdentityAction;
+@@ -24004,7 +24428,7 @@ function handleClick(event) {
+       button?.setAttribute("title", maximized ? "Restore" : "Maximize");
+       return;
+     }
+-    if (action === "close-modal") { state.pendingProductDeleteIds = []; state.pendingProductArchiveIds = []; state.pendingInventoryCategoryDeleteIds = []; state.pendingInventoryUomDeleteIds = []; if (state.purchaseCatalog?.pickerOnly) restoreSharedProductCatalogParent(); else closeModal(); return; }
++    if (action === "close-modal") { state.pendingProductDeleteIds = []; state.pendingProductArchiveIds = []; state.pendingInventoryCategoryDeleteIds = []; state.pendingInventoryUomDeleteIds = []; if (state.purchaseCatalog?.pickerOnly) restoreSharedProductCatalogParent(); else if (modalRoot.querySelector("#company-branch-form") && state.companyProfileEditor?.returnSection === "invoice-company-data") { closeModal(); state.companyBranchEditor = null; openInvoiceCompanyDataModal({ tab: "branches" }); } else { if (modalRoot.querySelector("#invoice-company-data-form")) state.companyProfileEditor = null; closeModal(); } return; }
+     if (action === "confirm-inventory-category-delete") {
+       const ids = [...state.pendingInventoryCategoryDeleteIds];
+       state.pendingInventoryCategoryDeleteIds = [];
+@@ -29473,6 +29897,12 @@ document.addEventListener("submit", async (event) => {
+     if (!persistGeneralSettings()) return;
+     closeModal();
+     state.companyBranchEditor = null;
++    if (state.companyProfileEditor?.returnSection === "invoice-company-data") {
++      state.companyProfileEditor.tab = "branches";
++      openInvoiceCompanyDataModal({ tab: "branches" });
++      showToast(`${name} branch was saved in this browser.`);
++      return;
++    }
+     if (state.companyProfileEditor) { state.companyProfileEditor.tab = "branches"; render(); }
+     showToast(`${name} branch was saved in this browser.`);
+     return;
+@@ -31253,13 +31683,51 @@ document.addEventListener("submit", async (event) => {
+     localStorage.setItem("odooFmcgSalesSettings", JSON.stringify(next));
+     render(); showToast("Sales defaults saved in this browser."); return;
+   }
++  if (event.target.id === "invoice-company-data-form") {
++    event.preventDefault();
++    const nextLayout = invoiceLayoutValuesFromForm(event.target);
++    if (!String(nextLayout.companyName || "").trim()) { showToast("Enter the company name before saving."); event.target.querySelector('[name="companyName"]')?.focus(); return; }
++    const previousLayout = state.invoiceLayout;
++    const previousSalesHeader = state.salesConfig.headerFooter;
++    state.invoiceLayout = nextLayout;
++    state.salesConfig.headerFooter = nextLayout;
++    if (!syncInvoiceCompanyProfile(nextLayout)) {
++      state.invoiceLayout = previousLayout;
++      state.salesConfig.headerFooter = previousSalesHeader;
++      return;
++    }
++    try {
++      localStorage.setItem("odooInvoiceLayout", JSON.stringify(state.invoiceLayout));
++      localStorage.setItem("odooFmcgSalesConfig", JSON.stringify(state.salesConfig));
++    } catch {
++      showToast("Company data was saved, but the invoice document profile could not be synchronized in this browser.");
++      return;
++    }
++    state.companyProfileEditor = null;
++    setInvoicePrintPageFormat(invoiceDocumentPrintSettings(state.invoiceLayout).paperFormat);
++    closeModal();
++    render();
++    showToast("Company data saved and synchronized with invoice documents.");
++    return;
++  }
+   if (event.target.id === "invoice-layout-form") {
+     event.preventDefault();
+-    state.invoiceLayout = Object.fromEntries(new FormData(event.target).entries());
++    const nextLayout = invoiceLayoutValuesFromForm(event.target);
++    if (!String(nextLayout.companyName || "").trim()) { showToast("Enter the company name before saving the document layout."); event.target.querySelector('[name="companyName"]')?.focus(); return; }
++    if (nextLayout.backgroundStyle === "custom" && !nextLayout.backgroundImage) { showToast("Upload a background image before selecting Custom."); return; }
++    const previousLayout = state.invoiceLayout;
++    const previousSalesHeader = state.salesConfig.headerFooter;
++    state.invoiceLayout = nextLayout;
+     state.salesConfig.headerFooter = state.invoiceLayout;
++    if (!syncInvoiceCompanyProfile(nextLayout)) {
++      state.invoiceLayout = previousLayout;
++      state.salesConfig.headerFooter = previousSalesHeader;
++      return;
++    }
+     localStorage.setItem("odooFmcgSalesConfig", JSON.stringify(state.salesConfig));
+     localStorage.setItem("odooInvoiceLayout", JSON.stringify(state.invoiceLayout));
+-    render(); showToast("Shared invoice and quotation header saved in this browser."); return;
++    setInvoicePrintPageFormat(invoiceDocumentPrintSettings(state.invoiceLayout).paperFormat);
++    render(); showToast("Company data and shared invoice/quotation layout saved in this browser."); return;
+   }
+   if (event.target.id === "sales-bulk-invoice-form") {
+     event.preventDefault();
+diff --git a/index.html b/index.html
+index 7ed133f..293a68b 100644
+--- a/index.html
++++ b/index.html
+@@ -6,13 +6,13 @@
+     <meta name="theme-color" content="#f6f7f8">
+     <meta name="description" content="Bangladesh wholesale consumer goods ERP workspace">
+     <title>Wholesale Operations · ODOO</title>
+-    <link rel="stylesheet" href="./theme.css?v=20261213-purchase-source-integrity-v1">
++    <link rel="stylesheet" href="./theme.css?v=20261213-invoice-onboarding-details-v2">
+     <link rel="stylesheet" href="./php-erp/public/shared-calendar.css?v=20261129-1">
+     <link rel="stylesheet" href="./php-erp/public/shared-smart-panel.css?v=20261124-1">
+     <script src="./php-erp/public/shared-smart-panel.js?v=20261124-1" defer></script>
+     <script src="./crm-module.js?v=20261124-crm-flow-shared-6" defer></script>
+     <script src="./php-erp/public/shared-calendar.js?v=20261209-review-v3" defer></script>
+-    <script src="./app.js?v=20261213-customer-invoice-runbot-audit-v1" defer></script>
++    <script src="./app.js?v=20261213-invoice-onboarding-details-v2" defer></script>
+     <script src="./inventory-valuation.js?v=20261213-periodic-closing-v2" defer></script>
+   </head>
+   <body>
+diff --git a/php-erp/app/Modules/Invoicing/InvoicingRepository.php b/php-erp/app/Modules/Invoicing/InvoicingRepository.php
+index 8e227c1..3306f4d 100644
+--- a/php-erp/app/Modules/Invoicing/InvoicingRepository.php
++++ b/php-erp/app/Modules/Invoicing/InvoicingRepository.php
+@@ -40,11 +40,21 @@ final class InvoicingRepository
+         $units->execute(['unit_company'=>$companyId,'category_company'=>$companyId]);
+         $taxes = $this->pdo->prepare('SELECT id,name,amount,price_included FROM sales_taxes WHERE active=1 AND (company_id IS NULL OR company_id=:company_id) ORDER BY name,id');
+         $taxes->execute(['company_id' => $companyId]);
+-        $company = $this->pdo->prepare('SELECT c.currency_code,cur.decimal_places FROM companies c JOIN currencies cur ON cur.currency_code=c.currency_code WHERE c.id=:company_id AND c.active=1');
++        $company = $this->pdo->prepare(
++            "SELECT c.id,c.name,c.legal_name,c.tax_id,c.lei,c.company_registry,c.street,c.street2,c.city,c.state,c.postal_code,c.country_code,\n" .
++            "c.phone,cp.mobile,c.email,c.website,c.email_domain,c.color,c.currency_code,cur.symbol AS currency_symbol,cur.decimal_places,\n" .
++            "CASE WHEN c.logo_path IS NOT NULL AND c.logo_path<>'' THEN CONCAT('/api/v1/companies/',c.id,'/logo') ELSE NULL END AS logo_url,\n" .
++            "(SELECT COUNT(*) FROM customer_invoices posted WHERE posted.company_id=c.id AND posted.document_type='invoice' AND posted.state='posted') AS posted_invoice_count\n" .
++            'FROM companies c JOIN currencies cur ON cur.currency_code=c.currency_code LEFT JOIN contacts cp ON cp.id=c.contact_id WHERE c.id=:company_id AND c.active=1'
++        );
+         $company->execute(['company_id' => $companyId]);
+         $companyValues = $company->fetch();
+         return ['company_id' => $companyId, 'currency_code' => $companyValues['currency_code'] ?? null,
+-            'decimal_places' => (int)($companyValues['decimal_places'] ?? 2), 'accounts' => $accounts->fetchAll(), 'journals' => $journals->fetchAll(), 'payment_journals' => $paymentJournals->fetchAll(), 'customers'=>$customers->fetchAll(), 'invoice_contacts'=>$invoiceContacts->fetchAll(), 'service_products'=>$products->fetchAll(), 'units'=>$units->fetchAll(), 'taxes'=>$taxes->fetchAll()];
++            'currency_symbol' => $companyValues['currency_symbol'] ?? null,
++            'decimal_places' => (int)($companyValues['decimal_places'] ?? 2),
++            'company_profile' => $companyValues ?: null,
++            'posted_invoice_count' => (int)($companyValues['posted_invoice_count'] ?? 0),
++            'accounts' => $accounts->fetchAll(), 'journals' => $journals->fetchAll(), 'payment_journals' => $paymentJournals->fetchAll(), 'customers'=>$customers->fetchAll(), 'invoice_contacts'=>$invoiceContacts->fetchAll(), 'service_products'=>$products->fetchAll(), 'units'=>$units->fetchAll(), 'taxes'=>$taxes->fetchAll()];
+     }
+ 
+     public function search(UserContext $user, Authorization $authorization, array $filters): array
+@@ -76,7 +86,7 @@ final class InvoicingRepository
+ 
+     public function find(int $id, UserContext $user, Authorization $authorization): ?array
+     {
+-        $query = $this->pdo->prepare('SELECT i.*,c.name AS customer_name,c.email AS customer_email,c.tax_id AS partner_tax_id,ic.name AS invoice_contact_name,ic.email AS invoice_contact_email,ic.phone AS invoice_contact_phone,dc.name AS receiver_name,so.name AS sales_order_name,source.name AS reversal_of_invoice_name,j.name AS journal_name,am.name AS accounting_move_name,am.state AS accounting_move_state,co.name AS print_company_name,co.legal_name AS print_company_legal_name,co.tax_id AS print_company_tax_id,co.email AS print_company_email,co.phone AS print_company_phone,co.website AS print_company_website,co.street AS print_company_street,co.street2 AS print_company_street2,co.city AS print_company_city,co.state AS print_company_state,co.postal_code AS print_company_postal_code,co.country_code AS print_company_country_code,CASE WHEN co.logo_path IS NOT NULL AND co.logo_path<>\'\' THEN CONCAT(\'/api/v1/companies/\',co.id,\'/logo\') ELSE NULL END AS print_company_logo_url FROM customer_invoices i JOIN contacts c ON c.id=i.partner_contact_id LEFT JOIN contacts ic ON ic.id=i.invoice_contact_id LEFT JOIN sales_orders so ON so.id=i.sales_order_id LEFT JOIN contacts dc ON dc.id=so.delivery_contact_id LEFT JOIN customer_invoices source ON source.id=i.reversal_of_invoice_id AND source.company_id=i.company_id JOIN accounting_journals j ON j.id=i.journal_id JOIN companies co ON co.id=i.company_id LEFT JOIN accounting_moves am ON am.id=i.accounting_move_id WHERE i.id=:id LIMIT 1');
++        $query = $this->pdo->prepare('SELECT i.*,invoice_currency.symbol AS currency_symbol,c.name AS customer_name,c.email AS customer_email,c.tax_id AS partner_tax_id,ic.name AS invoice_contact_name,ic.email AS invoice_contact_email,ic.phone AS invoice_contact_phone,dc.name AS receiver_name,so.name AS sales_order_name,source.name AS reversal_of_invoice_name,j.name AS journal_name,am.name AS accounting_move_name,am.state AS accounting_move_state,co.name AS print_company_name,co.legal_name AS print_company_legal_name,co.tax_id AS print_company_tax_id,co.email AS print_company_email,co.phone AS print_company_phone,co.website AS print_company_website,co.street AS print_company_street,co.street2 AS print_company_street2,co.city AS print_company_city,co.state AS print_company_state,co.postal_code AS print_company_postal_code,co.country_code AS print_company_country_code,company_contact.mobile AS print_company_mobile,CASE WHEN co.logo_path IS NOT NULL AND co.logo_path<>\'\' THEN CONCAT(\'/api/v1/companies/\',co.id,\'/logo\') ELSE NULL END AS print_company_logo_url FROM customer_invoices i JOIN contacts c ON c.id=i.partner_contact_id LEFT JOIN contacts ic ON ic.id=i.invoice_contact_id LEFT JOIN sales_orders so ON so.id=i.sales_order_id LEFT JOIN contacts dc ON dc.id=so.delivery_contact_id LEFT JOIN customer_invoices source ON source.id=i.reversal_of_invoice_id AND source.company_id=i.company_id JOIN accounting_journals j ON j.id=i.journal_id JOIN companies co ON co.id=i.company_id LEFT JOIN currencies invoice_currency ON invoice_currency.currency_code=i.currency_code LEFT JOIN contacts company_contact ON company_contact.id=co.contact_id LEFT JOIN accounting_moves am ON am.id=i.accounting_move_id WHERE i.id=:id LIMIT 1');
+         $query->execute(['id'=>$id]); $invoice=$query->fetch();
+         if (!$invoice || !$authorization->canAccessCompany((int)$invoice['company_id'])) return null;
+         $invoice['previous_outstanding']=(new \Erp\Core\Documents\CounterpartyOutstanding($this->pdo))
+diff --git a/php-erp/app/Modules/Settings/CompanyController.php b/php-erp/app/Modules/Settings/CompanyController.php
+index 1519014..3d21276 100644
+--- a/php-erp/app/Modules/Settings/CompanyController.php
++++ b/php-erp/app/Modules/Settings/CompanyController.php
+@@ -65,8 +65,12 @@ final class CompanyController
+     {
+         try {
+             [$user, $authorization, $repository] = $this->context();
+-            $this->requirePermission($authorization, 'settings.read');
+             $companyId = $this->routeId($params, 'companyId');
++            if (isset($params['branchId'])) {
++                $this->requirePermission($authorization, 'settings.read');
++            } elseif (!$authorization->allows('settings.read') && !$authorization->allowsForCompany('invoicing.read', $companyId)) {
++                throw new AccessDeniedException('You do not have permission to view this company logo.');
++            }
+             $company = $repository->find($companyId, $user);
+             if (!$company) return Response::json(['ok' => false, 'error' => 'Company not found.'], 404);
+             $path = $company['logo_path'] ?? null;
+diff --git a/php-erp/app/Modules/Settings/CompanyRepository.php b/php-erp/app/Modules/Settings/CompanyRepository.php
+index 1105d96..8cd1007 100644
+--- a/php-erp/app/Modules/Settings/CompanyRepository.php
++++ b/php-erp/app/Modules/Settings/CompanyRepository.php
+@@ -25,7 +25,12 @@ final class CompanyRepository
+         'x_account_url', 'facebook_account_url', 'github_account_url', 'linkedin_account_url', 'youtube_account_url',
+     ];
+ 
+-    private const COMPANY_FIELDS = self::COMPANY_PROFILE_FIELDS;
++    private const COMPANY_FIELDS = [
++        'name', 'legal_name', 'tax_id', 'street', 'street2', 'city', 'state', 'postal_code', 'country_code',
++        'phone', 'email', 'website', 'email_domain', 'currency_code', 'timezone', 'color', 'external_code',
++        'x_account_url', 'facebook_account_url', 'github_account_url', 'linkedin_account_url', 'youtube_account_url',
++        'mobile', 'lei', 'company_registry',
++    ];
+     private const BRANCH_ONLY_FIELDS = ['parent_branch_id', 'partner_contact_id', 'code'];
+ 
+     private static function branchFields(): array
+@@ -125,6 +130,7 @@ final class CompanyRepository
+         );
+         $contact->execute(['id' => $company['contact_id']]);
+         $company['contact'] = $contact->fetch() ?: null;
++        $company['mobile'] = $company['contact']['mobile'] ?? null;
+         $company['logo_url'] = !empty($company['logo_path']) ? '/api/v1/companies/' . $id . '/logo' : null;
+         $branches = $this->pdo->prepare(
+             'SELECT b.*, p.name AS partner_name FROM company_branches b ' .
+@@ -195,12 +201,14 @@ final class CompanyRepository
+         try {
+             if ($id === null) {
+                 $insertValues = $values + ['currency_code' => 'BDT', 'timezone' => 'Asia/Dhaka'];
+-                $columns = array_keys($insertValues);
++                $companyInsertValues = $insertValues;
++                unset($companyInsertValues['mobile']);
++                $columns = array_keys($companyInsertValues);
+                 $statement = $this->pdo->prepare(
+                     'INSERT INTO companies (' . implode(', ', $columns) . ') VALUES (' .
+                     implode(', ', array_map(static fn (string $column): string => ':' . $column, $columns)) . ')'
+                 );
+-                $statement->execute($insertValues);
++                $statement->execute($companyInsertValues);
+                 $id = (int)$this->pdo->lastInsertId();
+                 $contactId = $this->createCompanyContact($id, $insertValues);
+                 $this->pdo->prepare('UPDATE companies SET contact_id = :contact_id WHERE id = :id')
+@@ -217,9 +225,13 @@ final class CompanyRepository
+                 $old = null;
+             } else {
+                 if ($values) {
+-                    $assignments = array_map(static fn (string $field): string => $field . ' = :' . $field, array_keys($values));
+-                    $values['id'] = $id;
+-                    $this->pdo->prepare('UPDATE companies SET ' . implode(', ', $assignments) . ' WHERE id = :id')->execute($values);
++                    $companyValues = $values;
++                    unset($companyValues['mobile']);
++                    if ($companyValues) {
++                        $assignments = array_map(static fn (string $field): string => $field . ' = :' . $field, array_keys($companyValues));
++                        $companyValues['id'] = $id;
++                        $this->pdo->prepare('UPDATE companies SET ' . implode(', ', $assignments) . ' WHERE id = :id')->execute($companyValues);
++                    }
+                     $contactId = $current['contact_id'] === null ? null : (int)$current['contact_id'];
+                     if ($contactId === null) {
+                         $contactValues = array_replace($current, $values);
+@@ -379,6 +391,9 @@ final class CompanyRepository
+                 'email_domain' => 190,
+                 'website', 'x_account_url', 'facebook_account_url', 'github_account_url', 'linkedin_account_url', 'youtube_account_url' => 255,
+                 'phone' => 80,
++                'mobile' => 80,
++                'lei' => 20,
++                'company_registry' => 100,
+                 'city', 'state' => 120,
+                 'postal_code' => 40,
+                 'currency_code' => 3,
+@@ -573,6 +588,7 @@ final class CompanyRepository
+     {
+         $mapping = [
+             'name' => 'name', 'tax_id' => 'tax_id', 'email' => 'email', 'phone' => 'phone', 'website' => 'website',
++            'mobile' => 'mobile',
+             'street' => 'street', 'street2' => 'street2', 'city' => 'city', 'state' => 'state',
+             'postal_code' => 'postal_code', 'country_code' => 'country_code',
+         ];
+diff --git a/php-erp/public/app.css b/php-erp/public/app.css
+index 193fb38..38cd8cd 100644
+--- a/php-erp/public/app.css
++++ b/php-erp/public/app.css
+@@ -292,6 +292,18 @@ textarea { resize: vertical; }
+ .form-error { min-height: 0; padding: 0 22px; color: var(--danger); }
+ .form-error:not(:empty) { padding-top: 10px; }
+ .company-dialog { max-width: 1120px; }
++.company-color-picker { position: relative; display: flex; min-width: 0; align-items: center; }
++.company-color-trigger { display: grid; width: 24px; height: 20px; flex: 0 0 24px; place-items: center; padding: 1px; border: 1px solid #adb5bd; border-radius: 2px; background: #fff; cursor: pointer; }
++.company-color-trigger:disabled { cursor: not-allowed; opacity: .55; }
++.company-color-swatch { display: block; width: 18px; height: 14px; border: 1px solid rgb(0 0 0 / 15%); border-radius: 1px; background: var(--company-color,transparent); }
++.company-color-options { position: absolute; z-index: 8; top: calc(100% + 4px); left: 0; display: grid; grid-template-columns: repeat(6,20px); gap: 5px; width: max-content; padding: 8px; border: 1px solid #dee2e6; border-radius: 4px; background: #fff; box-shadow: 0 4px 12px rgb(0 0 0 / 18%); }
++.company-color-options[hidden] { display: none !important; }
++.company-color-option { position: relative; display: block; width: 20px; min-width: 20px; height: 20px; min-height: 20px; padding: 0; overflow: hidden; border: 0; border-radius: 50%; background: var(--company-color,transparent); cursor: pointer; }
++.company-color-option.is-transparent { box-shadow: inset 0 0 0 1px #adb5bd; }
++.company-color-option:hover:not(.active) { opacity: .76; }
++.company-color-option.active::after { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; content: "✓"; font-size: 13px; font-weight: 700; line-height: 1; text-shadow: 0 1px 2px rgb(0 0 0 / 65%); }
++.company-color-option.is-transparent.active::after { color: #212529; text-shadow: none; }
++.company-color-trigger:focus-visible,.company-color-option:focus-visible { outline: 2px solid #017e84; outline-offset: 2px; }
+ .company-hero { grid-template-columns: 112px 1fr; align-items: center; }
+ .branch-dialog { max-width: 850px; }
+ .product-dialog { max-width: 1000px; }
+@@ -1380,6 +1392,100 @@ body:has(#accounting-page:not([hidden])) main { max-width: none; padding: 14px 1
+ }
+ .user-access-dialog.is-own-preferences .dialog-head { padding: 12px 16px; }
+ .user-access-dialog.is-own-preferences .dialog-head h2 { margin: 0; font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 18.2px; line-height: 27.3px; font-weight: 500; }
++
++/* Invoice setup strip and the shared company editor when opened from Invoicing. */
++.invoice-onboarding {
++    position: relative;
++    min-height: 220px;
++    margin: 0 0 0;
++    padding: 21px 22px 18px;
++    overflow: hidden;
++    border-top: 1px solid var(--line);
++    border-bottom: 1px solid var(--line);
++    background: linear-gradient(180deg,#f4f5f7 0%,#e9ebef 100%);
++    color: var(--ink);
++    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Ubuntu, "Noto Sans", Arial, "Odoo Unicode Support Noto", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
++    font-size: 14px;
++    line-height: 1.45;
++}
++.invoice-onboarding-dismiss { position: absolute; top: 7px; right: 10px; z-index: 2; width: 30px; height: 30px; padding: 0; border: 0; background: transparent; color: var(--ink); font-size: 25px; line-height: 1; }
++.invoice-onboarding-dismiss:hover { color: var(--purple); }
++.invoice-onboarding-steps { position: relative; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
++.invoice-onboarding-steps::before { position: absolute; top: 37px; right: 11%; left: 11%; height: 2px; content: ""; background: linear-gradient(90deg,#bd5a67 0%,#735d80 48%,#46527f 100%); }
++.invoice-onboarding-step { position: relative; z-index: 1; display: flex; min-width: 0; flex-direction: column; align-items: center; gap: 5px; padding: 0 10px; text-align: center; }
++.invoice-onboarding-icon { display: grid; width: 50px; height: 65px; place-items: center; margin-bottom: 1px; background: linear-gradient(180deg,#f8f9fb 0%,#e9ebef 100%); }
++.invoice-onboarding-icon svg { width: 40px; height: 48px; overflow: visible; fill: #fff; stroke: #455b83; stroke-width: 1.1; stroke-linecap: round; stroke-linejoin: round; }
++.invoice-onboarding-step[data-onboarding-step="payments"] .invoice-onboarding-icon svg { width: 48px; height: 37px; }
++.invoice-onboarding-step strong { color: #111827; font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Ubuntu, "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"; font-size: 15.4px; line-height: 18.48px; font-weight: 500; }
++.invoice-onboarding-step p { display: flex; min-height: 39px; align-items: flex-start; justify-content: center; max-width: 240px; margin: 0; color: #374151; font-size: 13px; line-height: 19.5px; }
++.invoice-onboarding-step .button { min-width: 120px; min-height: 33px; padding: 5px 24px; border-color: #374874; border-radius: 4px; background: transparent; color: #374874; font-size: 14px; line-height: 21px; font-weight: 500; }
++.invoice-onboarding-step .button:hover:not(:disabled) { background: #e4e8ef; }
++.invoice-onboarding-step .button:disabled { cursor: not-allowed; opacity: .62; }
++.invoice-onboarding-state { color: #475467; font-size: 12px; line-height: 17px; }
++.invoice-onboarding-step.is-complete .invoice-onboarding-state { font-weight: 600; }
++.invoice-onboarding-step.is-complete[data-onboarding-step="invoice"] .invoice-onboarding-state::before { display: inline-grid; width: 19px; height: 19px; place-items: center; margin-right: 6px; border-radius: 50%; background: #ee8b92; color: #fff; content: "★"; font-size: 12px; vertical-align: -3px; }
++.invoice-onboarding-unavailable { max-width: 260px; color: #7c8798; font-size: 11px; line-height: 15px; }
++.company-dialog.invoice-company-data-onboarding { position: fixed; inset: 16px 12px auto; width: min(980px,calc(100vw - 24px)); max-width: 980px; max-height: calc(100dvh - 32px); margin: 0 auto; border: 1px solid rgb(0 0 0 / 20%); border-radius: 4px; color: #374151; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Ubuntu, "Noto Sans", Arial, "Odoo Unicode Support Noto", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"; font-size: 14px; line-height: 21px; }
++.company-dialog.invoice-company-data-onboarding::backdrop { background: rgb(0 0 0 / 50%); }
++.company-dialog.invoice-company-data-onboarding form { max-height: calc(100dvh - 34px); }
++.company-dialog.invoice-company-data-onboarding .dialog-head { padding: 16px; }
++.company-dialog.invoice-company-data-onboarding .dialog-head .eyebrow,
++.company-dialog.invoice-company-data-onboarding .company-settings-only,
++.company-dialog.invoice-company-data-onboarding [data-company-field="legal_name"],
++.company-dialog.invoice-company-data-onboarding .two-col > .field-group:nth-child(2) > h3 { display: none !important; }
++.company-dialog.invoice-company-data-onboarding .dialog-head h2 { margin: 0; color: #111827; font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Ubuntu, "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"; font-size: 16.8px; line-height: 25.2px; font-weight: 500; }
++.company-dialog.invoice-company-data-onboarding .dialog-head .icon-button { width: 26px; height: 26px; font-size: 22px; }
++.company-dialog.invoice-company-data-onboarding .company-hero { grid-template-columns: minmax(0,1fr) 94px; gap: 14px; align-items: center; padding: 13px 18px 10px; }
++.company-dialog.invoice-company-data-onboarding .company-hero > .hero-name { grid-column: 1; grid-row: 1; align-self: center; color: #111827; font-size: 14px; line-height: 21px; font-weight: 500; }
++.company-dialog.invoice-company-data-onboarding .company-hero > .company-logo-control { grid-column: 2; grid-row: 1; width: 90px; gap: 4px; }
++.company-dialog.invoice-company-data-onboarding .company-hero .hero-name input { height: 40px; border: 0; border-bottom: 1px solid transparent; border-radius: 0; background: transparent; color: #111827; font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Ubuntu, "Noto Sans", Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"; font-size: 30.6px; line-height: 36.7px; font-weight: 400; padding: 1px 0; }
++.company-dialog.invoice-company-data-onboarding .company-hero .hero-name input:focus { border-bottom-color: #d8dee6; box-shadow: none; }
++.company-dialog.invoice-company-data-onboarding .company-logo-control .avatar-building,
++.company-dialog.invoice-company-data-onboarding .company-logo-preview { width: 90px; height: 90px; border-radius: 2px; }
++.company-dialog.invoice-company-data-onboarding .company-logo-control .avatar-building { width: 90px; height: 90px; border-radius: 2px; }
++.company-dialog.invoice-company-data-onboarding .company-logo-control .button { min-height: 29px; padding: 4px 6px; font-size: 12px; }
++.company-dialog.invoice-company-data-onboarding .tab-bar { position: relative; bottom: auto; padding: 0 18px; background: #fff; }
++.company-dialog.invoice-company-data-onboarding .tab-button { min-height: 39px; padding: 8px 16px; border-top-width: 1px; border-right: 1px solid #d8dee6; border-left: 1px solid #d8dee6; color: #111827; font-size: 14px; line-height: 21px; font-weight: 400; }
++.company-dialog.invoice-company-data-onboarding .tab-button.active { border-top: 1px solid #a64f82; color: #111827; }
++.company-dialog.invoice-company-data-onboarding .tab-panel { padding: 18px; }
++.company-dialog.invoice-company-data-onboarding .two-col { grid-template-columns: 1fr 1fr; gap: 30px; }
++.company-dialog.invoice-company-data-onboarding .field-group { gap: 7px; }
++.company-dialog.invoice-company-data-onboarding .field-group h3 { padding: 0; border: 0; color: #111827; font-size: 14px; line-height: 21px; font-weight: 500; text-transform: none; }
++.company-dialog.invoice-company-data-onboarding label { color: #111827; font-size: 14px; line-height: 21px; font-weight: 500; }
++.company-dialog.invoice-company-data-onboarding .field-group > label:not(.check-row) { display: grid; grid-template-columns: 90px minmax(0,1fr); align-items: center; gap: 8px; }
++.company-dialog.invoice-company-data-onboarding input,
++.company-dialog.invoice-company-data-onboarding select { min-height: 29px; padding: 3px 0; border: 0; border-bottom: 1px solid #d8dee6; border-radius: 0; background: transparent; color: #374151; font-family: inherit; font-size: 14px; line-height: 21px; font-weight: 400; }
++.company-dialog.invoice-company-data-onboarding input:not([type="file"]) { min-height: 29px; padding: 3px 0; border: 0; border-bottom: 1px solid #d8dee6; border-radius: 0; background: transparent; color: #374151; font-family: inherit; font-size: 14px; line-height: 21px; font-weight: 400; }
++.company-dialog.invoice-company-data-onboarding .field-row { gap: 10px; }
++.company-dialog.invoice-company-data-onboarding .field-row label { display: grid; grid-template-columns: minmax(0,1fr); align-items: start; gap: 2px; font-size: 12px; line-height: 17px; }
++.company-dialog.invoice-company-data-onboarding .company-country-tax-row { grid-template-columns: 1fr; }
++.company-dialog.invoice-company-data-onboarding .company-country-tax-row label { grid-template-columns: 90px minmax(0,1fr); align-items: center; gap: 8px; font-size: 14px; line-height: 21px; }
++.company-dialog.invoice-company-data-onboarding .company-color-options { top: auto; bottom: calc(100% + 4px); }
++.company-dialog.invoice-company-data-onboarding .field-row label input,
++.company-dialog.invoice-company-data-onboarding .field-row label select { font-size: 14px; line-height: 21px; }
++.company-dialog.invoice-company-data-onboarding input:focus,
++.company-dialog.invoice-company-data-onboarding select:focus { border-bottom-color: #714b67; box-shadow: none; }
++.company-dialog.invoice-company-data-onboarding .dialog-foot { padding: 15.5px; }
++.company-dialog.invoice-company-data-onboarding .dialog-foot .button { min-height: 33px; padding: 5px 10px; border-radius: 4px; font-size: 14px; line-height: 21px; font-weight: 500; }
++@media (max-width: 720px) {
++    .invoice-onboarding { padding: 18px 10px 14px; }
++    .invoice-onboarding-steps { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 18px 8px; }
++    .invoice-onboarding-steps::before { display: none; }
++    .invoice-onboarding-step { padding: 0 4px; }
++    .invoice-onboarding-step p { min-height: 37px; }
++    .company-dialog.invoice-company-data-onboarding { inset: 8px 8px auto; width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }
++    .company-dialog.invoice-company-data-onboarding form { max-height: calc(100dvh - 18px); }
++    .company-dialog.invoice-company-data-onboarding .two-col { grid-template-columns: 1fr; gap: 16px; }
++}
++@media (max-width: 420px) {
++    .invoice-onboarding-steps { grid-template-columns: 1fr; gap: 16px; }
++    .invoice-onboarding-step p { min-height: 0; }
++    .company-dialog.invoice-company-data-onboarding .company-hero { grid-template-columns: minmax(0,1fr) 76px; padding-inline: 12px; }
++    .company-dialog.invoice-company-data-onboarding .company-hero > .company-logo-control { width: 74px; }
++    .company-dialog.invoice-company-data-onboarding .company-logo-control .avatar-building,
++    .company-dialog.invoice-company-data-onboarding .company-logo-preview { width: 64px; height: 64px; }
++    .company-dialog.invoice-company-data-onboarding .company-hero .hero-name input { font-size: 25px; line-height: 30px; }
++}
+ .user-access-dialog.is-own-preferences .record-hero { grid-template-columns: 144px minmax(0, 1fr); gap: 16px; padding: 10px 16px 14px; }
+ #user-access-form.is-own-profile .hero-name { font-size: 0; }
+ #user-access-form.is-own-profile .hero-name input { height: auto; min-height: 36px; padding: 0; border: 0; border-radius: 0; box-shadow: none; color: #212529; font-size: 30px; line-height: 36px; }
+diff --git a/php-erp/public/app.html b/php-erp/public/app.html
+index d3c4711..bf2bf11 100644
+--- a/php-erp/public/app.html
++++ b/php-erp/public/app.html
+@@ -303,6 +303,35 @@
+                     <button id="refresh-invoices" class="button">Refresh</button>
+                 </div>
+                 <div id="invoicing-message" class="inline-message" hidden></div>
++                <section id="invoice-onboarding" class="invoice-onboarding" aria-label="Invoice setup checklist" hidden>
++                    <button id="invoice-onboarding-dismiss" class="invoice-onboarding-dismiss" type="button" aria-label="Dismiss invoice setup checklist">×</button>
++                    <ol class="invoice-onboarding-steps">
++                        <li class="invoice-onboarding-step" data-onboarding-step="company">
++                            <span class="invoice-onboarding-icon" aria-hidden="true"><svg viewBox="0 0 40 48"><path d="M9 3h17l7 7v31H9z"/><path d="M26 3v8h7M15 19h12M15 25h12M15 31h7"/><circle cx="31" cy="36" r="7"/></svg></span>
++                            <strong>Company Data</strong><p>Set your company's data for documents header/footer.</p>
++                            <button id="invoice-onboarding-company-action" class="button" type="button">Let's start!</button>
++                            <span class="invoice-onboarding-state" id="invoice-onboarding-company-state"></span>
++                        </li>
++                        <li class="invoice-onboarding-step" data-onboarding-step="layout">
++                            <span class="invoice-onboarding-icon" aria-hidden="true"><svg viewBox="0 0 40 48"><path d="M9 4h22v38H9zM14 12h12M14 18h12M14 24h12M14 30h8"/><path d="m27 34 3 3 6-8"/></svg></span>
++                            <strong>Documents Layout</strong><p>Customize the look of your documents.</p>
++                            <button class="button" type="button" disabled aria-describedby="invoice-layout-unavailable">Customize</button>
++                            <span id="invoice-layout-unavailable" class="invoice-onboarding-unavailable">Document layout customization is not available in this ERP.</span>
++                        </li>
++                        <li class="invoice-onboarding-step" data-onboarding-step="invoice">
++                            <span class="invoice-onboarding-icon" aria-hidden="true"><svg viewBox="0 0 40 48"><path d="M9 4h22v38H9zM14 12h12M14 18h12"/><path d="m13 29 4 4 10-11"/></svg></span>
++                            <strong>Create Invoice</strong><p>Create your first invoice.</p>
++                            <button id="invoice-onboarding-create-action" class="button" type="button">Create Invoice</button>
++                            <span class="invoice-onboarding-state" id="invoice-onboarding-invoice-state"></span>
++                        </li>
++                        <li class="invoice-onboarding-step" data-onboarding-step="payments">
++                            <span class="invoice-onboarding-icon" aria-hidden="true"><svg viewBox="0 0 48 36"><rect x="3" y="4" width="42" height="28" rx="3"/><path d="M3 12h42M9 25h8"/><circle cx="37" cy="25" r="2"/></svg></span>
++                            <strong>Online Payments</strong><p>Enable credit &amp; debit card payments supported by Stripe.</p>
++                            <button class="button" type="button" disabled aria-describedby="invoice-payments-unavailable">Activate Stripe</button>
++                            <span id="invoice-payments-unavailable" class="invoice-onboarding-unavailable">Online payment provider integration is not configured.</span>
++                        </li>
++                    </ol>
++                </section>
+                 <div class="card table-wrap">
+                     <table><thead><tr><th>Invoice / Credit Note</th><th>Type</th><th>Customer</th><th>Sales Order</th><th>Date</th><th>Due Date</th><th>Total</th><th>Status</th><th>Payment Status</th><th></th></tr></thead>
+                         <tbody id="invoice-rows"><tr><td colspan="10" class="empty-cell">Loading billing documents…</td></tr></tbody></table>
+@@ -1275,14 +1304,14 @@
+         </form>
+     </dialog>
+ 
+-    <dialog id="company-dialog" class="record-dialog company-dialog">
++    <dialog id="company-dialog" class="record-dialog company-dialog" aria-labelledby="company-dialog-title">
+         <form id="company-form" method="dialog">
+             <div class="dialog-head"><div><div class="eyebrow">SETTINGS · COMPANIES</div><h2 id="company-dialog-title">New Company</h2></div><div class="dialog-actions"><button type="button" id="company-contact-button" class="button button-small" hidden>Open Contact</button><button type="button" class="icon-button" data-close="company-dialog" aria-label="Close">×</button></div></div>
+             <div class="record-hero company-hero"><div class="company-logo-control"><img id="company-logo-preview" class="company-logo-preview" alt="Company logo" hidden><div id="company-logo-placeholder" class="avatar-building" aria-hidden="true">▦</div><label class="button button-small">Upload logo<input id="company-logo-file" type="file" accept="image/png,image/jpeg,image/webp" hidden></label><button id="company-logo-remove" class="button button-small" type="button" hidden>Remove</button></div><label class="hero-name">Company Name<input name="name" placeholder="e.g. My Company" required maxlength="190"></label></div>
+             <div class="tab-bar" role="tablist"><button type="button" class="tab-button active" data-tab="company-general">General Information</button><button type="button" class="tab-button" data-tab="company-branches">Branches</button></div>
+             <div class="tab-panel active" id="company-general">
+-                <div class="two-col"><div class="field-group"><h3>Address</h3><label>Legal Name<input name="legal_name" maxlength="190"></label><label>Street<input name="street" maxlength="190"></label><label>Street 2<input name="street2" maxlength="190"></label><div class="field-row"><label>City<input name="city" maxlength="120"></label><label>State<input name="state" maxlength="120"></label><label>ZIP<input name="postal_code" maxlength="40"></label></div><div class="field-row"><label>Country<select name="country_code" id="company-country"><option value="">Select country</option></select></label><label>TIN<input name="tax_id" maxlength="80"></label></div><label>Currency<select name="currency_code" id="company-currency" required></select></label><label>External Code<input name="external_code" maxlength="100"></label><label>Timezone<select name="timezone" id="company-timezone" required></select></label></div>
+-                <div class="field-group"><h3>Contact Details</h3><label>Phone<input name="phone" maxlength="80"></label><label>Email<input name="email" type="email" maxlength="190"></label><label>Website<input name="website" type="url" maxlength="255"></label><label>Email Domain<input name="email_domain" maxlength="190" placeholder="example.com"></label><label>Color<input name="color" type="number" min="0" max="255" value="0"></label><div class="subsection"><h3>Social Media</h3><label>X Account<input name="x_account_url" type="url" maxlength="255"></label><label>Facebook Account<input name="facebook_account_url" type="url" maxlength="255"></label><label>GitHub Account<input name="github_account_url" type="url" maxlength="255"></label><label>LinkedIn Account<input name="linkedin_account_url" type="url" maxlength="255"></label><label>YouTube Account<input name="youtube_account_url" type="url" maxlength="255"></label></div></div></div>
++                <div class="two-col"><div class="field-group"><h3>Address</h3><label data-company-field="legal_name">Legal Name<input name="legal_name" maxlength="190"></label><label data-company-field="street">Street<input name="street" maxlength="190" placeholder="Street..."></label><label data-company-field="street2">Street 2<input name="street2" maxlength="190" placeholder="Street 2..."></label><div class="field-row" data-company-field="locality"><label>City<input name="city" maxlength="120" placeholder="City"></label><label>State<input name="state" maxlength="120" placeholder="State"></label><label>ZIP<input name="postal_code" maxlength="40" placeholder="ZIP"></label></div><div class="field-row company-country-tax-row"><label data-company-field="country">Country<select name="country_code" id="company-country"><option value="">Select country</option></select></label><label data-company-field="tax_id">Tax ID<input name="tax_id" maxlength="80"></label></div><label data-company-field="lei">LEI<input name="lei" maxlength="20" autocomplete="off"></label><label data-company-field="company_registry">Company ID<input name="company_registry" maxlength="100" autocomplete="off"></label><label data-company-field="currency_code">Currency<select name="currency_code" id="company-currency" required></select></label><label class="company-settings-only" data-company-field="external_code">External Code<input name="external_code" maxlength="100"></label><label class="company-settings-only" data-company-field="timezone">Timezone<select name="timezone" id="company-timezone" required></select></label></div>
++                <div class="field-group"><h3>Contact Details</h3><label data-company-field="phone">Phone<input name="phone" maxlength="80" autocomplete="tel"></label><label data-company-field="mobile">Mobile<input name="mobile" maxlength="80" autocomplete="tel-national"></label><label data-company-field="email">Email<input name="email" type="email" maxlength="190" autocomplete="email"></label><label data-company-field="website">Website<input name="website" type="url" maxlength="255"></label><label data-company-field="email_domain">Email Domain<input name="email_domain" maxlength="190" placeholder="example.com"></label><label data-company-field="color">Color<div class="company-color-picker" data-company-color-picker><input name="color" type="hidden" value="0"><button class="company-color-trigger" type="button" data-company-color-trigger aria-controls="company-color-options" aria-haspopup="listbox" aria-expanded="false" aria-label="Color: No color"><span class="company-color-swatch" data-company-color-swatch></span></button><div id="company-color-options" class="company-color-options" data-company-color-options role="listbox" aria-label="Company color" hidden></div></div></label><div class="subsection company-settings-only" data-company-field="social"><h3>Social Media</h3><label>X Account<input name="x_account_url" type="url" maxlength="255"></label><label>Facebook Account<input name="facebook_account_url" type="url" maxlength="255"></label><label>GitHub Account<input name="github_account_url" type="url" maxlength="255"></label><label>LinkedIn Account<input name="linkedin_account_url" type="url" maxlength="255"></label><label>YouTube Account<input name="youtube_account_url" type="url" maxlength="255"></label></div></div></div>
+             </div>
+             <div class="tab-panel" id="company-branches" hidden><div class="section-title-row"><div><h3>Branches</h3><p class="help-text">Each branch is linked to a Contact record.</p></div><button type="button" id="add-branch" class="button button-small">Add a branch</button></div><div id="branch-list" class="branch-list"></div></div>
+             <div id="company-form-error" class="form-error" role="alert"></div>
+@@ -1295,7 +1324,7 @@
+             <div class="dialog-head"><div><div class="eyebrow">COMPANY BRANCH</div><h2 id="branch-dialog-title">New Branch</h2></div><button type="button" class="icon-button" data-close="branch-dialog" aria-label="Close">×</button></div>
+             <div class="record-hero branch-hero"><div class="company-logo-control"><img id="branch-logo-preview" class="company-logo-preview" alt="Branch logo" hidden><div id="branch-logo-placeholder" class="avatar-building" aria-hidden="true">▦</div><label class="button button-small">Upload logo<input id="branch-logo-file" type="file" accept="image/png,image/jpeg,image/webp" hidden></label><button id="branch-logo-remove" class="button button-small" type="button" hidden>Remove</button></div><label class="hero-name">Company Name<input name="name" required maxlength="190"></label></div>
+             <div class="tab-bar" role="tablist"><button type="button" class="tab-button active" data-tab="branch-general">General Information</button><button type="button" class="tab-button" data-tab="branch-children">Branches</button></div>
+-            <div class="tab-panel active" id="branch-general"><div class="two-col"><div class="field-group"><h3>Address</h3><label>Legal Name<input name="legal_name" maxlength="190"></label><label>Street<input name="street" maxlength="190"></label><label>Street 2<input name="street2" maxlength="190"></label><div class="field-row"><label>City<input name="city" maxlength="120"></label><label>State<input name="state" maxlength="120"></label><label>ZIP<input name="postal_code" maxlength="40"></label></div><div class="field-row"><label>Country<select name="country_code" id="branch-country"><option value="">Use company country</option></select></label><label>TIN<input name="tax_id" maxlength="80"></label></div><label>Currency<select name="currency_code" id="branch-currency"><option value="">Use company currency</option></select></label><label>External Code<input name="external_code" maxlength="100"></label><label>Timezone<select name="timezone" id="branch-timezone"><option value="">Use company timezone</option></select></label><label>Code<input name="code" maxlength="40"></label><label>Parent Branch<select name="parent_branch_id" id="branch-parent"><option value="">Top-level branch</option></select></label></div><div class="field-group"><h3>Contact Details</h3><label>Phone<input name="phone" maxlength="80"></label><label>Email<input name="email" type="email" maxlength="190"></label><label>Website<input name="website" type="url" maxlength="255"></label><label>Email Domain<input name="email_domain" maxlength="190" placeholder="example.com"></label><label>Color<input name="color" type="number" min="0" max="255" value="0"></label><label>Partner Contact<select name="partner_contact_id"><option value="">Auto-create linked contact</option></select></label><div class="subsection"><h3>Social Media</h3><label>X Account<input name="x_account_url" type="url" maxlength="255"></label><label>Facebook Account<input name="facebook_account_url" type="url" maxlength="255"></label><label>GitHub Account<input name="github_account_url" type="url" maxlength="255"></label><label>LinkedIn Account<input name="linkedin_account_url" type="url" maxlength="255"></label><label>YouTube Account<input name="youtube_account_url" type="url" maxlength="255"></label></div></div></div></div>
++            <div class="tab-panel active" id="branch-general"><div class="two-col"><div class="field-group"><h3>Address</h3><label>Legal Name<input name="legal_name" maxlength="190"></label><label>Street<input name="street" maxlength="190"></label><label>Street 2<input name="street2" maxlength="190"></label><div class="field-row"><label>City<input name="city" maxlength="120"></label><label>State<input name="state" maxlength="120"></label><label>ZIP<input name="postal_code" maxlength="40"></label></div><div class="field-row"><label>Country<select name="country_code" id="branch-country"><option value="">Use company country</option></select></label><label>TIN<input name="tax_id" maxlength="80"></label></div><label>Currency<select name="currency_code" id="branch-currency"><option value="">Use company currency</option></select></label><label>External Code<input name="external_code" maxlength="100"></label><label>Timezone<select name="timezone" id="branch-timezone"><option value="">Use company timezone</option></select></label><label>Code<input name="code" maxlength="40"></label><label>Parent Branch<select name="parent_branch_id" id="branch-parent"><option value="">Top-level branch</option></select></label></div><div class="field-group"><h3>Contact Details</h3><label>Phone<input name="phone" maxlength="80"></label><label>Email<input name="email" type="email" maxlength="190"></label><label>Website<input name="website" type="url" maxlength="255"></label><label>Email Domain<input name="email_domain" maxlength="190" placeholder="example.com"></label><label>Color<div class="company-color-picker" data-company-color-picker><input name="color" type="hidden" value="0"><button class="company-color-trigger" type="button" data-company-color-trigger aria-controls="branch-color-options" aria-haspopup="listbox" aria-expanded="false" aria-label="Color: No color"><span class="company-color-swatch" data-company-color-swatch></span></button><div id="branch-color-options" class="company-color-options" data-company-color-options role="listbox" aria-label="Branch color" hidden></div></div></label><label>Partner Contact<select name="partner_contact_id"><option value="">Auto-create linked contact</option></select></label><div class="subsection"><h3>Social Media</h3><label>X Account<input name="x_account_url" type="url" maxlength="255"></label><label>Facebook Account<input name="facebook_account_url" type="url" maxlength="255"></label><label>GitHub Account<input name="github_account_url" type="url" maxlength="255"></label><label>LinkedIn Account<input name="linkedin_account_url" type="url" maxlength="255"></label><label>YouTube Account<input name="youtube_account_url" type="url" maxlength="255"></label></div></div></div></div>
+             <div class="tab-panel" id="branch-children" hidden><div class="section-title-row"><div><h3>Branches</h3><p class="help-text">Manage branches under this company branch.</p></div><button type="button" id="add-child-branch" class="button button-small">Add a branch</button></div><div id="branch-child-list" class="branch-list"></div></div>
+             <div id="branch-form-error" class="form-error" role="alert"></div><div class="dialog-foot"><button type="button" class="button" data-close="branch-dialog">Discard</button><button type="submit" class="button button-primary">Save</button></div>
+         </form>
+diff --git a/php-erp/public/app.js b/php-erp/public/app.js
+index 7f856da..162b63e 100644
+--- a/php-erp/public/app.js
++++ b/php-erp/public/app.js
+@@ -9,7 +9,7 @@
+         salesRecords: [], totalSalesRecords: 0, salesOffset: 0, salesLimit: 50, salesRequestSequence: 0, salesSortBy: 'date', salesSortDirection: 'desc', salesOptions: {}, currentSalesOrder: null,
+         contracts: { records: [], total: 0, options: {}, current: null },
+         commissionPlans: [], commissionPlanOptions: {},
+-        invoices: [], totalInvoices: 0, invoicingOptions: {}, currentInvoice: null, currentPayment: null,
++        invoices: [], totalInvoices: 0, invoicingOptions: {}, currentInvoice: null, currentPayment: null, invoiceOnboardingDismissed: false,
+         purchaseRecords: [], totalPurchaseRecords: 0, purchaseStatusCounts: { draft: 0, sent: 0, purchase: 0, cancelled: 0 }, purchaseOptions: {}, currentPurchaseOrder: null, currentVendorBill: null, purchaseView: 'orders',
+         page: 'launcher', settingsSection: 'settings-general', settingsHistorySkipClose: new Set(), dashboard: null, currentContact: null, currentCompany: null, currentBranch: null, companySettingsOptions: { currencies: [], timezones: [] }, branchReturnParentId: null,
+         appSettings: { primary_color: '#714B67', accent_color: '#087F83', font_family: 'inter', font_size: 15, logo_size: 'medium', timezone: 'Asia/Dhaka', number_format: 'en-BD', fiscal_year_start: '07-01', working_days_mask: 31, multi_warehouse_enabled: true, bin_tracking_enabled: false, lot_tracking_enabled: false, low_stock_alerts_enabled: true, taxes_enabled: true, invoice_auto_numbering_enabled: true, sales_approval_enabled: false, purchase_approval_enabled: false, email_notifications_enabled: true, inventory_settings: {} },
+@@ -285,6 +285,12 @@
+         const places = currencyDecimals(currencyCode);
+         return `${currencyCode} ${Number(value || 0).toLocaleString(state.appSettings.number_format || undefined, { minimumFractionDigits: places, maximumFractionDigits: places })}`;
+     }
++    function formatInvoiceCurrencyAmount(value, currencyCode, explicitSymbol = '') {
++        const currency = (state.lookup.currencies || []).find((row) => row.value === currencyCode);
++        const symbol = explicitSymbol || (state.invoicingOptions.currency_code === currencyCode ? state.invoicingOptions.currency_symbol : '') || currency?.symbol || currencyCode;
++        const places = currencyDecimals(currencyCode);
++        return `${symbol} ${Number(value || 0).toLocaleString(state.appSettings.number_format || undefined, { minimumFractionDigits: places, maximumFractionDigits: places })}`;
++    }
+     function showMessage(element, message = '', isError = false) {
+         element.textContent = message;
+         element.hidden = !message;
+@@ -1863,6 +1869,36 @@
+         await loadInvoices();
+     }
+ 
++    function renderInvoiceOnboarding() {
++        const panel = $('#invoice-onboarding');
++        const visible = can('invoicing.read') && !state.invoiceOnboardingDismissed;
++        panel.hidden = !visible;
++        if (!visible) return;
++
++        const options = state.invoicingOptions || {};
++        const company = options.company_profile || {};
++        const hasAddress = Boolean(company.street || company.street2 || company.city || company.state || company.postal_code || company.country_code);
++        const hasContact = Boolean(company.phone || company.mobile || company.email || company.website);
++        const companyReady = Boolean(company.name && company.currency_code && (hasAddress || hasContact));
++        const companyCard = $('[data-onboarding-step="company"]', panel);
++        companyCard.classList.toggle('is-complete', companyReady);
++        $('#invoice-onboarding-company-state').textContent = companyReady ? 'Company details saved' : 'Add company details to document headers and footers.';
++        const companyAction = $('#invoice-onboarding-company-action');
++        companyAction.disabled = !can('settings.write');
++        companyAction.title = companyAction.disabled ? 'Company settings access is required to edit these details.' : '';
++
++        const postedInvoices = Number(options.posted_invoice_count || 0);
++        const createAction = $('#invoice-onboarding-create-action');
++        const invoiceStatus = $('#invoice-onboarding-invoice-state');
++        const invoiceCard = $('[data-onboarding-step="invoice"]', panel);
++        invoiceCard.classList.toggle('is-complete', postedInvoices > 0);
++        createAction.hidden = postedInvoices > 0;
++        createAction.disabled = !can('invoicing.write') || !can('contacts.read');
++        createAction.title = createAction.disabled ? 'Invoice creation and customer access are required.' : '';
++        invoiceStatus.textContent = postedInvoices > 0 ? 'First invoice sent!' : (createAction.disabled ? 'Invoice creation access is required.' : '');
++        invoiceStatus.hidden = !invoiceStatus.textContent;
++    }
++
+     async function initializeAccountingSetup(companyId = '') {
+         if (!can('invoicing.read')) return;
+         $('#invoice-new').hidden = !(can('invoicing.write') && can('contacts.read'));
+@@ -1927,12 +1963,13 @@
+             const customer=row.insertCell();
+             if(can('contacts.read')){const contact=document.createElement('button');contact.type='button';contact.className='text-link';contact.textContent=invoice.customer_name;contact.addEventListener('click',()=>{selectPage('contacts');openContact(Number(invoice.partner_contact_id));});customer.append(contact);}else customer.textContent=invoice.customer_name;
+             row.insertCell().textContent=invoice.sales_order_name||'Direct';row.insertCell().textContent=invoice.invoice_date||'—';row.insertCell().textContent=invoice.document_type==='credit_note'?'—':invoice.due_date||'—';
+-            row.insertCell().textContent=formatCurrencyAmount(invoice.total_amount,invoice.currency_code);
++            row.insertCell().textContent=formatInvoiceCurrencyAmount(invoice.total_amount,invoice.currency_code,invoice.currency_symbol||'');
+             const status=document.createElement('span');status.className=`status-pill ${invoice.state==='posted'?'done':invoice.state==='cancelled'?'cancelled':''}`;status.textContent=invoice.state==='posted'?'Posted':invoice.state==='cancelled'?'Cancelled':'Draft';row.insertCell().append(status);
+             const paymentStatus=document.createElement('span');paymentStatus.className=`status-pill ${invoice.payment_state==='paid'?'done':invoice.payment_state==='credit_open'?'credit-open':''}`;paymentStatus.textContent=invoice.payment_state==='not_applicable'?'—':invoice.payment_state==='credit_open'?'Credit open':String(invoice.payment_state||'not_paid').replaceAll('_',' ');row.insertCell().append(paymentStatus);
+             const action=row.insertCell();const open=document.createElement('button');open.type='button';open.className='button button-small';open.textContent='Open';open.addEventListener('click',()=>openInvoice(Number(invoice.id)));action.append(open);
+         }
+         $('#invoice-total').textContent=`${state.totalInvoices} billing document${state.totalInvoices===1?'':'s'}`;
++        renderInvoiceOnboarding();
+     }
+ 
+     function fillDirectInvoiceContacts(customerId, selectedId = '') {
+@@ -1998,6 +2035,7 @@
+                 tax_id: record.print_company_tax_id,
+                 email: record.print_company_email,
+                 phone: record.print_company_phone,
++                mobile: record.print_company_mobile,
+                 website: record.print_company_website,
+                 logo_url: record.print_company_logo_url || null,
+                 contact: {
+@@ -2008,14 +2046,16 @@
+                     postal_code: record.print_company_postal_code,
+                     country_code: record.print_company_country_code,
+                     phone: record.print_company_phone,
++                    mobile: record.print_company_mobile,
+                     email: record.print_company_email,
+                     tax_id: record.print_company_tax_id,
+                 },
+             };
++            const invoiceDocument = kind === 'invoice' || kind === 'invoice-sales';
+             if (record.company_id && can('settings.read')) {
+                 try { company = (await api(`/api/v1/companies/${record.company_id}`)).company || company; }
+                 catch (error) { /* The record's stored company fields remain a printable fallback. */ }
+-            } else company.logo_url = null;
++            } else if (!invoiceDocument) company.logo_url = null;
+             if (company.logo_url) company.logo_url = new URL(appUrl(company.logo_url), window.location.href).href;
+             const party = record.print_invoice_address || record.print_party_address || {};
+             if (!renderer.printInto(popup, { kind, record, company, party })) {
+@@ -6454,7 +6494,7 @@
+     }
+     const companyFields = [
+         'name','legal_name','tax_id','street','street2','city','state','postal_code','country_code','phone','email','website',
+-        'email_domain','currency_code','timezone','color','external_code','x_account_url','facebook_account_url','github_account_url',
++        'mobile','lei','company_registry','email_domain','currency_code','timezone','color','external_code','x_account_url','facebook_account_url','github_account_url',
+         'linkedin_account_url','youtube_account_url',
+     ];
+     const branchFields = ['parent_branch_id','partner_contact_id','name','legal_name','code','external_code','email','email_domain','phone','tax_id','website','street','street2','city','state','postal_code','country_code','currency_code','timezone','color','x_account_url','facebook_account_url','github_account_url','linkedin_account_url','youtube_account_url'];
+@@ -6473,25 +6513,140 @@
+         const result = await api('/api/v1/companies/options');
+         state.companySettingsOptions = result.options;
+     }
++    const companyColorPalette = [
++        { value: 0, label: 'No color', hex: 'transparent' },
++        { value: 1, label: 'Red', hex: '#ee2d2d' },
++        { value: 2, label: 'Orange', hex: '#dc8534' },
++        { value: 3, label: 'Yellow', hex: '#e8bb1d' },
++        { value: 4, label: 'Cyan', hex: '#5794dd' },
++        { value: 5, label: 'Purple', hex: '#9f628f' },
++        { value: 6, label: 'Almond', hex: '#db8865' },
++        { value: 7, label: 'Teal', hex: '#41a9a2' },
++        { value: 8, label: 'Blue', hex: '#304be0' },
++        { value: 9, label: 'Raspberry', hex: '#ee2f8a' },
++        { value: 10, label: 'Green', hex: '#61c36e' },
++        { value: 11, label: 'Violet', hex: '#9872e6' },
++    ];
++    function syncCompanyColorPicker(picker) {
++        const valueInput = picker.querySelector('input[name="color"]');
++        const trigger = picker.querySelector('[data-company-color-trigger]');
++        const value = Number(valueInput?.value || 0);
++        const selected = companyColorPalette.find((color) => color.value === value);
++        const colorName = selected?.label || `Saved color (${value})`;
++        trigger?.style.setProperty('--company-color', selected?.hex || 'transparent');
++        if (trigger) {
++            trigger.title = `Color: ${colorName}`;
++            trigger.setAttribute('aria-label', `Color: ${colorName}`);
++            trigger.dataset.selectedColor = String(value);
++        }
++        picker.querySelectorAll('[data-company-color-option]').forEach((option) => {
++            const active = Number(option.dataset.companyColorOption) === value && Boolean(selected);
++            option.classList.toggle('active', active);
++            option.setAttribute('aria-selected', active ? 'true' : 'false');
++        });
++    }
++    function renderCompanyColorPickers(form) {
++        form.querySelectorAll('[data-company-color-picker]').forEach((picker) => {
++            const options = picker.querySelector('[data-company-color-options]');
++            if (!options.dataset.ready) {
++                for (const color of companyColorPalette) {
++                    const option = document.createElement('button');
++                    option.type = 'button';
++                    option.className = `company-color-option${color.value === 0 ? ' is-transparent' : ''}`;
++                    option.dataset.companyColorOption = String(color.value);
++                    option.setAttribute('role', 'option');
++                    option.setAttribute('aria-label', color.label);
++                    option.setAttribute('title', color.label);
++                    option.style.setProperty('--company-color', color.hex);
++                    options.append(option);
++                }
++                options.dataset.ready = 'true';
++            }
++            syncCompanyColorPicker(picker);
++        });
++    }
++    function closeCompanyColorPickers(dialog) {
++        dialog.querySelectorAll('[data-company-color-picker]').forEach((picker) => {
++            picker.querySelector('[data-company-color-options]').hidden = true;
++            picker.querySelector('[data-company-color-trigger]').setAttribute('aria-expanded', 'false');
++        });
++    }
++    function bindCompanyColorPicker(dialog, { closeOnBackdrop = false } = {}) {
++        dialog.addEventListener('click', (event) => {
++            const trigger = event.target.closest('[data-company-color-trigger]');
++            if (trigger) {
++                event.preventDefault();
++                const picker = trigger.closest('[data-company-color-picker]');
++                const options = picker.querySelector('[data-company-color-options]');
++                const shouldOpen = options.hidden;
++                closeCompanyColorPickers(dialog);
++                options.hidden = !shouldOpen;
++                trigger.setAttribute('aria-expanded', shouldOpen ? 'true' : 'false');
++                if (shouldOpen) options.querySelector('[aria-selected="true"]')?.focus();
++                return;
++            }
++            const option = event.target.closest('[data-company-color-option]');
++            if (option) {
++                const picker = option.closest('[data-company-color-picker]');
++                picker.querySelector('input[name="color"]').value = option.dataset.companyColorOption;
++                syncCompanyColorPicker(picker);
++                closeCompanyColorPickers(dialog);
++                picker.querySelector('[data-company-color-trigger]').focus();
++                return;
++            }
++            if (!event.target.closest('[data-company-color-picker]')) closeCompanyColorPickers(dialog);
++            if (closeOnBackdrop && event.target === dialog && $('#company-form').dataset.context === 'invoice-onboarding') dialog.close();
++        });
++        dialog.addEventListener('keydown', (event) => {
++            const open = dialog.querySelector('[data-company-color-options]:not([hidden])');
++            if (event.key === 'Escape' && open) {
++                event.preventDefault(); event.stopPropagation();
++                closeCompanyColorPickers(dialog);
++                dialog.querySelector('[data-company-color-trigger][aria-expanded="true"]')?.focus();
++                return;
++            }
++            const current = event.target.closest('[data-company-color-option]');
++            if (!current || !['ArrowRight','ArrowDown','ArrowLeft','ArrowUp','Home','End'].includes(event.key)) return;
++            const options = [...current.closest('[data-company-color-options]').querySelectorAll('[data-company-color-option]')];
++            const index = options.indexOf(current);
++            const next = event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1 : event.key === 'ArrowRight' ? Math.min(index + 1, options.length - 1) : event.key === 'ArrowLeft' ? Math.max(index - 1, 0) : event.key === 'ArrowDown' ? Math.min(index + 6, options.length - 1) : Math.max(index - 6, 0);
++            event.preventDefault(); options[next]?.focus();
++        });
++    }
+     function fillCompanyFields(form, record, { branch = false } = {}) {
+         const country = form.elements.country_code; const currency = form.elements.currency_code; const timezone = form.elements.timezone;
+         fillCountrySelect(country, branch ? 'Use company country' : 'Select country', record?.country_code || '');
+-        fillSelect(currency, state.companySettingsOptions.currencies || [], { valueKey: 'value', placeholder: branch ? 'Use company currency' : 'Select currency', label: (row) => `${row.value} · ${row.name}`, keepValue: record ? (record.currency_code || '') : (branch ? '' : 'BDT') });
++        const onboarding = form.dataset.context === 'invoice-onboarding';
++        fillSelect(currency, state.companySettingsOptions.currencies || [], { valueKey: 'value', placeholder: branch ? 'Use company currency' : 'Select currency', label: (row) => onboarding ? row.value : `${row.value} · ${row.name}`, keepValue: record ? (record.currency_code || '') : (branch ? '' : 'BDT') });
+         fillSelect(timezone, state.companySettingsOptions.timezones || [], { valueKey: 'value', placeholder: branch ? 'Use company timezone' : 'Select timezone', keepValue: record ? (record.timezone || '') : (branch ? '' : 'Asia/Dhaka') });
+         for (const field of (branch ? branchFields : companyFields)) {
+             if (!form.elements[field] || ['country_code', 'currency_code', 'timezone'].includes(field)) continue;
+             if (record) setControl(form, field, record[field] ?? null);
+         }
++        renderCompanyColorPickers(form);
+     }
+     function setLogoPreview(kind, url = null) {
+         const image = $(`#${kind}-logo-preview`); const placeholder = $(`#${kind}-logo-placeholder`); const remove = $(`#${kind}-logo-remove`);
++        const input = $(`#${kind}-logo-file`);
++        if (input?.dataset.previewUrl && input.dataset.previewUrl !== url) {
++            URL.revokeObjectURL(input.dataset.previewUrl);
++            delete input.dataset.previewUrl;
++        }
+         image.hidden = !url; placeholder.hidden = Boolean(url); image.src = url ? appUrl(url) : '';
+         remove.hidden = !url;
+     }
+     function previewSelectedLogo(kind, input) {
+         const file = input.files?.[0];
+         if (!file) return;
+-        const url = URL.createObjectURL(file); setLogoPreview(kind, url);
++        if (kind === 'company' && $('#company-form').dataset.context === 'invoice-onboarding' && (!['image/png','image/jpeg','image/webp'].includes(file.type) || file.size > 3 * 1024 * 1024)) {
++            setFormError('company-form-error', 'Choose a PNG, JPEG, or WebP image no larger than 3 MB.');
++            input.value = '';
++            setLogoPreview('company', state.currentCompany?.logo_url || null);
++            return;
++        }
++        setFormError(kind === 'company' ? 'company-form-error' : 'branch-form-error');
++        if (kind === 'company' && $('#company-form').dataset.context === 'invoice-onboarding') $('#company-form').dataset.removeLogo = '';
++        const url = URL.createObjectURL(file); setLogoPreview(kind, url); input.dataset.previewUrl = url;
+     }
+     async function uploadLogo(path, input) {
+         const file = input.files?.[0];
+@@ -6510,10 +6665,12 @@
+         if (payload.currency_code) payload.currency_code = payload.currency_code.toUpperCase();
+         return payload;
+     }
+-    async function openCompany(id = null) {
+-        if (id && !can('settings.read')) return;
++    async function openCompany(id = null, { context = 'settings' } = {}) {
++        if (id && !can('settings.read') && !can('settings.write')) return;
+         if (!id && !can('settings.write')) return;
+         const dialog = $('#company-dialog'); const form = $('#company-form');
++        form.dataset.context = context; form.dataset.removeLogo = '';
++        dialog.classList.toggle('invoice-company-data-onboarding', context === 'invoice-onboarding');
+         form.reset(); form.dataset.id = ''; state.currentCompany = null;
+         $('#company-logo-file').value = ''; setLogoPreview('company');
+         $('#company-contact-button').hidden = true;
+@@ -6525,7 +6682,7 @@
+             let company = null;
+             if (id) company = (await api(`/api/v1/companies/${id}`)).company;
+             state.currentCompany = company; form.dataset.id = company ? String(company.id) : '';
+-            $('#company-dialog-title').textContent = company ? company.name : 'New Company';
++            $('#company-dialog-title').textContent = context === 'invoice-onboarding' ? 'Set your company data' : (company ? company.name : 'New Company');
+             $('#company-contact-button').hidden = !company?.contact_id || !can('contacts.read');
+             fillCompanyFields(form, company);
+             setLogoPreview('company', company?.logo_url || null);
+@@ -6542,6 +6699,7 @@
+     function setCompanyFormEditable(editable) {
+         const form = $('#company-form');
+         $$('input,select,textarea', form).forEach((control) => { control.disabled = !editable; });
++        $$('[data-company-color-trigger],[data-company-color-option]', form).forEach((control) => { control.disabled = !editable; });
+         $('#company-logo-remove').disabled = !editable; $('#company-logo-file').disabled = !editable;
+         $('#add-branch').disabled = !editable || !state.currentCompany?.id;
+         form.querySelector('button[type="submit"]').disabled = !editable;
+@@ -6643,6 +6801,8 @@
+     }
+     async function saveCompany(event) {
+         event.preventDefault(); const form = $('#company-form'); if (!form.reportValidity()) return;
++        if (!can('settings.write')) return;
++        const invoiceOnboarding = form.dataset.context === 'invoice-onboarding';
+         setFormError('company-form-error'); $('#company-save-state').textContent = 'Saving…';
+         try {
+             const id = form.dataset.id;
+@@ -6653,15 +6813,28 @@
+             if ($('#company-logo-file').files?.[0]) {
+                 try { saved = (await uploadLogo(`/api/v1/companies/${saved.id}/logo`, $('#company-logo-file'))).company; $('#company-logo-file').value = ''; }
+                 catch (error) { logoError = error.message; }
++            } else if (invoiceOnboarding && form.dataset.removeLogo === '1' && saved.logo_path) {
++                try { saved = (await api(`/api/v1/companies/${saved.id}/logo`, { method: 'DELETE' })).company; }
++                catch (error) { logoError = error.message; }
+             }
++            form.dataset.removeLogo = '';
+             state.currentCompany = saved; form.dataset.id = String(saved.id);
+-            $('#company-dialog-title').textContent = saved.name;
++            $('#company-dialog-title').textContent = invoiceOnboarding ? 'Set your company data' : saved.name;
+             $('#company-contact-button').hidden = !saved.contact_id || !can('contacts.read');
+             setLogoPreview('company', saved.logo_url || null);
+             $('#company-branches').hidden = false; $('#add-branch').disabled = false;
+             renderBranches(saved.branches || []); await loadCompanies();
+             if (logoError) setFormError('company-form-error', `Company details were saved, but the logo was not uploaded: ${logoError}`);
+-            else showMessage($('#settings-message'), id ? 'Company settings updated.' : 'Company created.');
++            else if (invoiceOnboarding) {
++                $('#company-dialog').close();
++                try {
++                    await initializeAccountingSetup(saved.id);
++                    await loadInvoices();
++                    showMessage($('#invoicing-message'), 'Company data saved. Invoice headers and footers now use the updated company profile.');
++                } catch (error) {
++                    showMessage($('#invoicing-message'), `Company data was saved, but the invoice list could not refresh: ${error.message}`, true);
++                }
++            } else showMessage($('#settings-message'), id ? 'Company settings updated.' : 'Company created.');
+         } catch (error) { setFormError('company-form-error', error.message); }
+         finally { $('#company-save-state').textContent = ''; }
+     }
+@@ -6702,6 +6875,12 @@
+         if (input.files?.length) {
+             input.value = ''; setLogoPreview(kind, current?.logo_url || null); return;
+         }
++        if (kind === 'company' && $('#company-form').dataset.context === 'invoice-onboarding') {
++            $('#company-form').dataset.removeLogo = current?.logo_path ? '1' : '';
++            setLogoPreview(kind);
++            setFormError('company-form-error');
++            return;
++        }
+         if (!current?.logo_path) { setLogoPreview(kind); return; }
+         try {
+             const companyId = Number(state.currentCompany.id);
+@@ -7960,8 +8139,16 @@
+         $('#vendor-bank-match-form').addEventListener('submit', reconcileVendorPayment);
+         $('#invoice-company').addEventListener('change', () => {
+             const companyId=$('#invoice-company').value;
++            state.invoiceOnboardingDismissed = false;
+             initializeInvoicing(companyId).catch((error)=>showMessage($('#invoicing-message'),error.message,true));
+         });
++        $('#invoice-onboarding-dismiss').addEventListener('click', () => { state.invoiceOnboardingDismissed = true; renderInvoiceOnboarding(); });
++        $('#invoice-onboarding-company-action').addEventListener('click', () => {
++            const companyId = Number($('#invoice-company').value);
++            if (!companyId) { showMessage($('#invoicing-message'), 'Select a company before editing its document details.', true); return; }
++            openCompany(companyId, { context: 'invoice-onboarding' }).catch((error) => showMessage($('#invoicing-message'), error.message, true));
++        });
++        $('#invoice-onboarding-create-action').addEventListener('click', () => openDirectInvoice().catch((error) => showMessage($('#invoicing-message'), error.message, true)));
+         $('#invoice-new').addEventListener('click', () => openDirectInvoice().catch((error) => setFormError('direct-invoice-error', error.message)));
+         $('#invoice-product-catalog').addEventListener('click', async () => {
+             try { await openSharedProductCatalog({ channel: 'invoice', companyId: $('#invoice-company').value || state.defaultCompanyId, title: 'Invoice Product Catalog', description: 'Choose a service from the shared product master to start a direct customer invoice.', onSelect: can('invoicing.write') && can('contacts.read') ? (product) => openDirectInvoice({ companyId: $('#invoice-company').value || state.defaultCompanyId, product_id: product.id, catalog_product: product }) : null }); }
+@@ -8289,6 +8476,16 @@
+         $$('[data-chatter-cancel]').forEach((button) => button.addEventListener('click', () => { if (button.dataset.chatterCancel === 'message') $('#contact-message-composer').hidden = true; else $('#contact-activity-composer').hidden = true; }));
+         $('#contact-form').elements.contact_type.addEventListener('change', updateUboControls);
+         $('#company-form').addEventListener('submit', saveCompany);
++        $('#company-dialog').addEventListener('close', () => {
++            const form = $('#company-form');
++            $('#company-logo-file').value = '';
++            setLogoPreview('company', state.currentCompany?.logo_url || null);
++            form.dataset.removeLogo = '';
++            form.dataset.context = 'settings';
++            $('#company-dialog').classList.remove('invoice-company-data-onboarding');
++        });
++        bindCompanyColorPicker($('#company-dialog'), { closeOnBackdrop: true });
++        bindCompanyColorPicker($('#branch-dialog'));
+         $('#document-prefix-company').addEventListener('change', () => loadDocumentPrefixes($('#document-prefix-company').value).catch((error) => showMessage($('#document-prefix-message'), error.message, true)));
+         $('#document-prefix-form').addEventListener('submit', saveDocumentPrefixes);
+         $('#branch-form').addEventListener('submit', saveBranch);
+diff --git a/php-erp/public/shared-document-print.css b/php-erp/public/shared-document-print.css
+index 37b032b..40cee0b 100644
+--- a/php-erp/public/shared-document-print.css
++++ b/php-erp/public/shared-document-print.css
+@@ -40,6 +40,9 @@ body.erp-document-print {
+ }
+ 
+ .doc-company { min-width: 0; }
++.doc-company.has-logo { display: grid; grid-template-columns: 22mm minmax(0,1fr); gap: 3mm; align-items: start; }
++.doc-company-logo { display: block; width: 22mm; max-height: 22mm; object-fit: contain; object-position: left top; }
++.doc-company-details { min-width: 0; }
+ .doc-company h1 { margin: 0 0 1mm; color: #164f41; font-size: 13pt; line-height: 1.2; font-weight: 700; }
+ .doc-company p { margin: .35mm 0; color: var(--doc-muted); font-size: 9.5pt; line-height: 1.25; }
+ 
+diff --git a/php-erp/public/shared-document-print.js b/php-erp/public/shared-document-print.js
+index 1943836..ce8fc38 100644
+--- a/php-erp/public/shared-document-print.js
++++ b/php-erp/public/shared-document-print.js
+@@ -176,17 +176,17 @@
+         return conversion ? `${unit} · ${conversion}` : unit;
+     }
+ 
+-    function lineMarkup(line, index, currencyCode) {
++    function lineMarkup(line, index, currencyCode, displayMoney = money) {
+         const description = text(line.description || line.product_name || '—');
+         const productClass = ({ cp: 'CP', non_cp: 'Non-CP', unclassified: 'Unclassified' })[String(line.product_class || '').toLowerCase()] || '—';
+         const discount = amount(line.discount_percent);
+         const details = discount > 0 ? `Discount ${numberText(discount, 2)}%` : '';
+         const lineTotal = line.total !== undefined ? line.total : amount(line.subtotal) + amount(line.tax_amount);
+         const descriptionMarkup = escapeHtml(description).replaceAll('\n', '<br>');
+-        return `<tr><td class="doc-sl">${index + 1}</td><td class="doc-description"><strong>${descriptionMarkup}</strong>${details ? `<small>${escapeHtml(details)}</small>` : ''}</td><td class="doc-cp"><span>${escapeHtml(productClass)}</span></td><td class="doc-number">${money(line.unit_price)}</td><td class="doc-supply">${escapeHtml(lineSupply(line))}</td><td class="doc-number">${escapeHtml(numberText(line.quantity))}</td><td class="doc-number">${money(lineTotal)}</td></tr>`;
++        return `<tr><td class="doc-sl">${index + 1}</td><td class="doc-description"><strong>${descriptionMarkup}</strong>${details ? `<small>${escapeHtml(details)}</small>` : ''}</td><td class="doc-cp"><span>${escapeHtml(productClass)}</span></td><td class="doc-number">${escapeHtml(displayMoney(line.unit_price))}</td><td class="doc-supply">${escapeHtml(lineSupply(line))}</td><td class="doc-number">${escapeHtml(numberText(line.quantity))}</td><td class="doc-number">${escapeHtml(displayMoney(lineTotal))}</td></tr>`;
+     }
+ 
+-    function summaryMarkup(record, lines, total, currencyCode) {
++    function summaryMarkup(record, lines, total, currencyCode, displayMoney = money) {
+         const payments = record.amount_paid !== undefined
+             ? amount(record.amount_paid)
+             : (record.payments || []).reduce((sum, payment) => sum + amount(payment.amount), 0);
+@@ -200,21 +200,24 @@
+             : Math.max(0, amount(total) - payments - adjustments);
+         const signedCurrentOpen = isCredit ? -currentOpen : currentOpen;
+         const rows = [
+-            ['Previous Outstanding (+)', money(previousAmount)],
+-            ['Payments (-)', money(payments)],
+-            ['Adjustments (-)', money(adjustments)],
+-            ['Current Charges (+)', money(isCredit ? -amount(total) : total)]
++            ['Previous Outstanding (+)', displayMoney(previousAmount)],
++            ['Payments (-)', displayMoney(payments)],
++            ['Adjustments (-)', displayMoney(adjustments)],
++            ['Current Charges (+)', displayMoney(isCredit ? -amount(total) : total)]
+         ];
+-        rows.push(['Total Outstanding', money(previousAmount + signedCurrentOpen)]);
++        rows.push(['Total Outstanding', displayMoney(previousAmount + signedCurrentOpen)]);
+         return `<section class="doc-account-summary"><div class="doc-section-bar">Account Summary:</div><div class="doc-summary-rows">${rows.map(([label, value], index) => `<div class="${index === rows.length - 1 ? 'is-total' : ''}"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`).join('')}</div></section>`;
+     }
+ 
+     function buildDocument({ kind, record = {}, company = {}, party = {} }) {
+         const presentation = getPresentation(kind, record);
+         const currencyCode = presentation.currency || record.currency_code || 'BDT';
++        const isCustomerInvoice = kind === 'invoice' || kind === 'invoice-sales';
++        const currencySymbol = isCustomerInvoice ? text(record.currency_symbol) : '';
++        const displayMoney = (value) => currencySymbol ? `${currencySymbol} ${money(value)}` : money(value);
+         const lines = Array.isArray(record.lines) ? record.lines : [];
+         const total = presentation.total !== undefined ? amount(presentation.total) : lines.reduce((sum, line) => sum + amount(line.total), 0);
+-        const currencyLabel = String(currencyCode).toUpperCase() === 'BDT' ? 'Tk' : String(currencyCode).toUpperCase();
++        const currencyLabel = currencySymbol || (String(currencyCode).toUpperCase() === 'BDT' ? 'Tk' : String(currencyCode).toUpperCase());
+         const companyContact = company.contact || {};
+         const companyName = text(record.print_company_legal_name || company.legal_name || record.print_company_name || company.name || 'Company');
+         const companyAddress = addressLines(companyContact);
+@@ -224,8 +227,10 @@
+             record.print_company_state, record.print_company_country_code
+         ].map(text).filter(Boolean));
+         const companyPhone = text(companyContact.phone || company.phone || record.print_company_phone);
++        const companyMobile = text(companyContact.mobile || company.mobile || record.print_company_mobile);
+         const companyEmail = text(companyContact.email || company.email || record.print_company_email);
+         const companyTax = text(companyContact.tax_id || company.tax_id || record.print_company_tax_id);
++        const companyLogoMarkup = isCustomerInvoice && company.logo_url ? `<img class="doc-company-logo" src="${escapeHtml(company.logo_url)}" alt="${escapeHtml(companyName)} logo">` : '';
+         const partyAddress = record.print_invoice_address || party || {};
+         const partyAddressMarkup = formattedAddress(addressLines(partyAddress));
+         const partyPhone = text(partyAddress.phone || partyAddress.mobile || record.supplier_phone || record.invoice_contact_phone || record.customer_phone);
+@@ -238,7 +243,7 @@
+         const note = text(record.note || record.terms || record.terms_and_conditions);
+         const status = text(record.payment_state || (amount(record.amount_paid) >= total && total > 0 ? 'paid' : total > 0 ? 'unpaid' : presentation.state || 'draft')).replaceAll('_', ' ').toUpperCase();
+         const words = amountInWords(total, currencyCode);
+-        const lineRows = lines.map((line, index) => lineMarkup(line, index, currencyCode)).join('') || '<tr><td class="doc-empty" colspan="7">No line items.</td></tr>';
++        const lineRows = lines.map((line, index) => lineMarkup(line, index, currencyCode, displayMoney)).join('') || '<tr><td class="doc-empty" colspan="7">No line items.</td></tr>';
+         const meta = [
+             [presentation.referenceLabel, presentation.reference],
+             [presentation.partnerReferenceLabel, presentation.partnerReference],
+@@ -258,14 +263,16 @@
+             ? amount(record.amount_residual)
+             : Math.max(0, total - amount(record.amount_paid) - amount(record.amount_credited));
+         const outstanding = previousOutstanding + (isCredit ? -currentOpen : currentOpen);
+-        const outstandingBlock = `<section class="doc-outstanding"><strong>Current outstanding: ${escapeHtml(currencyLabel)} ${money(outstanding)}</strong><span>Payment status: ${escapeHtml(status)}</span></section>`;
+         const receivedLabel = kind === 'purchase' || kind === 'vendor-bill' ? 'Supplier Received' : 'Customer Received';
++        const outstandingText = currencySymbol ? `${currencySymbol} ${money(outstanding)}` : `${currencyLabel} ${money(outstanding)}`;
++        const formattedOutstandingBlock = `<section class="doc-outstanding"><strong>Current outstanding: ${escapeHtml(outstandingText)}</strong><span>Payment status: ${escapeHtml(status)}</span></section>`;
++        const companyLogoClass = companyLogoMarkup ? ' has-logo' : '';
+         return `<!doctype html>
+ <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(presentation.title)} · ${escapeHtml(presentation.reference || '')}</title><link rel="stylesheet" href="${escapeHtml(stylesheetUrl)}"></head>
+ <body class="erp-document-print"><main class="erp-print-sheet">
+-<header class="doc-header"><section class="doc-company"><h1>${escapeHtml(companyName)}</h1>${companyAddress.map((line) => `<p>${escapeHtml(line)}</p>`).join('')}${companyTax ? `<p>TIN: ${escapeHtml(companyTax)}</p>` : ''}${companyPhone ? `<p>${escapeHtml(companyPhone)}</p>` : ''}${companyEmail ? `<p>${escapeHtml(companyEmail)}</p>` : ''}</section><section class="doc-meta">${meta.map(([label, value]) => `<div><strong>${escapeHtml(label)}</strong><span>:</span><span>${escapeHtml(value || '—')}</span></div>`).join('')}</section></header>
+-<section class="doc-parties"><section class="doc-party"><div class="doc-section-bar">${escapeHtml(presentation.partyLabel)}:</div><div class="doc-party-body"><strong>${escapeHtml(presentation.partyLabel.replace(':', ''))}: ${escapeHtml(presentation.partyName || '—')}</strong>${partyAddressMarkup || '<p>Address not provided</p>'}${destinationLine}${terms}${contactLines}</div></section>${summaryMarkup(record, lines, total, currencyCode)}</section>
+-<table class="doc-lines"><colgroup><col class="col-sl"><col class="col-description"><col class="col-cp"><col class="col-price"><col class="col-supply"><col class="col-qty"><col class="col-amount"></colgroup><thead><tr><th>SL</th><th>Product Description</th><th>CP</th><th>Unit Price (${escapeHtml(currencyLabel)})</th><th>Supply</th><th>Qty</th><th>Amount (${escapeHtml(currencyLabel)})</th></tr></thead><tbody>${lineRows}</tbody><tfoot><tr><td colspan="7"><strong>Amount in words:</strong> ${escapeHtml(words)}</td></tr></tfoot></table>${noteMarkup}${outstandingBlock}
++<header class="doc-header"><section class="doc-company${companyLogoClass}">${companyLogoMarkup}<div class="doc-company-details"><h1>${escapeHtml(companyName)}</h1>${companyAddress.map((line) => `<p>${escapeHtml(line)}</p>`).join('')}${companyTax ? `<p>TIN: ${escapeHtml(companyTax)}</p>` : ''}${companyPhone ? `<p>${escapeHtml(companyPhone)}</p>` : ''}${companyMobile ? `<p>Mobile: ${escapeHtml(companyMobile)}</p>` : ''}${companyEmail ? `<p>${escapeHtml(companyEmail)}</p>` : ''}</div></section><section class="doc-meta">${meta.map(([label, value]) => `<div><strong>${escapeHtml(label)}</strong><span>:</span><span>${escapeHtml(value || '—')}</span></div>`).join('')}</section></header>
++<section class="doc-parties"><section class="doc-party"><div class="doc-section-bar">${escapeHtml(presentation.partyLabel)}:</div><div class="doc-party-body"><strong>${escapeHtml(presentation.partyLabel.replace(':', ''))}: ${escapeHtml(presentation.partyName || '—')}</strong>${partyAddressMarkup || '<p>Address not provided</p>'}${destinationLine}${terms}${contactLines}</div></section>${summaryMarkup(record, lines, total, currencyCode, displayMoney)}</section>
++<table class="doc-lines"><colgroup><col class="col-sl"><col class="col-description"><col class="col-cp"><col class="col-price"><col class="col-supply"><col class="col-qty"><col class="col-amount"></colgroup><thead><tr><th>SL</th><th>Product Description</th><th>CP</th><th>Unit Price (${escapeHtml(currencyLabel)})</th><th>Supply</th><th>Qty</th><th>Amount (${escapeHtml(currencyLabel)})</th></tr></thead><tbody>${lineRows}</tbody><tfoot><tr><td colspan="7"><strong>Amount in words:</strong> ${escapeHtml(words)}</td></tr></tfoot></table>${noteMarkup}${formattedOutstandingBlock}
+ <footer class="doc-signatures"><div><span></span><strong>Issued By</strong><small>${escapeHtml(presentation.issuedBy || '')}</small></div><div><span></span><strong>${receivedLabel}</strong><small>${escapeHtml(receiverName)}</small></div></footer>
+ </main><script>window.addEventListener('load',function(){window.setTimeout(function(){window.print();},250);},{once:true});<\/script></body></html>`;
+     }
+diff --git a/theme.css b/theme.css
+index abb6852..9ac73ef 100644
+--- a/theme.css
++++ b/theme.css
+@@ -999,6 +999,35 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
+ .invoice-localization span { color: #74818a; font-size: 11px; }
+ .invoice-localization > p { grid-column: 1/-1; margin: 0; padding: 10px 12px; border-radius: 6px; color: #6b737a; background: #f6f8f9; font-size: 10px; line-height: 1.55; }
+ .invoice-layout-preview { display: grid; gap: 9px; padding: 15px; border: 1px solid #e1e6e7; border-radius: 8px; background: #f5f7f8; }
++.invoice-company-data-grid, .invoice-document-style-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px 18px; }
++.invoice-company-data-grid .field, .invoice-document-style-grid .field { min-width: 0; }
++.invoice-company-data-grid input[type="color"] { width: 44px; height: 30px; padding: 2px; }
++.invoice-company-data-grid .field.wide, .invoice-document-style-grid .field.wide, .invoice-company-logo-field { grid-column: 1/-1; }
++.invoice-company-logo-field > label:first-child { display: block; margin-bottom: 7px; color: #39464e; font-size: 12px; font-weight: 600; }
++.invoice-document-logo-control { display: flex; align-items: center; gap: 13px; min-height: 88px; padding: 10px 12px; border: 1px solid #dbe2e6; border-radius: 6px; background: #fff; }
++.invoice-document-logo-preview { display: grid; width: 88px; height: 66px; flex: 0 0 auto; place-items: center; overflow: hidden; border: 1px solid #e3e8ea; border-radius: 4px; background: #fff; }
++.invoice-document-logo-preview img { max-width: 100%; max-height: 100%; object-fit: contain; }
++.invoice-document-logo-placeholder { color: #8b98a2; font-size: 28px; }
++.invoice-document-logo-control > div:last-child { display: grid; gap: 4px; min-width: 0; }
++.invoice-document-logo-control strong { color: #38464e; font-size: 12px; }
++.invoice-document-logo-control small, .invoice-company-branches-note > span { color: #6e7a84; font-size: 11px; line-height: 1.4; }
++.invoice-document-logo-actions, .invoice-background-upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
++.invoice-document-logo-actions .action-button, .invoice-background-upload-row .action-button { width: fit-content; min-height: 28px; padding: 4px 9px; font-size: 11px; cursor: pointer; }
++.invoice-document-logo-actions .action-button input, .invoice-background-upload-row .action-button input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }
++.invoice-company-branches-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0 0; padding: 9px 11px; border-radius: 5px; background: #f5f7f8; }
++.invoice-company-branches-note .text-link { flex: 0 0 auto; }
++.invoice-layout-radio-field { min-width: 0; margin: 0; padding: 0; border: 0; }
++.invoice-layout-radio-field legend { margin-bottom: 6px; color: #39464e; font-size: 12px; font-weight: 600; }
++.invoice-layout-choices { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 7px; }
++.invoice-layout-choice { position: relative; display: flex; min-height: 35px; align-items: center; justify-content: center; padding: 4px 8px; border: 1px solid #cfd7dc; border-radius: 4px; color: #495761; background: #fff; font-size: 12px; cursor: pointer; }
++.invoice-layout-choice:has(input:checked) { border-color: #55708e; color: #354f77; background: #f0f4f8; box-shadow: inset 0 0 0 1px #55708e; }
++.invoice-layout-choice input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
++.invoice-document-colors { display: flex; flex-wrap: wrap; gap: 12px; }
++.invoice-document-colors label { display: flex; align-items: center; gap: 8px; color: #52606a; font-size: 11px; }
++.invoice-document-colors input { width: 36px; height: 28px; padding: 2px; border: 1px solid #d2d9de; border-radius: 4px; background: #fff; }
++.invoice-background-upload-row { margin-top: 7px; }
++.invoice-background-upload-row small { color: #72808a; font-size: 10px; }
++.invoice-document-style-section .field > small { display: block; margin-top: 4px; color: #71808a; font-size: 10px; line-height: 1.45; }
+ .invoice-paper { width: min(100%,900px); margin: 0 auto; padding: 34px 38px; border: 1px solid #e0e4e8; border-radius: 4px; background: #fff; box-shadow: 0 4px 18px rgba(30,44,55,.07); color: #283541; }
+ .invoice-paper.compact { width: min(100%,760px); padding: 24px 28px; }
+ .invoice-paper-header { display: grid; grid-template-columns: 50px minmax(0,1fr) minmax(190px,auto); gap: 14px; align-items: start; padding-bottom: 20px; border-bottom: 2px solid #108b89; }
+@@ -1236,7 +1265,26 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
+ .sales-document-print-choice-mark { width: 42px; height: 42px; display: grid; place-items: center; border-radius: 11px; background: #e8f4ef; color: #087f68; font-size: 23px; }
+ .sales-document-print-choice strong { font-size: 14px; }
+ .sales-document-print-choice small { color: #66776f; font-size: 11px; line-height: 1.4; }
+-.shared-print-document { display: flex; flex-direction: column; width: min(100%, 900px); min-height: 1120px; margin: 0 auto; padding: 36px 46px 28px; background: #fff; color: #171b19; font: 12px/1.35 Arial, Helvetica, sans-serif; }
++.shared-print-document { position: relative; isolation: isolate; display: flex; flex-direction: column; width: min(100%, 900px); min-height: 1120px; margin: 0 auto; overflow: hidden; padding: 36px 46px 28px; background: #fff; color: var(--invoice-document-ink,#000); font: 12px/1.35 var(--invoice-document-font,Lato,Arial,sans-serif); }
++.shared-print-document > :not(.shared-print-background) { position: relative; z-index: 1; }
++.shared-print-background { position: absolute; z-index: 0; inset: 0; overflow: hidden; pointer-events: none; }
++.shared-print-background img { width: 100%; height: 100%; object-fit: cover; opacity: .11; }
++.shared-print-document[data-layout-background="geometric"] .shared-print-background { background: radial-gradient(circle at 95% 7%,#dceaf4 0 13%,transparent 13.2%),linear-gradient(135deg,transparent 0 68%,#f0f4f8 68% 70%,transparent 70%); opacity: .72; }
++.shared-print-document.is-boxed .shared-print-table th, .shared-print-document.is-boxed .shared-print-table td { border-width: 1.5px; }
++.shared-print-document.is-boxed .shared-print-party, .shared-print-document.is-boxed .shared-print-account { padding: 8px; border: 1px solid #ccd4da; border-radius: 5px; }
++.shared-print-document.is-bold .shared-print-company h1 { font-size: 22px; }
++.shared-print-document.is-bold .shared-print-party h2, .shared-print-document.is-bold .shared-print-account h2 { min-height: 36px; }
++.shared-print-document.is-striped .shared-print-table tbody tr:nth-child(odd):not(.shared-print-words):not(.shared-print-special-row) { background: #f0f3f5; }
++.shared-print-company-brand { display: flex; align-items: center; gap: 10px; min-width: 0; margin-bottom: 3px; }
++.shared-print-company-logo { display: block; max-width: 70px; max-height: 54px; object-fit: contain; }
++.shared-print-company-heading { display: grid; gap: 2px; min-width: 0; }
++.shared-print-company .shared-print-tagline { color: #536174; font-size: 10px; font-style: italic; }
++.shared-print-company-details { margin: 3px 0; }
++.shared-print-company h1 { color: var(--invoice-document-primary,#555); }
++.shared-print-party h2, .shared-print-account h2 { background: var(--invoice-document-primary,#555); }
++.shared-print-table th { color: var(--invoice-document-primary,#555); }
++.shared-print-proforma { align-self: center; margin: 0 0 12px; padding: 4px 10px; border: 1px solid var(--invoice-document-primary,#555); border-radius: 4px; color: var(--invoice-document-primary,#555); font-size: 11px; font-weight: 700; letter-spacing: .06em; }
++.shared-print-footer { margin: 10px 0 0; color: #49545c; font-size: 10px; line-height: 1.45; white-space: pre-wrap; }
+ .shared-print-header { display: grid; grid-template-columns: minmax(0,1.25fr) minmax(290px,1fr); gap: 32px; align-items: start; margin-bottom: 18px; }
+ .shared-print-company { display: grid; align-content: start; justify-items: start; gap: 1px; color: #55756b; }
+ .shared-print-eyebrow { margin-bottom: 3px; color: #07886d; font-size: 9px; font-weight: 700; letter-spacing: .12em; }
+@@ -1291,6 +1339,25 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
+ .shared-print-signatures strong { font-size: 11px; }
+ .shared-print-signatures small, .shared-print-signatures em { min-height: 12px; color: #648579; font-size: 9px; font-style: normal; }
+ .shared-print-signatures em { justify-self: end; white-space: nowrap; }
++.shared-print-document { color: var(--invoice-document-ink,#000); font-family: var(--invoice-document-font,Lato,Arial,sans-serif); }
++.shared-print-company-brand { display: flex; align-items: center; gap: 10px; min-width: 0; margin-bottom: 3px; }
++.shared-print-company-logo { display: block; max-width: 70px; max-height: 54px; object-fit: contain; }
++.shared-print-company-heading { display: grid; gap: 2px; min-width: 0; }
++.shared-print-company .shared-print-tagline { color: #536174; font-size: 10px; font-style: italic; }
++.shared-print-company-details { display: grid !important; margin: 3px 0; }
++.shared-print-company h1 { color: var(--invoice-document-primary,#555555); }
++.shared-print-party h2, .shared-print-account h2 { background: var(--invoice-document-primary,#555555); }
++.shared-print-table th { color: var(--invoice-document-primary,#555555); }
++.shared-print-proforma { align-self: center; margin: 0 0 12px; padding: 4px 10px; border: 1px solid var(--invoice-document-primary,#555555); border-radius: 4px; color: var(--invoice-document-primary,#555555); font-size: 11px; font-weight: 700; letter-spacing: .06em; }
++.shared-print-footer { margin: 10px 0 0; color: #49545c; font-size: 10px; line-height: 1.45; white-space: pre-wrap; }
++.shared-print-background { position: absolute; z-index: 0; inset: 0; overflow: hidden; pointer-events: none; }
++.shared-print-document > :not(.shared-print-background) { position: relative; z-index: 1; }
++.shared-print-background img { width: 100%; height: 100%; object-fit: cover; opacity: .11; }
++.shared-print-document[data-layout-background="geometric"] .shared-print-background { background: radial-gradient(circle at 95% 7%,#dceaf4 0 13%,transparent 13.2%),linear-gradient(135deg,transparent 0 68%,#f0f4f8 68% 70%,transparent 70%); opacity: .72; }
++.shared-print-document.is-boxed .shared-print-table th, .shared-print-document.is-boxed .shared-print-table td { border-width: 1.5px; }
++.shared-print-document.is-boxed .shared-print-party, .shared-print-document.is-boxed .shared-print-account { padding: 8px; border: 1px solid #ccd4da; border-radius: 5px; }
++.shared-print-document.is-bold .shared-print-company h1 { font-size: 22px; }
++.shared-print-document.is-striped .shared-print-table tbody tr:nth-child(odd):not(.shared-print-words):not(.shared-print-special-row) { background: #f0f3f5; }
+ .shared-print-document.is-delivery-challan { width: min(100%, 900px); }
+ .shared-print-parties.is-delivery-challan-parties { grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
+ .shared-print-table.is-delivery-challan { min-width: 0; }
+@@ -1325,7 +1392,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
+   #modal-root:has(.shared-document-preview-body) .modal-card { width: 100% !important; max-width: none !important; max-height: none !important; overflow: visible !important; border: 0 !important; box-shadow: none !important; }
+   #modal-root:has(.shared-document-preview-body) .modal-header, #modal-root:has(.shared-document-preview-body) .modal-footer { display: none !important; }
+   #modal-root:has(.shared-document-preview-body) .modal-body { padding: 0 !important; overflow: visible !important; background: #fff !important; }
+-  #modal-root:has(.shared-document-preview-body) .shared-print-document { width: 100% !important; min-height: 297mm; padding: 12mm 11mm 10mm !important; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
++  #modal-root:has(.shared-document-preview-body) .shared-print-document { width: 100% !important; min-height: 0; padding: 12mm 11mm 10mm !important; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
++  #modal-root:has(.shared-document-preview-body) .shared-print-document[data-paper-format="A4"] { min-height: 297mm; }
++  #modal-root:has(.shared-document-preview-body) .shared-print-document[data-paper-format="Letter"] { min-height: 279.4mm; }
+   .shared-print-table thead { display: table-header-group; }
+   .shared-print-table tr, .shared-print-parties, .shared-print-balance { break-inside: avoid; page-break-inside: avoid; }
+ }
+@@ -9659,11 +9728,16 @@ body[data-user-theme="dark"] .settings-user-access-row select, body[data-user-th
+ .customer-invoice-register .invoice-customer-empty p { margin: 0 0 4px; color: #687581; font-size: 13px; line-height: 1.45; }
+ .customer-invoice-register .invoice-customer-empty .action-button { min-height: 32px; padding: 6px 12px; font-size: 12px; }
+ .customer-invoice-onboarding { position: relative; overflow: hidden; padding: 24px 26px 20px; border-bottom: 1px solid #dce1e5; background: #f2f3f5; }
+-.invoice-onboarding-grid { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); min-height: 177px; }
+-.invoice-onboarding-track { position: absolute; z-index: 0; top: 55px; right: 12%; left: 12%; height: 2px; background: linear-gradient(90deg,#c9cdd2 0%,#9b748f 100%); }
++.invoice-onboarding-grid { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); min-height: 187px; }
++.invoice-onboarding-track { position: absolute; z-index: 0; top: 34px; right: 12%; left: 12%; height: 2px; background: linear-gradient(90deg,#d3868a 0%,#965d80 50%,#485c8c 100%); transform: scaleX(0); transform-origin: left center; animation: invoice-onboarding-track-in .72s ease-out .12s forwards; }
++.invoice-onboarding-step { animation: invoice-onboarding-step-in .48s cubic-bezier(.2,.75,.3,1) both; }
++.invoice-onboarding-step:nth-child(1) { animation-delay: .04s; }
++.invoice-onboarding-step:nth-child(2) { animation-delay: .13s; }
++.invoice-onboarding-step:nth-child(3) { animation-delay: .22s; }
++.invoice-onboarding-step:nth-child(4) { animation-delay: .31s; }
+ .invoice-onboarding-step { display: flex; min-width: 0; flex-direction: column; align-items: center; padding: 0 15px; text-align: center; }
+-.invoice-onboarding-icon { display: grid; width: 48px; height: 52px; place-items: center; color: #748bb2; background: #f2f3f5; }
+-.invoice-onboarding-icon svg { width: 42px; height: 42px; fill: #fff; stroke: currentColor; stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; }
++.invoice-onboarding-icon { position: relative; z-index: 1; display: grid; width: 56px; height: 64px; flex: 0 0 auto; place-items: center; color: #435987; background: #f2f3f5; }
++.invoice-onboarding-icon svg { display: block; width: 52px; height: 60px; overflow: visible; }
+ .invoice-onboarding-step h2 { margin: 4px 0 3px; color: #263343; font-size: 15px; font-weight: 500; line-height: 1.35; }
+ .invoice-onboarding-step p { max-width: 265px; min-height: 36px; margin: 0; color: #536174; font-size: 13px; line-height: 1.45; }
+ .invoice-onboarding-action { display: flex; min-height: 34px; flex-direction: column; align-items: center; justify-content: flex-end; gap: 3px; }
+@@ -9675,6 +9749,11 @@ body[data-user-theme="dark"] .settings-user-access-row select, body[data-user-th
+ .invoice-onboarding-note { color: #718090; font-size: 11px; line-height: 1.2; }
+ .invoice-onboarding-dismiss { position: absolute; z-index: 2; top: 8px; right: 10px; display: grid; width: 28px; height: 28px; place-items: center; border: 0; border-radius: 4px; color: #38434b; background: transparent; font-size: 25px; line-height: 1; }
+ .invoice-onboarding-dismiss:hover { background: #e4e7e9; }
++@keyframes invoice-onboarding-step-in { from { opacity: 0; transform: translateY(7px) scale(.86); } to { opacity: 1; transform: translateY(0) scale(1); } }
++@keyframes invoice-onboarding-track-in { to { transform: scaleX(1); } }
++@media (prefers-reduced-motion: reduce) {
++  .invoice-onboarding-step, .invoice-onboarding-track { animation: none; transform: none; }
++}
+ @media (max-width: 1100px) {
+   .customer-invoice-register .invoice-toolbar { grid-template-columns: minmax(250px,1fr) minmax(280px,1.3fr) auto; }
+   .customer-invoice-register .sales-toolbar-end { gap: 5px; }
+@@ -9693,6 +9772,23 @@ body[data-user-theme="dark"] .settings-user-access-row select, body[data-user-th
+   .invoice-onboarding-step p { min-height: auto; }
+   .invoice-onboarding-step { padding: 0 8px; }
+ }
++@media (max-width: 760px) {
++  .invoice-company-data-grid, .invoice-document-style-grid { grid-template-columns: minmax(0,1fr); }
++  .invoice-company-data-grid .field.wide, .invoice-document-style-grid .field.wide, .invoice-company-logo-field { grid-column: auto; }
++  .invoice-layout-choices { grid-template-columns: repeat(2,minmax(0,1fr)); }
++  .invoice-company-branches-note { align-items: flex-start; flex-direction: column; }
++  .invoice-layout-preview { min-width: 0; padding: 8px; overflow: hidden; }
++  .invoice-layout-preview .shared-print-document { width: 100%; min-width: 0; min-height: 0; padding: 14px 9px; }
++  .invoice-layout-preview .shared-print-header { grid-template-columns: minmax(0,1fr); gap: 8px; }
++  .invoice-layout-preview .shared-print-parties { grid-template-columns: minmax(0,1fr); gap: 8px; }
++  .invoice-layout-preview .shared-print-meta > div { grid-template-columns: minmax(70px,1fr) 7px minmax(0,1fr); gap: 2px; }
++  .invoice-layout-preview .shared-print-meta dt, .invoice-layout-preview .shared-print-meta dd { min-width: 0; overflow-wrap: anywhere; font-size: 8px; }
++  .invoice-layout-preview .shared-print-table { width: 100%; min-width: 0; table-layout: fixed; font-size: 7px; }
++  .invoice-layout-preview .shared-print-table th, .invoice-layout-preview .shared-print-table td { padding: 3px 2px; overflow-wrap: anywhere; word-break: break-word; }
++  .invoice-layout-preview .shared-print-table th { font-size: 7px; }
++  .invoice-layout-preview .shared-print-signatures { grid-template-columns: 1fr 1fr; gap: 10px; padding-top: 20px; }
++  .invoice-layout-preview .shared-print-signatures em { grid-column: 1/-1; justify-self: end; }
++}
+ 
+ /* Invoice record view: Odoo-style document context, smart buttons and payment state. */
+ .erp-odoo-invoice-page .invoice-object-toolbar {
+@@ -15046,3 +15142,42 @@ body:has(.accounting-review-purchase-table) .primary-nav button { font-size: 14p
+   line-height: 1.45;
+ }
+ .purchase-order-document-page .purchase-source-line-warning strong { font-weight: 600; }
++.modal-card.inventory-invoice-company-data-modal { display: flex; width: min(980px, calc(100vw - 48px)); max-height: min(92vh, 900px); flex-direction: column; overflow: hidden; border-radius: 4px; font-family: "Roboto", "Segoe UI", Arial, sans-serif; }
++.inventory-invoice-company-data-modal > form { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; }
++.inventory-invoice-company-data-modal > .modal-header { min-height: 58px; align-items: center; padding: 13px 16px; }
++.inventory-invoice-company-data-modal > .modal-header h2 { color: #202a32; font-size: 16px; font-weight: 600; }
++.inventory-invoice-company-data-modal .inventory-invoice-company-data-body { min-height: 0; flex: 1 1 auto; overflow: auto; padding: 0; }
++.inventory-invoice-company-identity { display: grid; grid-template-columns: minmax(0, 1fr) 90px; align-items: center; gap: 18px; padding: 11px 16px; }
++.inventory-invoice-company-identity .settings-company-record-logo { justify-self: end; }
++.inventory-invoice-company-identity .settings-company-logo-control { width: 90px; height: 90px; }
++.inventory-invoice-company-identity .settings-company-logo-preview { border-radius: 0; }
++.inventory-invoice-company-identity .settings-company-name-field { gap: 3px; color: #14191f; font-size: 14px; font-weight: 600; }
++.inventory-invoice-company-identity .settings-company-name-field input { min-height: 48px; font: 32px "Roboto", "Segoe UI", Arial, sans-serif; font-weight: 400; }
++.inventory-invoice-company-tabs { padding: 0 16px; }
++.inventory-invoice-company-panel { padding: 10px 16px 46px; }
++.inventory-invoice-company-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 32px; }
++.inventory-invoice-company-fields .settings-company-address-fields,
++.inventory-invoice-company-fields .settings-company-contact-fields { gap: 6px; }
++.inventory-invoice-company-fields .settings-company-address-inputs { gap: 1px; }
++.inventory-invoice-company-fields .settings-company-address-row,
++.inventory-invoice-company-fields .settings-company-profile-row { grid-template-columns: 96px minmax(0, 1fr); gap: 11px; }
++.inventory-invoice-company-fields .settings-company-address-row { align-items: start; }
++.inventory-invoice-company-fields .settings-company-address-row > span { padding-top: 3px; }
++.inventory-invoice-company-fields input[readonly] { cursor: default; }
++.inventory-invoice-company-fields .settings-company-color-row input[type="color"] { border-radius: 0; }
++.inventory-invoice-company-panel .settings-company-branches { min-height: 160px; }
++.inventory-invoice-company-panel .settings-company-empty-branches { height: 70px; }
++.inventory-invoice-company-data-modal .inventory-invoice-company-footer { min-height: 66px; flex: 0 0 auto; justify-content: flex-start; padding: 13px 16px; background: #fff; }
++.inventory-invoice-company-data-modal .inventory-invoice-company-footer .action-button { min-height: 34px; }
++@media (max-width: 680px) {
++  .modal-card.inventory-invoice-company-data-modal { width: calc(100vw - 16px); max-height: 96vh; }
++  .inventory-invoice-company-identity { grid-template-columns: minmax(0, 1fr) 72px; gap: 12px; padding: 10px 14px; }
++  .inventory-invoice-company-identity .settings-company-logo-control { width: 72px; height: 72px; }
++  .inventory-invoice-company-identity .settings-company-name-field input { font-size: 24px; }
++  .inventory-invoice-company-tabs { overflow-x: auto; padding: 0 14px; }
++  .inventory-invoice-company-panel { padding: 14px 14px 18px; }
++  .inventory-invoice-company-fields { grid-template-columns: minmax(0, 1fr); gap: 18px; }
++  .inventory-invoice-company-fields .settings-company-address-row,
++  .inventory-invoice-company-fields .settings-company-profile-row { grid-template-columns: 92px minmax(0, 1fr); gap: 8px; }
++  .inventory-invoice-company-data-modal .inventory-invoice-company-footer { padding: 10px 14px; }
++}

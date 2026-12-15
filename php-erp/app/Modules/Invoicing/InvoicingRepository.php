@@ -40,11 +40,21 @@ final class InvoicingRepository
         $units->execute(['unit_company'=>$companyId,'category_company'=>$companyId]);
         $taxes = $this->pdo->prepare('SELECT id,name,amount,price_included FROM sales_taxes WHERE active=1 AND (company_id IS NULL OR company_id=:company_id) ORDER BY name,id');
         $taxes->execute(['company_id' => $companyId]);
-        $company = $this->pdo->prepare('SELECT c.currency_code,cur.decimal_places FROM companies c JOIN currencies cur ON cur.currency_code=c.currency_code WHERE c.id=:company_id AND c.active=1');
+        $company = $this->pdo->prepare(
+            "SELECT c.id,c.name,c.legal_name,c.tax_id,c.lei,c.company_registry,c.street,c.street2,c.city,c.state,c.postal_code,c.country_code,\n" .
+            "c.phone,cp.mobile,c.email,c.website,c.email_domain,c.color,c.currency_code,cur.symbol AS currency_symbol,cur.decimal_places,\n" .
+            "CASE WHEN c.logo_path IS NOT NULL AND c.logo_path<>'' THEN CONCAT('/api/v1/companies/',c.id,'/logo') ELSE NULL END AS logo_url,\n" .
+            "(SELECT COUNT(*) FROM customer_invoices posted WHERE posted.company_id=c.id AND posted.document_type='invoice' AND posted.state='posted') AS posted_invoice_count\n" .
+            'FROM companies c JOIN currencies cur ON cur.currency_code=c.currency_code LEFT JOIN contacts cp ON cp.id=c.contact_id WHERE c.id=:company_id AND c.active=1'
+        );
         $company->execute(['company_id' => $companyId]);
         $companyValues = $company->fetch();
         return ['company_id' => $companyId, 'currency_code' => $companyValues['currency_code'] ?? null,
-            'decimal_places' => (int)($companyValues['decimal_places'] ?? 2), 'accounts' => $accounts->fetchAll(), 'journals' => $journals->fetchAll(), 'payment_journals' => $paymentJournals->fetchAll(), 'customers'=>$customers->fetchAll(), 'invoice_contacts'=>$invoiceContacts->fetchAll(), 'service_products'=>$products->fetchAll(), 'units'=>$units->fetchAll(), 'taxes'=>$taxes->fetchAll()];
+            'currency_symbol' => $companyValues['currency_symbol'] ?? null,
+            'decimal_places' => (int)($companyValues['decimal_places'] ?? 2),
+            'company_profile' => $companyValues ?: null,
+            'posted_invoice_count' => (int)($companyValues['posted_invoice_count'] ?? 0),
+            'accounts' => $accounts->fetchAll(), 'journals' => $journals->fetchAll(), 'payment_journals' => $paymentJournals->fetchAll(), 'customers'=>$customers->fetchAll(), 'invoice_contacts'=>$invoiceContacts->fetchAll(), 'service_products'=>$products->fetchAll(), 'units'=>$units->fetchAll(), 'taxes'=>$taxes->fetchAll()];
     }
 
     public function search(UserContext $user, Authorization $authorization, array $filters): array
@@ -76,7 +86,7 @@ final class InvoicingRepository
 
     public function find(int $id, UserContext $user, Authorization $authorization): ?array
     {
-        $query = $this->pdo->prepare('SELECT i.*,c.name AS customer_name,c.email AS customer_email,c.tax_id AS partner_tax_id,ic.name AS invoice_contact_name,ic.email AS invoice_contact_email,ic.phone AS invoice_contact_phone,dc.name AS receiver_name,so.name AS sales_order_name,source.name AS reversal_of_invoice_name,j.name AS journal_name,am.name AS accounting_move_name,am.state AS accounting_move_state,co.name AS print_company_name,co.legal_name AS print_company_legal_name,co.tax_id AS print_company_tax_id,co.email AS print_company_email,co.phone AS print_company_phone,co.website AS print_company_website,co.street AS print_company_street,co.street2 AS print_company_street2,co.city AS print_company_city,co.state AS print_company_state,co.postal_code AS print_company_postal_code,co.country_code AS print_company_country_code,CASE WHEN co.logo_path IS NOT NULL AND co.logo_path<>\'\' THEN CONCAT(\'/api/v1/companies/\',co.id,\'/logo\') ELSE NULL END AS print_company_logo_url FROM customer_invoices i JOIN contacts c ON c.id=i.partner_contact_id LEFT JOIN contacts ic ON ic.id=i.invoice_contact_id LEFT JOIN sales_orders so ON so.id=i.sales_order_id LEFT JOIN contacts dc ON dc.id=so.delivery_contact_id LEFT JOIN customer_invoices source ON source.id=i.reversal_of_invoice_id AND source.company_id=i.company_id JOIN accounting_journals j ON j.id=i.journal_id JOIN companies co ON co.id=i.company_id LEFT JOIN accounting_moves am ON am.id=i.accounting_move_id WHERE i.id=:id LIMIT 1');
+        $query = $this->pdo->prepare('SELECT i.*,invoice_currency.symbol AS currency_symbol,c.name AS customer_name,c.email AS customer_email,c.tax_id AS partner_tax_id,ic.name AS invoice_contact_name,ic.email AS invoice_contact_email,ic.phone AS invoice_contact_phone,dc.name AS receiver_name,so.name AS sales_order_name,source.name AS reversal_of_invoice_name,j.name AS journal_name,am.name AS accounting_move_name,am.state AS accounting_move_state,co.name AS print_company_name,co.legal_name AS print_company_legal_name,co.tax_id AS print_company_tax_id,co.email AS print_company_email,co.phone AS print_company_phone,co.website AS print_company_website,co.street AS print_company_street,co.street2 AS print_company_street2,co.city AS print_company_city,co.state AS print_company_state,co.postal_code AS print_company_postal_code,co.country_code AS print_company_country_code,company_contact.mobile AS print_company_mobile,CASE WHEN co.logo_path IS NOT NULL AND co.logo_path<>\'\' THEN CONCAT(\'/api/v1/companies/\',co.id,\'/logo\') ELSE NULL END AS print_company_logo_url FROM customer_invoices i JOIN contacts c ON c.id=i.partner_contact_id LEFT JOIN contacts ic ON ic.id=i.invoice_contact_id LEFT JOIN sales_orders so ON so.id=i.sales_order_id LEFT JOIN contacts dc ON dc.id=so.delivery_contact_id LEFT JOIN customer_invoices source ON source.id=i.reversal_of_invoice_id AND source.company_id=i.company_id JOIN accounting_journals j ON j.id=i.journal_id JOIN companies co ON co.id=i.company_id LEFT JOIN currencies invoice_currency ON invoice_currency.currency_code=i.currency_code LEFT JOIN contacts company_contact ON company_contact.id=co.contact_id LEFT JOIN accounting_moves am ON am.id=i.accounting_move_id WHERE i.id=:id LIMIT 1');
         $query->execute(['id'=>$id]); $invoice=$query->fetch();
         if (!$invoice || !$authorization->canAccessCompany((int)$invoice['company_id'])) return null;
         $invoice['previous_outstanding']=(new \Erp\Core\Documents\CounterpartyOutstanding($this->pdo))

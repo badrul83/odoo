@@ -33140,7 +33140,7 @@ document.addEventListener("submit", async (event) => {
         localAuthShowFeedback(form, localAuthLockMessage(lockStatus.remainingMs), { tone: "warning", focusField: false });
         return;
       }
-      if (user.status !== "Confirmed") {
+      if (!localAuthIsConfirmed(user)) {
         localAuthShowFeedback(form, "This account is inactive. Ask your administrator to restore access.", { fields: ["login"], tone: "warning" });
         return;
       }

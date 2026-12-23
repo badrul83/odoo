@@ -18,7 +18,6 @@ if ($connection !== false) {
     exit;
 }
 header('Content-Type: text/html; charset=utf-8');
-$html = file_get_contents(__DIR__ . '/legacy-workspace.html');
+$html = file_get_contents(__DIR__ . '/index.html');
 $notice = '<aside style="position:fixed;bottom:12px;left:12px;z-index:99999;background:#fff4db;color:#533900;padding:12px 16px;border:1px solid #d9a64b;border-radius:8px;font:14px system-ui">লাইভ ERP-এর নিরাপদ সংযোগ পাওয়া যাচ্ছে না। এই লোকাল পেজের ডেটা আলাদা থাকবে। HTTPS ঠিক হলে আবার খুলুন।</aside>';
 echo str_replace('</body>', $notice . '</body>', $html === false ? '' : $html);
-

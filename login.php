@@ -6,5 +6,5 @@ if ($projectPath === '.' || $projectPath === '/') {
     $projectPath = '';
 }
 
-header('Location: ' . $projectPath . '/php-erp/public/', true, 302);
+header('Location: ' . $projectPath . '/#/', true, 302);
 exit;

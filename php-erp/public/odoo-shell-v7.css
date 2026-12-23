@@ -1,0 +1,57 @@
+/* Login appearance */
+body:has(#login-page:not([hidden])) .topbar,
+body:has(#login-page:not([hidden])) #system-notice { display:none; }
+#login-page {position:fixed;inset:0;z-index:1000;min-height:100vh;overflow:auto;padding:30px 18px;display:grid;place-items:center;isolation:isolate;background:radial-gradient(circle at 18% 20%,#fff 0,#eef4f5 24%,transparent 44%),radial-gradient(circle at 85% 78%,#fff 0,#edf1f5 22%,transparent 42%),linear-gradient(145deg,#eff4f6,#e6ecef 52%,#f2f5f7)}
+#login-page::before,#login-page::after {content:"";position:fixed;z-index:-1;border:1px solid rgba(255,255,255,.78);border-radius:50%;background:linear-gradient(145deg,rgba(255,255,255,.86),rgba(215,224,231,.56));box-shadow:16px 18px 38px rgba(75,91,111,.14),-12px -12px 30px rgba(255,255,255,.8);pointer-events:none}
+#login-page::before {top:8%;left:7%;width:clamp(90px,13vw,185px);aspect-ratio:1}
+#login-page::after {right:8%;bottom:7%;width:clamp(100px,15vw,220px);aspect-ratio:1}
+#login-page .login-card {width:min(100%,432px);padding:34px 38px 28px;gap:14px;border:1px solid rgba(255,255,255,.88);border-radius:22px;background:rgba(245,248,250,.83);box-shadow:18px 22px 55px rgba(66,82,101,.2),-10px -10px 30px rgba(255,255,255,.78);backdrop-filter:blur(18px)}
+.local-login-brand {display:flex;align-items:center;flex-direction:column;text-align:center;margin-bottom:8px}
+.local-login-logo {display:grid;place-items:center;width:72px;height:72px;margin-bottom:14px;border:1px solid white;border-radius:50%;background:linear-gradient(145deg,#f9fcfd,#e2e9ed);box-shadow:7px 8px 17px #44576826,-6px -6px 14px #ffffffdc}
+.local-login-logo img {width:100%;height:100%;object-fit:contain;box-sizing:border-box;padding:7px;border-radius:50%}
+#login-page .local-login-kicker {margin:0 0 5px;color:#087f83;font-size:10px;font-weight:800;letter-spacing:.17em}
+#login-page .local-login-brand h1 {margin:0;color:#202b36;font-size:25px;font-weight:700;letter-spacing:-.035em}
+.local-login-brand h2 {margin:3px 0 7px;color:#714b67;font-size:19px;font-weight:700}
+#login-page .local-login-brand p:last-child {color:#677481;font-size:12px}
+#login-page label {display:grid;gap:6px;color:#4b5968;font-size:12px;font-weight:600}
+#login-page input {min-height:43px;width:100%;padding:0 12px;border:1px solid #dce4e9;border-radius:10px;background:linear-gradient(145deg,#edf2f5,#f8fafb);box-shadow:inset 3px 3px 7px #5e6c7a14,inset -3px -3px 7px #ffffffd1;font-size:14px;color:#202b36}
+#login-page input:focus {outline:2px solid #087f8340;border-color:#087f83}
+#login-page .login-actions {display:grid;gap:8px}
+#login-page .button-primary {min-height:43px;border-radius:10px;background:linear-gradient(110deg,#714b67,#875f80);font-weight:700;color:white}
+#login-page .form-error:empty {display:none}
+@media(max-width:480px){#login-page .login-card{padding:26px 22px}}
+
+/* ODOO workspace shell */
+body:has(#launcher-page:not([hidden])) .topbar {height:48px;gap:12px;padding:0 16px;background:#252629;border-color:#414044;color:#f1edf0}
+body:has(#launcher-page:not([hidden])) .topbar .brand {color:#f1edf0}
+body:has(#launcher-page:not([hidden])) .topbar .app-nav {display:none}
+body:has(#launcher-page:not([hidden])) .topbar .brand > span:last-child {display:none}
+body:has(#launcher-page:not([hidden])) .brand-mark {background:#35363a;border:1px solid #55565a;color:#e6e0e5;width:34px;height:34px;font-size:0}
+body:has(#launcher-page:not([hidden])) .brand-mark::after {content:"";width:12px;height:12px;background:linear-gradient(90deg,currentColor 35%,transparent 35% 65%,currentColor 65%),linear-gradient(0deg,currentColor 35%,transparent 35% 65%,currentColor 65%);color:#e6e0e5}
+body:has(#launcher-page:not([hidden])) .user-menu {color:#f1edf0}
+body:has(#launcher-page:not([hidden])) .user-menu .button {color:#f1edf0;background:#35363a;border-color:#55565a}
+body:has(#launcher-page:not([hidden])) main {max-width:none;padding:0;min-height:calc(100vh - 48px)}
+body:has(#launcher-page:not([hidden])) #workspace {min-height:calc(100vh - 48px);padding:38px clamp(20px,5vw,64px) 54px;background:radial-gradient(ellipse at 47% -18%,rgba(150,28,53,.36),transparent 47%),linear-gradient(125deg,#09090d 0%,#131015 43%,#1d1017 73%,#090a0d 100%)}
+body:has(#launcher-page:not([hidden])) .workspace-head {max-width:960px;margin:0 auto 36px;align-items:center;color:#fff8fb}
+body:has(#launcher-page:not([hidden])) .workspace-head .eyebrow {font-size:0}
+body:has(#launcher-page:not([hidden])) .workspace-head .eyebrow::after {content:"ODOO WORKSPACE";font-size:10px;letter-spacing:.16em;color:#e07689}
+body:has(#launcher-page:not([hidden])) .workspace-head h1 {font-size:clamp(24px,3vw,31px);font-weight:500;letter-spacing:-.035em}
+body:has(#launcher-page:not([hidden])) .workspace-head p {color:#bcb0b9;font-size:11px}
+#launcher-grid {width:min(960px,100%);margin:0 auto;grid-template-columns:repeat(7,minmax(0,1fr));gap:31px clamp(18px,3vw,36px);justify-content:center}
+#launcher-grid .launcher-tile {min-height:0;border:0;background:transparent;color:#f2eaf0;box-shadow:none;gap:10px;font-size:12px;font-weight:550;padding:0;cursor:grab}
+#launcher-grid .launcher-mark {width:72px;height:72px;border:1px solid #ffffffde;border-radius:18px;background:linear-gradient(148deg,#fff,#f5f6f8 60%,#dfe3e8);box-shadow:0 14px 27px #0006,0 3px 7px #0004,inset 0 1px 0 white;display:grid;place-items:center;overflow:hidden}
+#launcher-grid .launcher-mark.local-launcher-icon svg {width:43px;height:43px;filter:drop-shadow(0 1px 1px #0002)}
+#launcher-grid [data-launcher-page="appointments"] svg,#launcher-grid [data-launcher-page="todo"] svg {width:45px;height:45px}
+.launcher-layout-reset {border:1px solid #66545f;background:#35252e;color:#fff;border-radius:7px;padding:8px 12px;font-size:11px;cursor:pointer}
+@media(max-width:900px){#launcher-grid{grid-template-columns:repeat(5,minmax(0,1fr));gap:27px 17px}}
+@media(max-width:600px){#launcher-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:22px 8px}}
+
+#odoo-app-switcher {display:grid;place-items:center;width:34px;height:34px;flex:0 0 auto;border:1px solid #d7dce2;border-radius:8px;background:#f7f8fa;color:#48515e;padding:7px}
+#odoo-app-switcher svg {width:18px;height:18px;fill:currentColor}
+body:has(#launcher-page:not([hidden])) #odoo-app-switcher {background:#35363a;border-color:#55565a;color:#e6e0e5}
+body:has(#launcher-page:not([hidden])) .topbar .brand-mark {display:none}
+body:has(#launcher-page:not([hidden])) .topbar .brand > span:last-child {display:none}
+#odoo-app-menu {position:fixed;top:48px;left:16px;z-index:25;display:grid;min-width:190px;padding:6px;border:1px solid #d4d9df;border-radius:10px;background:#fff;box-shadow:0 10px 25px #0003}
+#odoo-app-menu button {text-align:left;border:0;border-radius:6px;padding:9px 12px;background:transparent;color:#28323d}
+#odoo-app-menu button:hover,#odoo-app-menu button:focus-visible {background:#e5f3ef}
+#odoo-app-menu[hidden] {display:none!important}

@@ -3,3 +3,5 @@
 !/storage/.gitkeep
 /logs/*
 !/logs/.gitkeep
+!/storage/.htaccess
+!/storage/index.php
